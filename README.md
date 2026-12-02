@@ -150,3 +150,7 @@ com.anasdev.fluxlink
 Developer: Anas Muhammad
 
 GitHub Repository: [EngAnasMuhammad/AirSlice](https://github.com/EngAnasMuhammad/AirSlice)
+
+## 📦 Open-Source Components
+- [ArtPlayer](https://github.com/zhw2590582/ArtPlayer) by Harvey Zack — MX Player-style web video engine (playback speed, aspect ratio, flip, subtitle offset, screenshot, picture-in-picture), vendored under `app/src/main/assets/web/vendor/artplayer.js`, MIT License. Copyright (c) 2017-2025 Harvey Zack.
+- [ZXing](https://github.com/zxing/zxing) — QR code encoding, Apache License 2.0.
