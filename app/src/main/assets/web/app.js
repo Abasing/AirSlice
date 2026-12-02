@@ -106,7 +106,10 @@
             tooManyRequests: 'Too many requests. Please wait a few seconds.',
             clipboardEmptyError: 'Please enter some text to send',
             clipboardSharingOffError: 'Clipboard sharing is OFF on the phone',
-            clipboardRamNote: '🔒 Kept in RAM only — cleared when server stops'
+            clipboardRamNote: '🔒 Kept in RAM only — cleared when server stops',
+            folderLoadFailed: (msg) => `Couldn't load this folder: ${msg}`,
+            folderLoadHint: 'Check that the server is still running on the phone and that you are on the same connection, then retry.',
+            retryLoad: '↻ Retry'
         },
         ar: {
             brandSubtitle: 'سحابي',
@@ -213,7 +216,10 @@
             tooManyRequests: 'طلبات كثيرة جداً. يرجى الانتظار بضع ثوانٍ.',
             clipboardEmptyError: 'يرجى كتابة نص للإرسال',
             clipboardSharingOffError: 'مشاركة الحافظة معطلة على الهاتف',
-            clipboardRamNote: '🔒 محفوظة في الذاكرة العشوائية (RAM) فقط — تُحذف عند إيقاف الخادم'
+            clipboardRamNote: '🔒 محفوظة في الذاكرة العشوائية (RAM) فقط — تُحذف عند إيقاف الخادم',
+            folderLoadFailed: (msg) => `تعذر تحميل هذا المجلد: ${msg}`,
+            folderLoadHint: 'تأكد من أن الخادم لا يزال يعمل على الهاتف ومن أنك متصل بنفس الشبكة، ثم أعد المحاولة.',
+            retryLoad: '↻ إعادة المحاولة'
         }
     };
 
@@ -1520,7 +1526,16 @@
         } catch (err) {
             if (err.name === 'AbortError') return;
             if (grid) {
-                grid.innerHTML = `<div class="loading-spinner" style="color: var(--accent-error);">Failed to load folder: ${err.message}</div>`;
+                grid.innerHTML = `
+                    <div class="folder-error-card">
+                        <div class="folder-error-title">${t.folderLoadFailed(escapeHtml(err.message || 'Network error'))}</div>
+                        <div class="folder-error-hint">${t.folderLoadHint}</div>
+                        <button id="btn-retry-folder" class="btn-action-primary">${t.retryLoad}</button>
+                    </div>`;
+                const retryBtn = document.getElementById('btn-retry-folder');
+                if (retryBtn) {
+                    retryBtn.addEventListener('click', () => loadFolder(targetPath, pushHistory));
+                }
             }
         }
     }
