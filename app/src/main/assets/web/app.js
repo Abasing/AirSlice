@@ -2,78 +2,76 @@
     // Internationalization (i18n) Translations Dictionary
     const I18N = {
         en: {
-            brandSubtitle: 'Cloud',
-            wifiRouter: '📶 Wi-Fi Router',
-            hotspotTurbo: '⚡ Hotspot Turbo',
-            usbTethering: '🔌 USB Tethering',
-            checking: '📶 Checking...',
+            wifiRouter: 'Wi-Fi Router',
+            hotspotTurbo: 'Hotspot',
+            usbTethering: 'USB Tethering',
+            checking: 'Checking…',
             subtitleTrackLabel: 'Subtitle Track',
             audioTrackLabel: 'Audio Track',
-            upload: '📤 Upload',
-            downloadFolder: '📦 Download Folder',
+            upload: 'Upload',
+            downloadFolder: 'Download Folder',
             downloadFolderTooltip: 'Download current folder as a compressed ZIP file',
-            searchPlaceholder: '🔍 Filter files in current folder...',
-            storageLoading: 'Loading Storage...',
+            searchPlaceholder: 'Filter files in current folder…',
+            storageLoading: 'Loading storage…',
             storageFormat: (free, total) => `Free: ${free} / Total: ${total}`,
             storageHome: 'Storage Home',
             internalStorage: 'Internal Storage',
-            parentFolder: '.. (Parent Folder)',
+            parentFolder: 'Parent Folder',
             directory: 'Directory',
             folder: 'Folder',
             emptyFolder: 'This folder is empty',
             noMatchQuery: (q) => `No files matching "${q}"`,
-            scanningFolder: 'Scanning folder content...',
+            scanningFolder: 'Scanning folder content…',
             sortName: 'Sort by Name',
             sortModified: 'Sort by Modified',
             sortAccessed: 'Sort by Accessed',
             sortSize: 'Sort by Size',
-            selectAll: '☑️ Select All',
-            deselectAll: '☒ Deselect All',
+            selectAll: 'Select All',
+            deselectAll: 'Deselect All',
             itemsBadge: (n) => `${n} items`,
             selectedBadge: (n) => `${n} selected`,
-            downloadSelectedZip: '📦 Download Selected as ZIP',
-            clearSelection: '✕ Clear',
-            view: '👁️ View',
-            download: '📥',
-            downloadFile: '📥 Download File',
-            confirmDownloadZipTitle: '📦 Download Folder as ZIP?',
-            confirmDownloadZipPrompt: (name) => `Are you sure you want to download <strong>"${name}"</strong>?<br><br><div class="confirm-warning-box">⚠️ <strong>Folder Archive:</strong> All files inside this folder will be packaged into a single ZIP file. If this folder contains large videos or photos, this download may be large and take time.</div>`,
+            downloadSelectedZip: 'Download ZIP',
+            clearSelection: 'Clear',
+            view: 'Open',
+            downloadFile: 'Download file',
+            confirmDownloadZipTitle: 'Download Folder as ZIP?',
+            confirmDownloadZipPrompt: (name) => `Download <strong>"${name}"</strong>?<br><br><div class="confirm-warning-box"><strong>Folder archive:</strong> everything inside this folder will be packaged into a single ZIP file. Large videos or photos may take a while.</div>`,
             cancel: 'Cancel',
             downloadZipBtn: 'Download ZIP',
-            preparingDownloadToast: '📦 Preparing download...',
-            streamingZipToast: '📦 Streaming ZIP archive download... Please wait.',
-            streamingBatchToast: (n) => `📦 Streaming ZIP archive of ${n} items... Please wait.`,
-            uploadingFile: 'Uploading file...',
-            startingUpload: 'Starting upload...',
-            uploadComplete: 'Upload complete! ✨',
-            uploadFailed: 'Upload failed ❌',
+            preparingDownloadToast: 'Preparing download…',
+            streamingZipToast: 'Streaming ZIP archive download… please wait.',
+            streamingBatchToast: (n) => `Streaming ZIP archive of ${n} items… please wait.`,
+            uploadingFile: 'Uploading file…',
+            startingUpload: 'Starting upload…',
+            uploadComplete: 'Upload complete',
+            uploadFailed: 'Upload failed',
             dropOverlayTitle: 'Drop files here to upload',
             dropOverlaySubtitle: 'Files stream directly into mobile flash storage at maximum Wi-Fi speed',
-            pinTitle: '🔐 AirSlice Security Pairing',
-            pinSubtitle: 'Request 1-Tap approval on phone OR enter the 4-digit PIN code displayed on screen.',
-            requestApproval: '📱 Request 1-Tap Approval on Phone',
-            sendingRequest: 'Sending Request...',
-            waitingApproval: 'Waiting for 1-Tap approval on phone... ⏳',
-            approved: 'Connection Approved! ✨',
-            declined: 'Connection declined on phone ❌',
-            requestFailed: 'Request failed ❌',
-            pinDivider: '── OR ENTER PIN CODE ──',
+            pinTitle: 'AirSlice Pairing',
+            pinSubtitle: 'Request 1-Tap approval on the phone, or enter the 4-digit PIN shown on screen.',
+            requestApproval: 'Request 1-Tap Approval',
+            sendingRequest: 'Sending…',
+            waitingApproval: 'Waiting for approval on the phone…',
+            approved: 'Connection approved',
+            declined: 'Connection declined on the phone',
+            requestFailed: 'Request failed',
+            pinDivider: 'or enter PIN code',
             submitPin: 'Submit PIN',
             enter4DigitPin: 'Please enter a 4-digit PIN code.',
             invalidPin: 'Invalid 4-digit PIN code.',
-            authenticating: 'Authenticating...',
+            authenticating: 'Authenticating…',
             connectionError: (msg) => msg ? `Connection error: ${msg}` : 'Connection error',
-            openTab: '↗ Open Tab',
+            openTab: 'Open Tab',
             filePreview: 'File Preview',
-            downloadBtnText: '📥 Download',
-            footerInfo: 'AirSlice Mobile Cloud Storage • Fast Direct Transfer',
-            metaHeading: 'File Metadata & Info',
-            metaName: 'File Name:',
-            metaSize: 'Exact Size:',
-            metaMime: 'MIME Type:',
-            metaModified: 'Last Modified:',
-            metaPath: 'Storage Path:',
-            audioTrackStream: '🎵 Audio Track Stream',
+            downloadBtnText: 'Download',
+            footerInfo: 'AirSlice • Direct local streaming',
+            metaHeading: 'Details',
+            metaName: 'Name',
+            metaSize: 'Size',
+            metaMime: 'Type',
+            metaModified: 'Modified',
+            metaPath: 'Path',
+            audioTrackStream: 'Audio Track Stream',
             openedAgo: (t) => `Opened ${t}`,
             modifiedOn: (d) => `Modified ${d}`,
             justNow: 'just now',
@@ -81,7 +79,7 @@
             hoursAgo: (h) => `${h}h ago`,
             daysAgo: (d) => `${d}d ago`,
             recently: 'recently',
-            clipboardNavBtn: '📋 Clipboard',
+            clipboardNavBtn: 'Clipboard',
             clipboardTitle: 'Shared Clipboard',
             clipboardOffBadge: 'Off',
             clipboardReceiveBadge: 'Receive Only',
@@ -92,11 +90,11 @@
             sendTextToPhone: 'Send Text to Phone',
             typeToSharePlaceholder: 'Type or paste text to send to phone...',
             ctrlEnterToSend: 'Press Ctrl+Enter to send',
-            sendToPhoneBtn: '📤 Send to Phone',
+            sendToPhoneBtn: 'Send',
             sessionHistory: 'Session History',
             noClipboardItems: 'No clipboard items in this session',
-            clearClipboardBtn: '🗑️ Clear All',
-            copiedText: 'Copied ✓',
+            clearClipboardBtn: 'Clear All',
+            copiedText: 'Copied',
             copyBtnText: 'Copy',
             deleteBtnText: '✕',
             sourcePhone: 'Phone',
@@ -106,89 +104,92 @@
             tooManyRequests: 'Too many requests. Please wait a few seconds.',
             clipboardEmptyError: 'Please enter some text to send',
             clipboardSharingOffError: 'Clipboard sharing is OFF on the phone',
-            clipboardRamNote: '🔒 Kept in RAM only — cleared when server stops',
+            clipboardRamNote: 'Kept in RAM only — cleared when the server stops',
             folderLoadFailed: (msg) => `Couldn't load this folder: ${msg}`,
             folderLoadHint: 'Check that the server is still running on the phone and that you are on the same connection, then retry.',
-            retryLoad: '↻ Retry',
+            retryLoad: 'Retry',
             sourceResolutionBadge: (w, h) => `Source ${w}×${h}`,
             codecUnsupportedWarning: (codecName) => `This browser can't decode ${codecName} video — the picture may stay black while sound plays. Edge or Safari can decode it, or download the file to watch locally.`,
             playbackFailedWarning: 'Playback failed in this browser. The video codec is probably unsupported — try Edge or Safari, or download the file.',
-            audioSwitchFailed: 'Audio track switch failed — reopening the video with the selected track...',
-            audioTrackHint: (n) => `${n} audio tracks — this file switches tracks by reloading the stream`
+            audioSwitchFailed: 'Audio track switch failed — reopening the video with the selected track…',
+            audioTrackHint: (n) => `${n} audio tracks — this file switches tracks by reloading the stream`,
+            filterAll: 'All',
+            filterVideos: 'Videos',
+            filterPhotos: 'Photos',
+            filterAudio: 'Audio',
+            filterFolders: 'Folders'
         },
         ar: {
-            brandSubtitle: 'سحابي',
-            wifiRouter: '📶 راوتر Wi-Fi',
-            hotspotTurbo: '⚡ نقطة اتصال سريعة',
-            usbTethering: '🔌 مشاركة عبر USB',
-            checking: '📶 جارٍ الفحص...',
+            wifiRouter: 'راوتر Wi-Fi',
+            hotspotTurbo: 'نقطة اتصال',
+            usbTethering: 'مشاركة عبر USB',
+            checking: 'جارٍ الفحص…',
             subtitleTrackLabel: 'مسار الترجمة',
             audioTrackLabel: 'مسار الصوت',
-            upload: '📤 رفع',
-            downloadFolder: '📦 تحميل المجلد',
+            upload: 'رفع',
+            downloadFolder: 'تحميل المجلد',
             downloadFolderTooltip: 'تحميل المجلد الحالي كملف مضغوط ZIP',
-            searchPlaceholder: '🔍 ابحث في المجلد الحالي...',
-            storageLoading: 'جارٍ تحميل السعة التخزينية...',
+            searchPlaceholder: 'ابحث في المجلد الحالي…',
+            storageLoading: 'جارٍ تحميل السعة التخزينية…',
             storageFormat: (free, total) => `المتاح: ${free} / الإجمالي: ${total}`,
             storageHome: 'الرئيسية',
             internalStorage: 'وحدة التخزين الداخلية',
-            parentFolder: '.. (المجلد السابق)',
+            parentFolder: 'المجلد السابق',
             directory: 'مجلد',
             folder: 'مجلد',
             emptyFolder: 'هذا المجلد فارغ',
             noMatchQuery: (q) => `لا توجد ملفات تطابق "${q}"`,
-            scanningFolder: 'جارٍ قراءة محتوى المجلد...',
+            scanningFolder: 'جارٍ قراءة محتوى المجلد…',
             sortName: 'الترتيب بالاسم',
             sortModified: 'الترتيب بتاريخ التعديل',
             sortAccessed: 'الترتيب بآخر فتح',
             sortSize: 'الترتيب بالحجم',
-            selectAll: '☑️ تحديد الكل',
-            deselectAll: '☒ إلغاء تحديد الكل',
+            selectAll: 'تحديد الكل',
+            deselectAll: 'إلغاء تحديد الكل',
             itemsBadge: (n) => `${n} عناصر`,
             selectedBadge: (n) => `${n} محدد`,
-            downloadSelectedZip: '📦 تحميل المحدد كملف ZIP',
-            clearSelection: '✕ إلغاء',
-            view: '👁️ عرض',
-            download: '📥',
-            downloadFile: '📥 تحميل الملف',
-            confirmDownloadZipTitle: '📦 تحميل المجلد كملف ZIP؟',
-            confirmDownloadZipPrompt: (name) => `هل أنت متأكد من رغبتك في تحميل <strong>"${name}"</strong>؟<br><br><div class="confirm-warning-box">⚠️ <strong>أرشيف المجلد:</strong> سيتم تجميع كافة الملفات داخل هذا المجلد في ملف مضغوط ZIP واحد. إذا كان المجلد يحتوي على صور أو فيديوهات كبيرة، فقد يستغرق التحميل وقتاً.</div>`,
+            downloadSelectedZip: 'تحميل ZIP',
+            clearSelection: 'إلغاء',
+            view: 'عرض',
+            downloadFile: 'تحميل الملف',
+            confirmDownloadZipTitle: 'تحميل المجلد كملف ZIP؟',
+            confirmDownloadZipPrompt: (name) => `تحميل <strong>"${name}"</strong>؟<br><br><div class="confirm-warning-box"><strong>أرشيف المجلد:</strong> سيتم تجميع كافة الملفات داخل هذا المجلد في ملف مضغوط ZIP واحد. قد يستغرق تحميل الملفات الكبيرة وقتاً.</div>`,
             cancel: 'إلغاء',
             downloadZipBtn: 'تحميل ZIP',
-            preparingDownloadToast: '📦 جارٍ تحضير التحميل...',
-            streamingZipToast: '📦 جارٍ ضغط وبث ملف ZIP... يرجى الانتظار.',
-            streamingBatchToast: (n) => `📦 جارٍ ضغط وبث ${n} عناصر كملف ZIP... يرجى الانتظار.`,
-            uploadingFile: 'جارٍ رفع الملف...',
-            startingUpload: 'بدء الرفع...',
-            uploadComplete: 'تم الرفع بنجاح! ✨',
-            uploadFailed: 'فشل الرفع ❌',
+            preparingDownloadToast: 'جارٍ تحضير التحميل…',
+            streamingZipToast: 'جارٍ ضغط وبث ملف ZIP… يرجى الانتظار.',
+            streamingBatchToast: (n) => `جارٍ ضغط وبث ${n} عناصر كملف ZIP… يرجى الانتظار.`,
+            uploadingFile: 'جارٍ رفع الملف…',
+            startingUpload: 'بدء الرفع…',
+            uploadComplete: 'تم الرفع بنجاح',
+            uploadFailed: 'فشل الرفع',
             dropOverlayTitle: 'أفلت الملفات هنا للرفع',
             dropOverlaySubtitle: 'يتم نقل الملفات مباشرة إلى ذاكرة الهاتف بأقصى سرعة Wi-Fi',
-            pinTitle: '🔐 اقتران الأمان لـ AirSlice',
+            pinTitle: 'اقتران AirSlice',
             pinSubtitle: 'اطلب الموافقة بضغطة واحدة من الهاتف أو أدخل رمز PIN المكون من 4 أرقام.',
-            requestApproval: '📱 طلب الموافقة بضغطة واحدة على الهاتف',
-            sendingRequest: 'جارٍ إرسال الطلب...',
-            waitingApproval: 'في انتظار الموافقة من الهاتف... ⏳',
-            approved: 'تمت الموافقة على الاتصال! ✨',
-            declined: 'تم رفض الاتصال من الهاتف ❌',
-            requestFailed: 'فشل الطلب ❌',
-            pinDivider: '── أو أدخل رمز PIN ──',
+            requestApproval: 'طلب الموافقة بضغطة واحدة',
+            sendingRequest: 'جارٍ إرسال الطلب…',
+            waitingApproval: 'في انتظار الموافقة من الهاتف…',
+            approved: 'تمت الموافقة على الاتصال',
+            declined: 'تم رفض الاتصال من الهاتف',
+            requestFailed: 'فشل الطلب',
+            pinDivider: 'أو أدخل رمز PIN',
             submitPin: 'تأكيد الرمز',
             enter4DigitPin: 'يرجى إدخال رمز PIN المكون من 4 أرقام.',
             invalidPin: 'رمز PIN غير صحيح.',
-            authenticating: 'جارٍ التحقق...',
+            authenticating: 'جارٍ التحقق…',
             connectionError: (msg) => msg ? `خطأ في الاتصال: ${msg}` : 'خطأ في الاتصال',
-            openTab: '↗ فتح في نافذة',
+            openTab: 'فتح في نافذة',
             filePreview: 'معاينة الملف',
-            downloadBtnText: '📥 تنزيل',
-            footerInfo: 'خادم التخزين السحابي المحمول AirSlice • نقل مباشر وسريع',
-            metaHeading: 'معلومات وتفاصيل الملف',
-            metaName: 'اسم الملف:',
-            metaSize: 'الحجم الدقيق:',
-            metaMime: 'نوع الملف:',
-            metaModified: 'تاريخ التعديل:',
-            metaPath: 'مسار التخزين:',
-            audioTrackStream: '🎵 تشغيل المقطع الصوتي',
+            downloadBtnText: 'تنزيل',
+            footerInfo: 'AirSlice • بث محلي مباشر',
+            metaHeading: 'التفاصيل',
+            metaName: 'الاسم',
+            metaSize: 'الحجم',
+            metaMime: 'النوع',
+            metaModified: 'التعديل',
+            metaPath: 'المسار',
+            audioTrackStream: 'تشغيل المقطع الصوتي',
             openedAgo: (t) => `تم الفتح ${t}`,
             modifiedOn: (d) => `عُدّل ${d}`,
             justNow: 'الآن',
@@ -196,7 +197,7 @@
             hoursAgo: (h) => `منذ ${h} ساعة`,
             daysAgo: (d) => `منذ ${d} يوم`,
             recently: 'مؤخراً',
-            clipboardNavBtn: '📋 الحافظة',
+            clipboardNavBtn: 'الحافظة',
             clipboardTitle: 'الحافظة المشتركة',
             clipboardOffBadge: 'معطل',
             clipboardReceiveBadge: 'استقبال فقط',
@@ -207,11 +208,11 @@
             sendTextToPhone: 'إرسال نص إلى الهاتف',
             typeToSharePlaceholder: 'اكتب أو الصق نصاً لإرساله للهاتف...',
             ctrlEnterToSend: 'اضغط Ctrl+Enter للإرسال',
-            sendToPhoneBtn: '📤 إرسال للهاتف',
+            sendToPhoneBtn: 'إرسال',
             sessionHistory: 'سجل الحافظة',
             noClipboardItems: 'لا توجد عناصر في حافظة هذه الجلسة',
-            clearClipboardBtn: '🗑️ مسح الكل',
-            copiedText: 'تم النسخ ✓',
+            clearClipboardBtn: 'مسح الكل',
+            copiedText: 'تم النسخ',
             copyBtnText: 'نسخ',
             deleteBtnText: '✕',
             sourcePhone: 'الهاتف',
@@ -221,15 +222,20 @@
             tooManyRequests: 'طلبات كثيرة جداً. يرجى الانتظار بضع ثوانٍ.',
             clipboardEmptyError: 'يرجى كتابة نص للإرسال',
             clipboardSharingOffError: 'مشاركة الحافظة معطلة على الهاتف',
-            clipboardRamNote: '🔒 محفوظة في الذاكرة العشوائية (RAM) فقط — تُحذف عند إيقاف الخادم',
+            clipboardRamNote: 'محفوظة في الذاكرة العشوائية (RAM) فقط — تُحذف عند إيقاف الخادم',
             folderLoadFailed: (msg) => `تعذر تحميل هذا المجلد: ${msg}`,
             folderLoadHint: 'تأكد من أن الخادم لا يزال يعمل على الهاتف ومن أنك متصل بنفس الشبكة، ثم أعد المحاولة.',
-            retryLoad: '↻ إعادة المحاولة',
+            retryLoad: 'إعادة المحاولة',
             sourceResolutionBadge: (w, h) => `المصدر ${w}×${h}`,
             codecUnsupportedWarning: (codecName) => `لا يستطيع هذا المتصفح فك ترميز فيديو ${codecName} — قد تبقى الصورة سوداء بينما يعمل الصوت. متصفح Edge أو Safari يدعمه، أو قم بتنزيل الملف للمشاهدة محلياً.`,
             playbackFailedWarning: 'فشل التشغيل في هذا المتصفح. ترميز الفيديو على الأرجح غير مدعوم — جرّب Edge أو Safari، أو قم بتنزيل الملف.',
-            audioSwitchFailed: 'فشل تبديل المسار الصوتي — إعادة فتح الفيديو بالمسار المحدد...',
-            audioTrackHint: (n) => `${n} مسارات صوتية — يتم التبديل بإعادة تحميل البث`
+            audioSwitchFailed: 'فشل تبديل المسار الصوتي — إعادة فتح الفيديو بالمسار المحدد…',
+            audioTrackHint: (n) => `${n} مسارات صوتية — يتم التبديل بإعادة تحميل البث`,
+            filterAll: 'الكل',
+            filterVideos: 'فيديو',
+            filterPhotos: 'صور',
+            filterAudio: 'صوت',
+            filterFolders: 'مجلدات'
         }
     };
 
@@ -245,6 +251,7 @@
     let dragCounter = 0;
     let activeFolderAbortController = null;
     let searchQuery = '';
+    let currentMediaFilter = 'all';
     let pollingTimer = null;
 
     let currentSortBy = localStorage.getItem('airslice_sort_by') || 'name';
@@ -268,12 +275,23 @@
         const btnBatchClear = document.getElementById('btn-batch-clear');
         const sortSelect = document.getElementById('sort-select');
 
-        if (btnUploadFile) btnUploadFile.innerText = t.upload;
+        if (btnUploadFile) btnUploadFile.innerHTML = navIconSvg('upload') + `<span>${escapeHtml(t.upload)}</span>`;
         if (btnZipCurrent) {
-            btnZipCurrent.innerText = t.downloadFolder;
+            btnZipCurrent.innerHTML = navIconSvg('zip') + `<span>${escapeHtml(t.downloadFolder)}</span>`;
             btnZipCurrent.title = t.downloadFolderTooltip;
         }
         if (searchInput) searchInput.placeholder = t.searchPlaceholder;
+
+        document.querySelectorAll('#filter-pills .filter-pill').forEach((pill) => {
+            const key = {
+                all: 'filterAll',
+                video: 'filterVideos',
+                photo: 'filterPhotos',
+                audio: 'filterAudio',
+                folder: 'filterFolders'
+            }[pill.dataset.filter];
+            if (key && t[key]) pill.textContent = t[key];
+        });
 
         if (btnToggleSelectAll) {
             const isAllSelected = selectedItemsMap.size > 0 && selectedItemsMap.size === currentFolderItems.length;
@@ -350,7 +368,7 @@
         const clipboardHistoryTitle = document.getElementById('clipboard-history-title');
         const clipboardFooterNote = document.getElementById('clipboard-footer-note');
 
-        if (btnClipboardToggle) btnClipboardToggle.innerText = t.clipboardNavBtn;
+        if (btnClipboardToggle) btnClipboardToggle.innerHTML = navIconSvg('clipboard') + `<span>${escapeHtml(t.clipboardNavBtn)}</span>`;
         if (clipboardTitle) clipboardTitle.innerText = t.clipboardTitle;
         if (lblComposerTitle) lblComposerTitle.innerText = t.sendTextToPhone;
         if (clipboardInput) clipboardInput.placeholder = (currentClipboardMode === 'OFF' ? t.clipboardOffNotice : t.typeToSharePlaceholder);
@@ -447,6 +465,18 @@
         if (btnBatchClear) {
             btnBatchClear.addEventListener('click', clearAllSelections);
         }
+
+        document.querySelectorAll('#filter-pills .filter-pill').forEach((pill) => {
+            pill.addEventListener('click', () => {
+                currentMediaFilter = pill.dataset.filter || 'all';
+                document.querySelectorAll('#filter-pills .filter-pill').forEach((p) => {
+                    p.classList.toggle('active', p === pill);
+                });
+                if (currentFolderData) {
+                    renderGrid(currentFolderData);
+                }
+            });
+        });
 
         if (searchInput) {
             searchInput.addEventListener('input', (e) => {
@@ -750,15 +780,16 @@
                 }
 
                 if (connBadge) {
+                    const connText = connBadge.querySelector('.conn-text') || connBadge;
                     if (data.connectionMode === 'HOTSPOT_DIRECT') {
                         connBadge.className = 'connection-badge connection-hotspot';
-                        connBadge.innerText = t.hotspotTurbo;
+                        connText.textContent = t.hotspotTurbo;
                     } else if (data.connectionMode === 'USB_TETHERING') {
                         connBadge.className = 'connection-badge connection-usb';
-                        connBadge.innerText = t.usbTethering;
+                        connText.textContent = t.usbTethering;
                     } else {
                         connBadge.className = 'connection-badge connection-wifi';
-                        connBadge.innerText = t.wifiRouter;
+                        connText.textContent = t.wifiRouter;
                     }
                 }
             }
@@ -1271,8 +1302,7 @@
         // Reset previous media state without closing the modal or triggering history.back()
         resetMediaPlayers();
 
-        const fileIcon = getFileIconEmoji(item);
-        if (lbIcon) lbIcon.innerText = fileIcon;
+        if (lbIcon) lbIcon.innerHTML = ICON_SVGS[getFileIconKind(item)] || ICON_SVGS.file;
         if (lbTitle) lbTitle.innerText = item.name;
 
         const downloadUrl = `/api/download?path=${encodeURIComponent(item.path)}`;
@@ -1386,7 +1416,7 @@
             const isAudio = isAudioFile(item);
 
             if (isAudio) {
-                graphicIcon.innerText = '🎵';
+                graphicIcon.innerHTML = ICON_SVGS.audio;
                 graphicIcon.classList.remove('hidden');
                 graphicThumb.classList.add('hidden');
                 audioContainer.classList.remove('hidden');
@@ -1409,7 +1439,7 @@
                 };
                 graphicThumb.onerror = () => {
                     graphicThumb.classList.add('hidden');
-                    graphicIcon.innerText = fileIcon;
+                    graphicIcon.innerHTML = ICON_SVGS[getFileIconKind(item)] || ICON_SVGS.file;
                     graphicIcon.classList.remove('hidden');
                 };
             }
@@ -1429,22 +1459,22 @@
         const mime = (item.mimeType || '').toLowerCase();
 
         if (item.isMediaImage || mime.startsWith('image/')) {
-            return { label: currentLang === 'ar' ? '🖼️ عرض الصورة كاملة' : '🖼️ View Full Image', url: `/api/view?path=${encodeURIComponent(item.path)}` };
+            return { label: currentLang === 'ar' ? 'عرض الصورة كاملة' : 'View Full Image', url: `/api/view?path=${encodeURIComponent(item.path)}` };
         }
         if (item.isMediaVideo || mime.startsWith('video/')) {
-            return { label: currentLang === 'ar' ? '🎬 فتح بث الفيديو' : '🎬 Open Video Stream', url: `/api/stream?path=${encodeURIComponent(item.path)}` };
+            return { label: currentLang === 'ar' ? 'فتح بث الفيديو' : 'Open Video Stream', url: `/api/stream?path=${encodeURIComponent(item.path)}` };
         }
         if (isAudioFile(item)) {
-            return { label: currentLang === 'ar' ? '🎵 تشغيل المقطع الصوتي' : '🎵 Open Audio Track', url: `/api/view?path=${encodeURIComponent(item.path)}` };
+            return { label: currentLang === 'ar' ? 'تشغيل المقطع الصوتي' : 'Open Audio Track', url: `/api/view?path=${encodeURIComponent(item.path)}` };
         }
         if (name.endsWith('.pdf') || mime === 'application/pdf') {
-            return { label: currentLang === 'ar' ? '📄 فتح ملف PDF' : '📄 Open PDF', url: `/api/view?path=${encodeURIComponent(item.path)}` };
+            return { label: currentLang === 'ar' ? 'فتح ملف PDF' : 'Open PDF', url: `/api/view?path=${encodeURIComponent(item.path)}` };
         }
         if (mime.startsWith('text/') || name.endsWith('.txt') || name.endsWith('.log') ||
             name.endsWith('.md') || name.endsWith('.json') || name.endsWith('.html') ||
             name.endsWith('.css') || name.endsWith('.js') || name.endsWith('.kt') ||
             name.endsWith('.java') || name.endsWith('.py') || name.endsWith('.xml') || name.endsWith('.csv')) {
-            return { label: currentLang === 'ar' ? '📝 فتح الملف النصي' : '📝 View Text File', url: `/api/view?path=${encodeURIComponent(item.path)}` };
+            return { label: currentLang === 'ar' ? 'فتح الملف النصي' : 'View Text File', url: `/api/view?path=${encodeURIComponent(item.path)}` };
         }
 
         return null;
@@ -1717,25 +1747,26 @@
 
         grid.innerHTML = '';
 
-        // Filter items if search query exists
+        // Filter items if search query or type filter is active
         let itemsToRender = data.items || [];
         if (searchQuery) {
             itemsToRender = itemsToRender.filter(item =>
                 (item.name || '').toLowerCase().includes(searchQuery)
             );
         }
+        if (currentMediaFilter !== 'all') {
+            itemsToRender = itemsToRender.filter(item => mediaFilterMatches(item, currentMediaFilter));
+        }
 
         // Apply Client-Side Sorting (< 1ms zero-latency)
         itemsToRender = getSortedItems(itemsToRender);
 
-        // Render Parent Folder Link if available and not searching
-        if (data.parentPath && !searchQuery) {
+        // Render Parent Folder Link if available (only unfiltered)
+        if (data.parentPath && !searchQuery && currentMediaFilter === 'all') {
             const parentCard = document.createElement('div');
             parentCard.className = 'item-card';
             parentCard.innerHTML = `
-                <div class="thumb-wrapper">
-                    <span class="icon-large">📁</span>
-                </div>
+                <div class="thumb-wrapper">${fileIconSpan('folder')}</div>
                 <div class="item-title">${escapeHtml(t.parentFolder)}</div>
                 <div class="item-sub">${escapeHtml(t.directory)}</div>
             `;
@@ -1756,18 +1787,18 @@
             const isSelected = selectedItemsMap.has(item.path);
             card.className = isSelected ? 'item-card selected-card' : 'item-card';
 
-            const fileIcon = getFileIconEmoji(item);
+            const iconKind = getFileIconKind(item);
             let previewHtml = '';
 
             const isMedia = item.isMediaImage || item.isMediaVideo || isMediaFileName(item.name, item.mimeType);
 
             if (item.isDirectory) {
-                previewHtml = '<span class="icon-large">📁</span>';
+                previewHtml = fileIconSpan('folder');
             } else if (isMedia) {
                 const thumbUrl = `/api/thumbnail?path=${encodeURIComponent(item.path)}`;
-                previewHtml = `<img class="thumb-img" src="${thumbUrl}" loading="lazy" decoding="async" alt="thumb" onerror="this.outerHTML='<span class=\\'icon-large\\'>${fileIcon}</span>'">`;
+                previewHtml = `<img class="thumb-img" src="${thumbUrl}" loading="lazy" decoding="async" alt="thumb" onerror="this.replaceWith(thumbFallbackIcon('${iconKind}'))">`;
             } else {
-                previewHtml = `<span class="icon-large">${fileIcon}</span>`;
+                previewHtml = fileIconSpan(iconKind);
             }
 
             let actionBtnHtml = '';
@@ -1776,7 +1807,7 @@
             } else {
                 actionBtnHtml = `
                     <button class="btn-download btn-preview-item">${escapeHtml(t.view)}</button>
-                    <a class="btn-download btn-icon-only btn-file-item" href="/api/download?path=${encodeURIComponent(item.path)}" target="_blank" title="${escapeHtml(t.downloadFile)}">${escapeHtml(t.download)}</a>
+                    <a class="btn-download btn-icon-only btn-file-item" href="/api/download?path=${encodeURIComponent(item.path)}" target="_blank" title="${escapeHtml(t.downloadFile)}">${ICON_SVGS.download}</a>
                 `;
             }
 
@@ -1961,19 +1992,65 @@
             name.endsWith('.flac') || name.endsWith('.ogg');
     }
 
-    function getFileIconEmoji(item) {
-        if (item.isDirectory) return '📁';
-        if (item.isMediaImage) return '🖼️';
-        if (item.isMediaVideo) return '🎬';
-        if (isAudioFile(item)) return '🎵';
+    // Inline SVG icon set — stroke-based, inherits currentColor
+    const ICON_SVGS = {
+        folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>',
+        video: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>',
+        image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>',
+        audio: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>',
+        pdf: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="9" y1="15" x2="15" y2="15"/></svg>',
+        archive: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="21 8 21 21 3 21 3 8"/><rect x="1" y="3" width="22" height="5"/><line x1="10" y1="12" x2="14" y2="12"/></svg>',
+        apk: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="11"/></svg>',
+        text: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>',
+        code: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>',
+        file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>',
+        download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
+        clipboard: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>',
+        upload: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>',
+        zip: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
+        lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
+        zap: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>'
+    };
+
+    function navIconSvg(kind) {
+        return ICON_SVGS[kind] || '';
+    }
+
+    function thumbFallbackIcon(kind) {
+        const template = document.createElement('template');
+        template.innerHTML = fileIconSpan(kind);
+        return template.content.firstElementChild;
+    }
+    window.thumbFallbackIcon = thumbFallbackIcon;
+
+    function getFileIconKind(item) {
+        if (item.isDirectory) return 'folder';
+        if (item.isMediaImage) return 'image';
+        if (item.isMediaVideo) return 'video';
+        if (isAudioFile(item)) return 'audio';
 
         const name = item.name.toLowerCase();
-        if (name.endsWith('.pdf')) return '📑';
-        if (name.endsWith('.zip') || name.endsWith('.rar') || name.endsWith('.7z') || name.endsWith('.tar') || name.endsWith('.gz')) return '📦';
-        if (name.endsWith('.apk')) return '⚙️';
-        if (name.endsWith('.txt') || name.endsWith('.log') || name.endsWith('.md')) return '📝';
-        if (name.endsWith('.json') || name.endsWith('.html') || name.endsWith('.css') || name.endsWith('.js') || name.endsWith('.kt') || name.endsWith('.java') || name.endsWith('.py')) return '💻';
-        return '📄';
+        if (name.endsWith('.pdf')) return 'pdf';
+        if (name.endsWith('.zip') || name.endsWith('.rar') || name.endsWith('.7z') || name.endsWith('.tar') || name.endsWith('.gz')) return 'archive';
+        if (name.endsWith('.apk')) return 'apk';
+        if (name.endsWith('.txt') || name.endsWith('.log') || name.endsWith('.md')) return 'text';
+        if (name.endsWith('.json') || name.endsWith('.html') || name.endsWith('.css') || name.endsWith('.js') || name.endsWith('.kt') || name.endsWith('.java') || name.endsWith('.py')) return 'code';
+        return 'file';
+    }
+
+    function fileIconSpan(kind) {
+        const svg = ICON_SVGS[kind] || ICON_SVGS.file;
+        return `<span class="icon-large icon-${kind}">${svg}</span>`;
+    }
+
+    function mediaFilterMatches(item, filter) {
+        if (filter === 'folder') return !!item.isDirectory;
+        if (item.isDirectory) return false;
+        const name = (item.name || '').toLowerCase();
+        if (filter === 'video') return !!item.isMediaVideo || /\.(mp4|mkv|avi|mov|webm|3gp|ts|m4v)$/.test(name);
+        if (filter === 'photo') return !!item.isMediaImage || /\.(jpe?g|png|webp|gif|bmp|heic|heif|svg|tiff?|dng)$/.test(name);
+        if (filter === 'audio') return isAudioFile(item);
+        return true;
     }
 
     // ==========================================================================
@@ -2168,7 +2245,7 @@
             badge.textContent = t.clipboardOffBadge;
 
             banner.classList.add('banner-off');
-            if (bannerIcon) bannerIcon.textContent = '🔒';
+            if (bannerIcon) bannerIcon.innerHTML = ICON_SVGS.lock;
             if (bannerText) bannerText.textContent = t.clipboardOffNotice;
 
             if (composer) composer.classList.add('disabled');
@@ -2183,7 +2260,7 @@
             badge.textContent = t.clipboardReceiveBadge;
 
             banner.classList.add('banner-receive');
-            if (bannerIcon) bannerIcon.textContent = '📥';
+            if (bannerIcon) bannerIcon.innerHTML = ICON_SVGS.download;
             if (bannerText) bannerText.textContent = t.clipboardReceiveNotice;
 
             if (composer) composer.classList.remove('disabled');
@@ -2198,7 +2275,7 @@
             badge.textContent = t.clipboardTwoWayBadge;
 
             banner.classList.add('banner-twoway');
-            if (bannerIcon) bannerIcon.textContent = '⚡';
+            if (bannerIcon) bannerIcon.innerHTML = ICON_SVGS.zap;
             if (bannerText) bannerText.textContent = t.clipboardTwoWayNotice;
 
             if (composer) composer.classList.remove('disabled');
@@ -2409,14 +2486,14 @@
             const copyBtn = document.createElement('button');
             copyBtn.className = 'btn-item-action btn-item-copy';
             copyBtn.title = t.copyBtnText;
-            copyBtn.textContent = '📋 ' + t.copyBtnText;
+            copyBtn.textContent = t.copyBtnText;
             copyBtn.addEventListener('click', async () => {
                 const success = await copyTextToClipboard(item.text);
                 if (success) {
                     copyBtn.textContent = t.copiedText;
                     copyBtn.classList.add('copied');
                     setTimeout(() => {
-                        copyBtn.textContent = '📋 ' + t.copyBtnText;
+                        copyBtn.textContent = t.copyBtnText;
                         copyBtn.classList.remove('copied');
                     }, 1500);
                 }
@@ -2425,7 +2502,7 @@
             const deleteBtn = document.createElement('button');
             deleteBtn.className = 'btn-item-action btn-item-delete';
             deleteBtn.title = 'Delete';
-            deleteBtn.textContent = '🗑️';
+            deleteBtn.textContent = '✕';
             deleteBtn.addEventListener('click', async () => {
                 await deleteClipboardItem(item.id);
             });

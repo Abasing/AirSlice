@@ -3,177 +3,215 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <title>AirSlice Mobile Cloud Storage</title>
-    <link rel="stylesheet" href="/style.css?v=963">
+    <meta name="theme-color" content="#000000">
+    <title>AirSlice</title>
+    <link rel="stylesheet" href="/style.css?v=970">
 </head>
 <body>
-    <!-- Sticky Glassmorphism Top Navbar (Linear / Vercel Dark Style) -->
+
+    <!-- Sticky frosted top header -->
     <header class="navbar">
-        <div class="navbar-top-row">
-            <div class="navbar-left">
-                <div class="brand">
-                    <span class="logo-icon">⚡</span>
-                    <span class="logo-title">AirSlice Cloud</span>
+        <div class="navbar-inner">
+
+            <div class="navbar-top-row">
+                <div class="navbar-left">
+                    <div class="brand">
+                        <div class="brand-mark">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <circle cx="12" cy="12" r="2" fill="currentColor" stroke="none"/>
+                                <path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49"/>
+                                <path d="M19.07 4.93a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/>
+                            </svg>
+                        </div>
+                        <span class="logo-title">AirSlice</span>
+                    </div>
+                    <span class="connection-badge connection-wifi" id="conn-badge">
+                        <span class="conn-dot"></span>
+                        <span class="conn-text">Checking…</span>
+                    </span>
                 </div>
-                <!-- Dynamic Connection Mode Badge -->
-                <span class="connection-badge connection-wifi" id="conn-badge">📶 Checking...</span>
+
+                <div class="navbar-right">
+                    <button id="btn-clipboard-toggle" class="btn-ghost btn-nav-clipboard">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
+                        <span>Clipboard</span>
+                    </button>
+                    <button id="btn-upload-file" class="btn-primary-ios">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                        <span>Upload</span>
+                    </button>
+                    <input type="file" id="file-picker" multiple hidden>
+                </div>
             </div>
 
-            <div class="navbar-right">
-                <button id="btn-clipboard-toggle" class="btn-action-outline btn-nav-clipboard" title="Shared Clipboard">📋 Clipboard</button>
-                <button id="btn-upload-file" class="btn-action-primary">📤 Upload</button>
-                <input type="file" id="file-picker" multiple style="display: none;">
+            <div class="navbar-action-row">
+                <button id="btn-zip-current" class="btn-ghost btn-zip-nav">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                    <span>Download Folder</span>
+                </button>
+                <div class="search-box-wrapper">
+                    <svg class="search-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                    <input type="text" id="search-input" class="search-input" placeholder="Filter files in current folder…" autocomplete="off">
+                </div>
             </div>
-        </div>
 
-        <!-- Center Row: Quick Search Bar + Download Folder Button -->
-        <div class="navbar-action-row">
-            <button id="btn-zip-current" class="btn-action-outline" title="Download current folder as a compressed ZIP file">📦 Download Folder</button>
-            <div class="search-box-wrapper">
-                <input type="text" id="search-input" class="search-input" placeholder="🔍 Filter files in current folder..." autocomplete="off">
+            <div class="storage-container">
+                <div class="storage-info">
+                    <span id="storage-text">Loading storage…</span>
+                </div>
+                <div class="progress-bar-bg">
+                    <div class="progress-bar-fill" id="storage-bar" style="width: 0%;"></div>
+                </div>
             </div>
-        </div>
 
-        <!-- Live Storage Capacity Indicator -->
-        <div class="storage-container">
-            <div class="storage-info">
-                <span id="storage-text">Loading Storage...</span>
-            </div>
-            <div class="progress-bar-bg">
-                <div class="progress-bar-fill" id="storage-bar" style="width: 0%;"></div>
-            </div>
         </div>
     </header>
 
     <main class="container" id="main-container">
-        <!-- Interactive Breadcrumbs Bar & Selection Controls -->
+
+        <!-- Breadcrumbs + sort + selection -->
         <nav class="breadcrumbs-card" id="breadcrumbs-nav">
             <div class="breadcrumbs-left-group">
-                <button id="btn-nav-back" class="btn-nav-back hidden" title="Back to Previous Folder">←</button>
+                <button id="btn-nav-back" class="btn-nav-back hidden" title="Back to previous folder">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+                </button>
                 <div class="breadcrumbs-list" id="breadcrumbs">
                     <span class="crumb active">Storage Home</span>
                 </div>
             </div>
             <div class="nav-toolbar-right">
-                <!-- Minimalist Sort Controls Group -->
                 <div class="sort-controls-group">
-                    <select id="sort-select" class="sort-select">
-                        <option value="name">Sort by Name</option>
-                        <option value="modified">Sort by Modified</option>
-                        <option value="accessed">Sort by Accessed</option>
-                        <option value="size">Sort by Size</option>
-                    </select>
-                    <button id="btn-sort-direction" class="btn-sort-dir" title="Toggle Sort Direction">↑</button>
+                    <div class="sort-select-wrap">
+                        <select id="sort-select" class="sort-select">
+                            <option value="name">Sort by Name</option>
+                            <option value="modified">Sort by Modified</option>
+                            <option value="accessed">Sort by Accessed</option>
+                            <option value="size">Sort by Size</option>
+                        </select>
+                        <svg class="sort-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                    </div>
+                    <button id="btn-sort-direction" class="btn-sort-dir" title="Toggle sort direction">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg>
+                    </button>
                 </div>
-                <button id="btn-toggle-select-all" class="btn-action-outline btn-select-toggle">☑️ Select All</button>
+                <button id="btn-toggle-select-all" class="btn-ghost btn-select-toggle">Select All</button>
                 <span class="item-badge" id="item-count">0 items</span>
             </div>
         </nav>
 
-        <!-- Dynamic Files & Folders Grid -->
+        <!-- Media type filter pills -->
+        <div class="filter-pills" id="filter-pills">
+            <button class="filter-pill active" data-filter="all">All</button>
+            <button class="filter-pill" data-filter="video">Videos</button>
+            <button class="filter-pill" data-filter="photo">Photos</button>
+            <button class="filter-pill" data-filter="audio">Audio</button>
+            <button class="filter-pill" data-filter="folder">Folders</button>
+        </div>
+
+        <!-- Files & folders grid -->
         <div class="grid" id="grid">
-            <div class="loading-spinner">Scanning folder content...</div>
+            <div class="loading-spinner"><span class="spinner-dot"></span>Scanning folder content…</div>
         </div>
     </main>
 
-    <!-- Floating Bottom Batch Action Bar -->
+    <!-- Floating batch action dock -->
     <div class="batch-bar hidden" id="batch-bar">
         <div class="batch-info">
             <span class="batch-count-badge" id="batch-count">0 selected</span>
             <span class="batch-size" id="batch-size">(0 MB)</span>
         </div>
         <div class="batch-actions">
-            <button id="btn-batch-download-zip" class="btn-action-primary btn-batch-zip">
-                📦 Download Selected as ZIP
-            </button>
-            <button id="btn-batch-clear" class="btn-action-outline btn-batch-clear" title="Clear Selection">
-                ✕ Clear
+            <button id="btn-batch-download-zip" class="btn-primary-ios btn-batch-zip">Download ZIP</button>
+            <button id="btn-batch-clear" class="btn-icon-circle btn-batch-clear" title="Clear selection">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
             </button>
         </div>
     </div>
 
-    <!-- Sleek Interactive Lightbox / File Preview Modal -->
+    <!-- Lightbox / file preview -->
     <div class="modal-overlay hidden" id="lightbox-modal">
         <div class="lightbox-container" id="lightbox-container">
 
-            <!-- Lightbox Top Header Bar -->
             <div class="lightbox-header">
                 <div class="lightbox-title-group">
-                    <span class="lightbox-file-icon" id="lb-icon">📄</span>
+                    <span class="lightbox-file-icon" id="lb-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                    </span>
                     <span class="lightbox-title" id="lb-title">File Preview</span>
                     <span class="item-badge hidden" id="lb-res-badge">1920×1080</span>
                     <span class="item-badge hidden" id="lb-img-counter">1 / 1</span>
                 </div>
                 <div class="lightbox-actions">
-                    <a id="lb-btn-newtab" href="#" target="_blank" class="btn-lb-action hidden" title="Open in New Tab">↗ Open Tab</a>
-                    <a id="lb-btn-download" href="#" target="_blank" class="btn-lb-action btn-lb-primary">📥 Download</a>
-                    <button id="lb-btn-close" class="btn-lb-close" title="Close (Esc)">✕</button>
+                    <a id="lb-btn-newtab" href="#" target="_blank" class="btn-lb-action hidden">Open Tab</a>
+                    <a id="lb-btn-download" href="#" target="_blank" class="btn-lb-action btn-lb-primary">Download</a>
+                    <button id="lb-btn-close" class="btn-lb-close" title="Close (Esc)">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                    </button>
                 </div>
             </div>
 
-            <!-- Lightbox Dynamic Content Viewport -->
             <div class="lightbox-content" id="lb-content">
 
-                <!-- Layout 1: Media Theater View (Videos & Images) -->
+                <!-- Video & image theater -->
                 <div class="media-theater-layout hidden" id="lb-theater-layout">
                     <div class="codec-warning hidden" id="lb-codec-warning"></div>
                     <div class="media-viewport">
-                        <!-- Next / Previous Image Navigation Overlay Buttons -->
-                        <button id="lb-btn-prev-img" class="btn-img-nav btn-img-prev hidden" title="Previous Image (Left Arrow)">◀</button>
+                        <button id="lb-btn-prev-img" class="btn-img-nav btn-img-prev hidden" title="Previous image (Left Arrow)">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+                        </button>
 
                         <div id="lb-artplayer-container" class="artplayer-container hidden"></div>
                         <img id="lb-image-player" src="" alt="Full preview" class="media-element hidden">
 
-                        <button id="lb-btn-next-img" class="btn-img-nav btn-img-next hidden" title="Next Image (Right Arrow)">▶</button>
+                        <button id="lb-btn-next-img" class="btn-img-nav btn-img-next hidden" title="Next image (Right Arrow)">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                        </button>
                     </div>
                 </div>
 
-                <!-- Layout 2: 2-Column Split Metadata View (Documents, Audio, Archives, Code) -->
+                <!-- Documents, audio, archives -->
                 <div class="split-metadata-layout hidden" id="lb-split-layout">
 
-                    <!-- Left Column: File Metadata & Action Panel -->
                     <div class="metadata-panel">
-                        <h3 class="meta-heading" id="lb-meta-heading">File Metadata & Info</h3>
+                        <h3 class="meta-heading" id="lb-meta-heading">Details</h3>
 
                         <div class="meta-list">
                             <div class="meta-row">
-                                <span class="meta-label" id="lb-lbl-name">File Name:</span>
+                                <span class="meta-label" id="lb-lbl-name">Name</span>
                                 <span class="meta-val meta-val-highlight" id="lb-meta-name">file.ext</span>
                             </div>
                             <div class="meta-row">
-                                <span class="meta-label" id="lb-lbl-size">Exact Size:</span>
+                                <span class="meta-label" id="lb-lbl-size">Size</span>
                                 <span class="meta-val" id="lb-meta-size">0 MB (0 bytes)</span>
                             </div>
                             <div class="meta-row">
-                                <span class="meta-label" id="lb-lbl-type">MIME Type:</span>
+                                <span class="meta-label" id="lb-lbl-type">Type</span>
                                 <span class="meta-val" id="lb-meta-type">application/octet-stream</span>
                             </div>
                             <div class="meta-row">
-                                <span class="meta-label" id="lb-lbl-date">Last Modified:</span>
+                                <span class="meta-label" id="lb-lbl-date">Modified</span>
                                 <span class="meta-val" id="lb-meta-date">YYYY-MM-DD HH:mm</span>
                             </div>
                             <div class="meta-row">
-                                <span class="meta-label" id="lb-lbl-path">Storage Path:</span>
-                                <span class="meta-val meta-val-path" id="lb-meta-path">/storage/emulated/0/...</span>
+                                <span class="meta-label" id="lb-lbl-path">Path</span>
+                                <span class="meta-val meta-val-path" id="lb-meta-path">/storage/emulated/0/…</span>
                             </div>
                         </div>
 
                         <div class="meta-actions">
-                            <a id="lb-split-download-btn" href="#" target="_blank" class="btn-split-download">
-                                📥 Download File
-                            </a>
+                            <a id="lb-split-download-btn" href="#" target="_blank" class="btn-split-download">Download File</a>
                         </div>
                     </div>
 
-                    <!-- Right Column: Graphic / Audio Player / Thumbnail View -->
                     <div class="preview-graphic-panel">
                         <div class="graphic-card" id="lb-graphic-card">
-                            <span class="graphic-icon" id="lb-graphic-icon">📄</span>
+                            <span class="graphic-icon" id="lb-graphic-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                            </span>
                             <img id="lb-graphic-thumb" src="" alt="Thumbnail" class="graphic-thumb hidden">
 
-                            <!-- Embedded HTML5 Audio Player -->
                             <div class="audio-player-container hidden" id="lb-audio-container">
-                                <span class="audio-label">🎵 Audio Track Stream</span>
+                                <span class="audio-label">Audio Track Stream</span>
                                 <audio id="lb-audio-player" controls preload="metadata" class="audio-element">
                                     Your browser does not support audio playback.
                                 </audio>
@@ -185,26 +223,29 @@
 
             </div>
 
-            <!-- Lightbox Bottom Footer Bar -->
             <div class="lightbox-footer">
-                <span id="lb-footer-info" class="footer-info">AirSlice Mobile Cloud Storage • Fast Direct Transfer</span>
+                <span id="lb-footer-info" class="footer-info">AirSlice • Direct local streaming</span>
             </div>
 
         </div>
     </div>
 
-    <!-- Status / Notification Toast -->
+    <!-- Status toast -->
     <div class="info-toast hidden" id="info-toast">
-        <span class="info-icon" id="info-icon">📦</span>
-        <span class="info-text" id="info-text">Preparing download...</span>
+        <span class="info-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        </span>
+        <span class="info-text" id="info-text">Preparing download…</span>
     </div>
 
-    <!-- Floating Live Upload Progress & Speed Widget -->
+    <!-- Live upload progress card -->
     <div class="upload-toast hidden" id="upload-toast">
         <div class="upload-toast-header">
-            <span class="upload-icon">📤</span>
+            <span class="upload-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            </span>
             <div class="upload-title-group">
-                <div class="upload-filename" id="upload-filename">Uploading file...</div>
+                <div class="upload-filename" id="upload-filename">Uploading file…</div>
                 <div class="upload-speed" id="upload-speed">0 MB/s • 0% • ETA: 0s</div>
             </div>
         </div>
@@ -213,98 +254,101 @@
         </div>
     </div>
 
-    <!-- Drag & Drop Fullscreen Overlay -->
+    <!-- Drag & drop overlay -->
     <div class="drag-overlay hidden" id="drag-overlay">
         <div class="drag-modal">
-            <span class="drag-icon">📥</span>
+            <span class="drag-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            </span>
             <h2 id="drag-overlay-title">Drop files here to upload</h2>
-            <p id="drag-overlay-desc">Files stream directly into mobile flash storage at maximum Wi-Fi speed</p>
+            <p id="drag-overlay-desc">Files stream directly into phone storage at full local speed</p>
         </div>
     </div>
 
-    <!-- Inline Security Pairing & Login Modal -->
+    <!-- Pairing & PIN modal -->
     <div class="modal-overlay hidden" id="login-modal">
-        <div class="modal-card">
+        <div class="modal-card login-modal-card">
+            <div class="modal-emblem emblem-green">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            </div>
             <div class="modal-header">
-                <h2 id="login-modal-title">🔐 AirSlice Security Pairing</h2>
-                <p id="login-modal-subtitle">Request 1-Tap approval on phone OR enter the 4-digit PIN code displayed on screen.</p>
+                <h2 id="login-modal-title">AirSlice Pairing</h2>
+                <p id="login-modal-subtitle">Request 1-Tap approval on the phone, or enter the 4-digit PIN shown on screen.</p>
             </div>
             <div class="modal-body">
-                <!-- 1-Tap Quick Approval Section -->
-                <button id="btn-request-approval" class="btn-primary btn-approval">
-                    📱 Request 1-Tap Approval on Phone
-                </button>
+                <button id="btn-request-approval" class="btn-primary-ios btn-approval">Request 1-Tap Approval</button>
                 <div id="approval-status-text" class="status-subtext hidden">
-                    Waiting for approval on phone... ⏳
+                    Waiting for approval on the phone…
                 </div>
 
-                <div id="login-divider-text" class="divider-text">── OR ENTER PIN CODE ──</div>
+                <div id="login-divider-text" class="divider-text">or enter PIN code</div>
 
-                <!-- PIN Code Fallback Section -->
-                <input type="text" id="pin-input" class="pin-field" maxlength="4" placeholder="••••" pattern="[0-9]*" inputmode="numeric">
+                <input type="text" id="pin-input" class="pin-field" maxlength="4" placeholder="••••" pattern="[0-9]*" inputmode="numeric" autocomplete="off">
                 <button id="btn-login" class="btn-secondary">Submit PIN</button>
                 <div id="login-error" class="error-text"></div>
             </div>
         </div>
     </div>
 
-    <!-- Confirmation Modal for Folder Download (Prevent Accidental Large Downloads) -->
+    <!-- Folder ZIP confirmation -->
     <div class="modal-overlay hidden" id="confirm-zip-modal">
         <div class="modal-card confirm-modal-card">
+            <div class="modal-emblem emblem-blue">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            </div>
             <div class="modal-header">
-                <h2 id="confirm-zip-title">📦 Download Folder as ZIP?</h2>
+                <h2 id="confirm-zip-title">Download Folder as ZIP?</h2>
                 <div id="confirm-zip-desc" class="confirm-desc-content">
                     <p>Are you sure you want to download this folder? All files will be compressed into a ZIP archive.</p>
                 </div>
             </div>
             <div class="confirm-modal-actions">
                 <button id="btn-confirm-zip-cancel" class="btn-secondary">Cancel</button>
-                <button id="btn-confirm-zip-proceed" class="btn-primary">Download ZIP</button>
+                <button id="btn-confirm-zip-proceed" class="btn-primary-ios">Download ZIP</button>
             </div>
         </div>
     </div>
 
-    <!-- Sleek Shared Clipboard Modal / Panel -->
+    <!-- Shared clipboard -->
     <div class="modal-overlay hidden" id="clipboard-modal">
         <div class="modal-card clipboard-modal-card">
-            <!-- Header -->
+
             <div class="clipboard-header">
                 <div class="clipboard-title-group">
-                    <span class="clipboard-header-icon">📋</span>
+                    <span class="clipboard-header-icon">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
+                    </span>
                     <h2 id="clipboard-title" class="clipboard-title">Shared Clipboard</h2>
                     <span id="clipboard-mode-badge" class="clipboard-badge badge-off">Off</span>
                 </div>
                 <div class="clipboard-header-actions">
-                    <button id="btn-clipboard-clear-all" class="btn-action-outline btn-clipboard-clear hidden" title="Clear all items in session">🗑️ Clear</button>
-                    <button id="btn-clipboard-close" class="btn-lb-close" title="Close (Esc)">✕</button>
+                    <button id="btn-clipboard-clear-all" class="btn-ghost btn-clipboard-clear hidden">Clear All</button>
+                    <button id="btn-clipboard-close" class="btn-lb-close" title="Close (Esc)">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                    </button>
                 </div>
             </div>
 
-            <!-- Mode Notice / Status Banner -->
             <div id="clipboard-status-banner" class="clipboard-status-banner banner-off">
-                <span id="clipboard-status-icon">🔒</span>
+                <span id="clipboard-status-icon"></span>
                 <span id="clipboard-status-text">Clipboard sharing is OFF on the phone. Enable Receive Only or Two-Way in AirSlice to use it.</span>
             </div>
 
-            <!-- Send-to-Phone Composer -->
             <div class="clipboard-composer" id="clipboard-composer">
                 <div class="composer-header">
                     <label for="clipboard-input" id="lbl-composer-title" class="composer-label">Send Text to Phone</label>
                     <span id="clipboard-byte-counter" class="byte-counter">0</span>
                 </div>
                 <div class="composer-input-wrapper">
-                    <textarea id="clipboard-input" class="clipboard-textarea" rows="3" placeholder="Type or paste text to send to phone..."></textarea>
+                    <textarea id="clipboard-input" class="clipboard-textarea" rows="3" placeholder="Type or paste text to send to the phone…"></textarea>
                 </div>
                 <div class="composer-footer">
                     <span class="composer-hint" id="clipboard-composer-hint">Press Ctrl+Enter to send</span>
-                    <button id="btn-clipboard-send" class="btn-action-primary btn-clipboard-send">
-                        📤 Send
-                    </button>
+                    <button id="btn-clipboard-send" class="btn-primary-ios btn-clipboard-send">Send</button>
                 </div>
                 <div id="clipboard-composer-error" class="error-text hidden"></div>
             </div>
 
-            <!-- Clipboard History Feed -->
             <div class="clipboard-history-section">
                 <div class="history-header">
                     <span class="history-title" id="clipboard-history-title">Session History</span>
@@ -317,14 +361,13 @@
                 </div>
             </div>
 
-            <!-- Footer Privacy Note -->
             <div class="clipboard-footer">
-                <span id="clipboard-footer-note" class="footer-info">🔒 Kept in RAM only — cleared when server stops</span>
+                <span id="clipboard-footer-note" class="footer-info">Kept in RAM only — cleared when the server stops</span>
             </div>
         </div>
     </div>
 
     <script src="/vendor/artplayer.js"></script>
-    <script src="/app.js?v=963"></script>
+    <script src="/app.js?v=970"></script>
 </body>
 </html>
