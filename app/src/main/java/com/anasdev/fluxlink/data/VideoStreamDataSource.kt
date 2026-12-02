@@ -16,45 +16,92 @@ data class ByteRangeSpec(
     val fileLength: Long,
 )
 
+/**
+ * Outcome of parsing an HTTP Range header against a media file.
+ *
+ * [FullFile] means the server should ignore the range request and serve the
+ * whole resource with `200 OK` (missing header, unknown unit, or malformed
+ * syntax). [Unsatisfiable] means the range was syntactically valid but cannot
+ * be served, which maps to `416 Range Not Satisfiable`. [Partial] maps to
+ * `206 Partial Content`.
+ */
+sealed class VideoRangeRequest {
+    data class FullFile(val fileLength: Long) : VideoRangeRequest()
+    data class Partial(val spec: ByteRangeSpec) : VideoRangeRequest()
+    data class Unsatisfiable(val fileLength: Long) : VideoRangeRequest()
+}
+
 @Singleton
 class VideoStreamDataSource @Inject constructor(
     private val serverDispatchers: ServerDispatchers,
     private val directBufferPool: DirectBufferPool
 ) {
 
-    /**
-     * Parses the HTTP Range header (e.g., "bytes=2000000000-" or "bytes=0-1024")
-     * against the specified file's total size.
-     */
-    fun parseRangeHeader(file: File, rangeHeader: String?): ByteRangeSpec {
-        val fileLength = file.length()
-        if (rangeHeader.isNullOrBlank() || !rangeHeader.startsWith("bytes=")) {
-            return ByteRangeSpec(
-                startByte = 0L,
-                endByte = (fileLength - 1L).coerceAtLeast(0L),
-                contentLength = fileLength,
-                fileLength = fileLength,
-            )
+    companion object {
+
+        /**
+         * Parses an HTTP Range header (e.g. `bytes=0-1024`, `bytes=2000000000-`,
+         * `bytes=-500`) against the given file length, following RFC 9110
+         * section 14.2. Malformed ranges are ignored rather than rejected.
+         */
+        fun parseRangeHeader(fileLength: Long, rangeHeader: String?): VideoRangeRequest {
+            if (rangeHeader.isNullOrBlank() || !rangeHeader.startsWith("bytes=")) {
+                return VideoRangeRequest.FullFile(fileLength)
+            }
+            if (fileLength <= 0L) {
+                return VideoRangeRequest.Unsatisfiable(fileLength)
+            }
+
+            val rangeValue = rangeHeader.substringAfter("bytes=").trim()
+            if (rangeValue.isEmpty() || rangeValue.contains(',')) {
+                // Multiple ranges are unsupported; ignore the header and serve the full file.
+                return VideoRangeRequest.FullFile(fileLength)
+            }
+
+            val dashIndex = rangeValue.indexOf('-')
+            if (dashIndex < 0) {
+                return VideoRangeRequest.FullFile(fileLength)
+            }
+
+            val startToken = rangeValue.substring(0, dashIndex).trim()
+            val endToken = rangeValue.substring(dashIndex + 1).trim()
+
+            return if (startToken.isEmpty()) {
+                // Suffix range `bytes=-N`: the last N bytes of the file.
+                val suffixLength = endToken.toLongOrNull()
+                    ?: return VideoRangeRequest.FullFile(fileLength)
+                if (suffixLength <= 0L) {
+                    return VideoRangeRequest.FullFile(fileLength)
+                }
+                val startByte = (fileLength - suffixLength).coerceAtLeast(0L)
+                VideoRangeRequest.Partial(
+                    ByteRangeSpec(
+                        startByte = startByte,
+                        endByte = fileLength - 1L,
+                        contentLength = fileLength - startByte,
+                        fileLength = fileLength,
+                    )
+                )
+            } else {
+                val startByte = startToken.toLongOrNull()
+                    ?: return VideoRangeRequest.FullFile(fileLength)
+                if (startByte < 0L || startByte >= fileLength) {
+                    return VideoRangeRequest.Unsatisfiable(fileLength)
+                }
+                val endByte = (endToken.toLongOrNull() ?: fileLength - 1L).coerceAtMost(fileLength - 1L)
+                if (endByte < startByte) {
+                    return VideoRangeRequest.FullFile(fileLength)
+                }
+                VideoRangeRequest.Partial(
+                    ByteRangeSpec(
+                        startByte = startByte,
+                        endByte = endByte,
+                        contentLength = endByte - startByte + 1L,
+                        fileLength = fileLength,
+                    )
+                )
+            }
         }
-
-        val rangeValue = rangeHeader.substringAfter("bytes=").trim()
-        val parts = rangeValue.split("-")
-
-        var startByte = parts.getOrNull(0)?.toLongOrNull() ?: 0L
-        var endByte = parts.getOrNull(1)?.toLongOrNull() ?: (fileLength - 1L)
-
-        if (startByte < 0L) startByte = 0L
-        if (endByte >= fileLength) endByte = fileLength - 1L
-        if ((startByte > endByte) && fileLength > 0) startByte = endByte
-
-        val contentLength = if (fileLength > 0) (endByte - startByte) + 1L else 0L
-
-        return ByteRangeSpec(
-            startByte = startByte,
-            endByte = endByte,
-            contentLength = contentLength,
-            fileLength = fileLength,
-        )
     }
 
     /**

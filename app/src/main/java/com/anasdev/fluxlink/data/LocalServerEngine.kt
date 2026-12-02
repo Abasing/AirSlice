@@ -408,8 +408,9 @@ class LocalServerEngine @Inject constructor(
                         val videoFile = resolvedVideo
                         if (videoFile.exists() && videoFile.isFile && videoFile.canRead()) {
                             val rangeHeader = headersMap["range"]
-                            val rangeSpec = videoStreamDataSource.parseRangeHeader(videoFile, rangeHeader)
+                            val rangeRequest = VideoStreamDataSource.parseRangeHeader(videoFile.length(), rangeHeader)
                             val mimeType = fileManager.getMimeType(videoFile)
+                            val isHeadRequest = method.equals("HEAD", ignoreCase = true)
 
                             fileAccessTracker.recordAccess(videoFile.absolutePath)
                             connectedSessionManager.updateClientActivity(
@@ -417,11 +418,12 @@ class LocalServerEngine @Inject constructor(
                                 ClientActivityType.STREAMING_VIDEO,
                                 videoFile.name
                             )
-                            sendPartialContentVideoResponse(
+                            sendVideoStreamResponse(
                                 outputStream = outputStream,
                                 file = videoFile,
-                                rangeSpec = rangeSpec,
-                                mimeType = mimeType
+                                rangeRequest = rangeRequest,
+                                mimeType = mimeType,
+                                isHeadRequest = isHeadRequest
                             )
                         } else {
                             send404Response(outputStream, "Video file not found or unreadable")
@@ -456,7 +458,7 @@ class LocalServerEngine @Inject constructor(
                                 }
                             }
 
-                            sendFileNioChannelResponse(outputStream, viewFile, mimeType, isInline = true)
+                            sendFileNioChannelResponse(outputStream, viewFile, mimeType, isInline = true, isHeadRequest = method.equals("HEAD", ignoreCase = true))
                         } else {
                             send404Response(outputStream, "File not found or unreadable")
                         }
@@ -478,7 +480,7 @@ class LocalServerEngine @Inject constructor(
                                 ClientActivityType.DOWNLOADING,
                                 downloadFile.name
                             )
-                            sendFileNioChannelResponse(outputStream, downloadFile, mimeType, isInline = false)
+                            sendFileNioChannelResponse(outputStream, downloadFile, mimeType, isInline = false, isHeadRequest = method.equals("HEAD", ignoreCase = true))
                         } else {
                             send404Response(outputStream, "File not found or unreadable")
                         }
@@ -579,29 +581,79 @@ class LocalServerEngine @Inject constructor(
         }
     }
 
-    private suspend fun sendPartialContentVideoResponse(
+    private suspend fun sendVideoStreamResponse(
         outputStream: OutputStream,
         file: File,
-        rangeSpec: ByteRangeSpec,
-        mimeType: String
+        rangeRequest: VideoRangeRequest,
+        mimeType: String,
+        isHeadRequest: Boolean
     ) {
         try {
-            val headers = """
-                HTTP/1.1 206 Partial Content
-                Accept-Ranges: bytes
-                Content-Range: bytes ${rangeSpec.startByte}-${rangeSpec.endByte}/${rangeSpec.fileLength}
-                Content-Length: ${rangeSpec.contentLength}
-                Content-Type: $mimeType
-                Cache-Control: no-cache, no-store, must-revalidate, max-age=0
-                Connection: close
+            val headers = when (rangeRequest) {
+                is VideoRangeRequest.Unsatisfiable -> {
+                    """
+                        HTTP/1.1 416 Range Not Satisfiable
+                        Content-Range: bytes */${rangeRequest.fileLength}
+                        Content-Length: 0
+                        Content-Type: $mimeType
+                        Accept-Ranges: bytes
+                        Cache-Control: no-cache, no-store, must-revalidate, max-age=0
+                        Connection: close
 
-            """.trimIndent() + "\r\n"
+                    """.trimIndent() + "\r\n"
+                }
+
+                is VideoRangeRequest.FullFile -> {
+                    """
+                        HTTP/1.1 200 OK
+                        Content-Type: $mimeType
+                        Content-Length: ${rangeRequest.fileLength}
+                        Accept-Ranges: bytes
+                        Cache-Control: no-cache, no-store, must-revalidate, max-age=0
+                        Connection: close
+
+                    """.trimIndent() + "\r\n"
+                }
+
+                is VideoRangeRequest.Partial -> {
+                    """
+                        HTTP/1.1 206 Partial Content
+                        Accept-Ranges: bytes
+                        Content-Range: bytes ${rangeRequest.spec.startByte}-${rangeRequest.spec.endByte}/${rangeRequest.spec.fileLength}
+                        Content-Length: ${rangeRequest.spec.contentLength}
+                        Content-Type: $mimeType
+                        Cache-Control: no-cache, no-store, must-revalidate, max-age=0
+                        Connection: close
+
+                    """.trimIndent() + "\r\n"
+                }
+            }
 
             withContext(Dispatchers.IO) {
                 outputStream.write(headers.toByteArray(Charsets.UTF_8))
             }
 
-            videoStreamDataSource.streamByteRange(file, rangeSpec, outputStream)
+            if (isHeadRequest) return
+
+            when (rangeRequest) {
+                is VideoRangeRequest.Unsatisfiable -> Unit
+                is VideoRangeRequest.FullFile -> videoStreamDataSource.streamByteRange(
+                    file = file,
+                    rangeSpec = ByteRangeSpec(
+                        startByte = 0L,
+                        endByte = (rangeRequest.fileLength - 1L).coerceAtLeast(0L),
+                        contentLength = rangeRequest.fileLength,
+                        fileLength = rangeRequest.fileLength,
+                    ),
+                    outputStream = outputStream
+                )
+
+                is VideoRangeRequest.Partial -> videoStreamDataSource.streamByteRange(
+                    file = file,
+                    rangeSpec = rangeRequest.spec,
+                    outputStream = outputStream
+                )
+            }
         } catch (_: Exception) {
             // Graceful handling of client-abort during video seeking
         }
@@ -612,6 +664,7 @@ class LocalServerEngine @Inject constructor(
         file: File,
         mimeType: String,
         isInline: Boolean,
+        isHeadRequest: Boolean = false,
         cacheControl: String = "no-cache, no-store, must-revalidate, max-age=0"
     ) = withContext(serverDispatchers.heavyTransferDispatcher) {
         try {
@@ -629,6 +682,7 @@ class LocalServerEngine @Inject constructor(
             """.trimIndent() + "\r\n"
 
             outputStream.write(headers.toByteArray(Charsets.UTF_8))
+            if (isHeadRequest) return@withContext
 
             // Zero-GC Direct Memory Mapped NIO FileChannel stream transfer with 512 KB Reusable Direct Buffer
             FileInputStream(file).use { fis ->
