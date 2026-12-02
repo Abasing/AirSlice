@@ -89,6 +89,14 @@ class Mp4TrackAnalyzer @Inject constructor() {
         val end: Long
     )
 
+    /** Box within an in-memory moov array; moov boxes are capped at MAX_MOOV_BYTES so Int offsets are safe. */
+    private class Box(
+        val type: Int,
+        val start: Int,
+        val payloadStart: Int,
+        val end: Int
+    )
+
     /** LRU cache of reordered moov boxes keyed by file identity and chosen track. */
     private val reorderCache = object : LinkedHashMap<String, ByteArray>(0, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>): Boolean = size > 4
