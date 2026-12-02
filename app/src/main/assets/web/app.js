@@ -917,17 +917,20 @@
         }
     }
 
-    // Sidecar subtitles (SRT/VTT) sharing the video's base name in the same folder
+    // Sidecar subtitles (SRT/ASS/VTT) sharing the video's base name in the same folder
     function findSidecarSubtitles(videoItem) {
         const baseName = videoItem.name.replace(/\.[^.]+$/, '');
         if (!baseName) return [];
         return currentFolderItems
-            .filter(f => !f.isDirectory && /\.(srt|vtt)$/i.test(f.name) && f.name.replace(/\.[^.]+$/, '') === baseName)
-            .map(f => ({
-                url: `/api/view?path=${encodeURIComponent(f.path)}`,
-                name: f.name,
-                type: f.name.toLowerCase().endsWith('.srt') ? 'srt' : 'vtt'
-            }));
+            .filter(f => !f.isDirectory && /\.(srt|ass|vtt)$/i.test(f.name) && f.name.replace(/\.[^.]+$/, '') === baseName)
+            .map(f => {
+                const ext = f.name.toLowerCase().split('.').pop();
+                return {
+                    url: `/api/view?path=${encodeURIComponent(f.path)}`,
+                    name: f.name,
+                    type: ext
+                };
+            });
     }
 
     function buildArtPlayer(container, streamUrl, videoItem) {
