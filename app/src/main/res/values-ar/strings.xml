@@ -140,4 +140,13 @@
     <string name="clipboard_share_enable_prompt">مشاركة الحافظة معطلة حالياً. هل ترغب في تفعيل المزامنة بالإتجاهين للإرسال؟</string>
     <string name="clipboard_share_server_stopped">يرجى تشغيل الخادم أولاً للمشاركة مع الأجهزة المتصلة</string>
     <string name="clipboard_enable_and_send">تفعيل وإرسال</string>
+    <string name="standby">في الانتظار</string>
+    <string name="start_broadcast">بدء البث</string>
+    <string name="broadcast_subtitle">بث الوسائط من هاتفك إلى أي متصفح عبر اتصالك المحلي.</string>
+    <string name="end_stream">إنهاء البث</string>
+    <string name="ready_to_broadcast">جاهز للبث</string>
+    <string name="receivers_tile">المستقبلون</string>
+    <string name="port_tile">المنفذ</string>
+    <string name="live_status_format">مباشر • %1$s</string>
+    <string name="pin_tile">رمز PIN</string>
 </resources>

@@ -146,4 +146,13 @@
     <string name="clipboard_share_enable_prompt">Clipboard sharing is currently OFF. Turn on Two-Way to send?</string>
     <string name="clipboard_share_server_stopped">Start the server first to share with connected devices</string>
     <string name="clipboard_enable_and_send">Enable &amp; Send</string>
+    <string name="standby">Standby</string>
+    <string name="start_broadcast">Start Broadcast</string>
+    <string name="broadcast_subtitle">Stream media from your phone to any browser on your local link.</string>
+    <string name="end_stream">End Stream</string>
+    <string name="ready_to_broadcast">Ready to Broadcast</string>
+    <string name="receivers_tile">Receivers</string>
+    <string name="port_tile">Port</string>
+    <string name="live_status_format">Live • %1$s</string>
+    <string name="pin_tile">PIN</string>
 </resources>

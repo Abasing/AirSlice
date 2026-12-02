@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
 package com.anasdev.fluxlink.presentation.ui.screens
 
 import android.Manifest
@@ -15,7 +17,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -52,32 +54,24 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -90,16 +84,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
@@ -119,10 +112,17 @@ import com.anasdev.fluxlink.domain.model.ConnectionMode
 import com.anasdev.fluxlink.domain.model.ServerStatus
 import com.anasdev.fluxlink.presentation.state.HomeUiState
 import com.anasdev.fluxlink.presentation.state.HomeViewModel
+import com.anasdev.fluxlink.presentation.ui.theme.Hairline
+import com.anasdev.fluxlink.presentation.ui.theme.HairlineStrong
 import com.anasdev.fluxlink.presentation.ui.theme.IosAmber
 import com.anasdev.fluxlink.presentation.ui.theme.IosBlue
 import com.anasdev.fluxlink.presentation.ui.theme.IosGreen
 import com.anasdev.fluxlink.presentation.ui.theme.IosRed
+import com.anasdev.fluxlink.presentation.ui.theme.Surface1
+import com.anasdev.fluxlink.presentation.ui.theme.Surface2
+import com.anasdev.fluxlink.presentation.ui.theme.Surface3
+import com.anasdev.fluxlink.presentation.ui.theme.TextSecondary
+import com.anasdev.fluxlink.presentation.ui.theme.TextTertiary
 
 fun String.toAsciiDigits(): String = buildString(length) {
     for (ch in this@toAsciiDigits) {
@@ -144,7 +144,7 @@ fun HomeScreen(
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-    var showInspectorDialog by remember { mutableStateOf(false) }
+    var showInspectorSheet by remember { mutableStateOf(false) }
     var showExitConfirmDialog by remember { mutableStateOf(false) }
 
     val notificationReqText = stringResource(id = R.string.notification_permission_required)
@@ -250,7 +250,7 @@ fun HomeScreen(
                     painter = painterResource(id = R.drawable.ic_server_notification),
                     contentDescription = stringResource(id = R.string.connection_request_title),
                     modifier = Modifier.size(32.dp),
-                    tint = MaterialTheme.colorScheme.primary
+                    tint = IosBlue
                 )
             },
             title = {
@@ -304,19 +304,6 @@ fun HomeScreen(
                 }
             },
             dismissButton = {}
-        )
-    }
-
-    // Server & Network Inspector Dialog
-    if (showInspectorDialog) {
-        ServerInspectorDialog(
-            uiState = uiState,
-            isLandscape = isLandscape,
-            onDismiss = { showInspectorDialog = false },
-            onOpenHotspotSettings = {
-                showInspectorDialog = false
-                HotspotHelper.openHotspotSettings(context)
-            }
         )
     }
 
@@ -393,38 +380,26 @@ fun HomeScreen(
         )
     }
 
+    // Connection Inspector bottom sheet
+    if (showInspectorSheet) {
+        InspectorSheet(
+            uiState = uiState,
+            isLandscape = isLandscape,
+            onDismiss = { showInspectorSheet = false },
+            onOpenHotspotSettings = {
+                showInspectorSheet = false
+                HotspotHelper.openHotspotSettings(context)
+            }
+        )
+    }
+
     Scaffold(
-        topBar = {
-            CenterAlignedTopAppBar(
-                navigationIcon = {
-                    Text(
-                        text = stringResource(id = R.string.app_name),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 22.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 16.dp)
-                    )
-                },
-                title = {
-                    ConnectionModePill(
-                        mode = uiState.networkState.connectionMode,
-                        onClick = { showInspectorDialog = true }
-                    )
-                },
-                actions = {
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = stringResource(id = R.string.settings_title),
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent
-                ),
-                modifier = Modifier.padding(horizontal = 8.dp)
+        containerColor = MaterialTheme.colorScheme.background,
+        bottomBar = {
+            FloatingDock(
+                mode = uiState.networkState.connectionMode,
+                onOpenInspector = { showInspectorSheet = true },
+                onOpenSettings = onOpenSettings
             )
         }
     ) { innerPadding ->
@@ -432,8 +407,33 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 20.dp, vertical = 12.dp)
+                .padding(horizontal = 20.dp)
         ) {
+
+            // Minimalist large-title header with live status pill
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp, bottom = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(id = R.string.app_name),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 32.sp,
+                    letterSpacing = (-0.5).sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                HeaderStatusPill(
+                    uiState = uiState,
+                    isServerRunning = isServerRunning,
+                    onClick = { showInspectorSheet = true }
+                )
+            }
+
             // Storage Access Permission Warning Banner (if missing)
             if (!uiState.hasStorageAccess) {
                 StoragePermissionBanner(
@@ -448,139 +448,83 @@ fun HomeScreen(
                     (fadeIn(tween(400)) + slideInVertically(tween(400)) { height -> height / 3 })
                         .togetherWith(fadeOut(tween(300)) + slideOutVertically(tween(300)) { height -> -height / 3 })
                 },
-                label = "powerControlMorphingTransition",
+                label = "broadcastStateTransition",
                 modifier = Modifier.fillMaxSize()
             ) { running ->
                 if (!running) {
-                    // STOPPED / DISCONNECTED / READY STATES (Centered Control)
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(if (isLandscape) 8.dp else 24.dp)
-                        ) {
-                            PowerControlButton(
-                                isNetworkAvailable = isNetworkAvailable,
-                                onClick = { onToggleServer() }
-                            )
-
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier.padding(horizontal = 16.dp)
-                            ) {
-                                Text(
-                                    text = if (!isNetworkAvailable)
-                                        stringResource(id = R.string.no_network_connection)
-                                    else
-                                        stringResource(id = R.string.ready_to_share),
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = if (isLandscape) 18.sp else 22.sp,
-                                    textAlign = TextAlign.Center
-                                )
-                                Text(
-                                    text = if (!isNetworkAvailable)
-                                        stringResource(id = R.string.connect_network_subtitle)
-                                    else
-                                        stringResource(id = R.string.tap_to_launch_server),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontSize = if (isLandscape) 12.sp else 14.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
+                    // STANDBY: Continuity platter + pill-shaped broadcast button
+                    StandbyView(
+                        isNetworkAvailable = isNetworkAvailable,
+                        connectionMode = uiState.networkState.connectionMode,
+                        isLandscape = isLandscape,
+                        onStartBroadcast = { onToggleServer() }
+                    )
                 } else {
-                    // SERVER RUNNING STATE C (Morphed Glassmorphic Control Bar + Telemetry + Devices)
+                    // LIVE: hero stream card, receivers, shared clipboard
                     if (isLandscape) {
-                        // Landscape Mode: 2-Column Responsive Layout
                         Row(
                             modifier = Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.spacedBy(20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
                             verticalAlignment = Alignment.Top
                         ) {
-                            // Left Column: Morphed Top Bar + Connected Devices List
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .fillMaxHeight(),
-                                verticalArrangement = Arrangement.spacedBy(16.dp)
+                                    .fillMaxHeight()
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                MorphingGlassmorphicControlBar(
+                                StreamHeroCard(
                                     uiState = uiState,
-                                    onStopServer = { onToggleServer() },
+                                    onEndStream = { onToggleServer() },
+                                    onCopyUrl = { copyToClipboard(it, serverUrlLabel) },
+                                    onShareUrl = { shareUrl(it) },
                                     onCopyPin = { copyToClipboard(it, pairingPinLabel) }
                                 )
-
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .weight(1f)
-                                        .verticalScroll(rememberScrollState())
-                                ) {
-                                    ConnectedDevicesSection(
-                                        clients = uiState.connectedClients,
-                                        onRevokeSession = { viewModel.revokeClientSession(it) }
-                                    )
-
-                                    SharedClipboardSection(
-                                        uiState = uiState,
-                                        onModeChange = { viewModel.setClipboardMode(it) },
-                                        onPushPhoneClipboard = { viewModel.pushPhoneClipboard() },
-                                        onSendCustomText = { viewModel.addCustomClipboardText(it) },
-                                        onCopyItem = {
-                                            viewModel.copyItemToSystemClipboard(it)
-                                            Toast.makeText(context, clipboardCopiedText, Toast.LENGTH_SHORT).show()
-                                        },
-                                        onDeleteItem = { viewModel.removeClipboardItem(it) },
-                                        onClearAll = { viewModel.clearClipboardHistory() }
-                                    )
-                                }
                             }
 
-                            // Right Column: Horizontally arranged QR + URL Connection Card
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .fillMaxHeight(),
-                                verticalArrangement = Arrangement.Center,
-                                horizontalAlignment = Alignment.CenterHorizontally
+                                    .fillMaxHeight()
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                ServerRunningConnectionCardLandscape(
+                                ConnectedReceiversSection(
+                                    clients = uiState.connectedClients,
+                                    onRevokeSession = { viewModel.revokeClientSession(it) }
+                                )
+
+                                SharedClipboardSection(
                                     uiState = uiState,
-                                    onCopyUrl = { copyToClipboard(it, serverUrlLabel) },
-                                    onShareUrl = { shareUrl(it) }
+                                    onModeChange = { viewModel.setClipboardMode(it) },
+                                    onPushPhoneClipboard = { viewModel.pushPhoneClipboard() },
+                                    onSendCustomText = { viewModel.addCustomClipboardText(it) },
+                                    onCopyItem = {
+                                        viewModel.copyItemToSystemClipboard(it)
+                                        Toast.makeText(context, clipboardCopiedText, Toast.LENGTH_SHORT).show()
+                                    },
+                                    onDeleteItem = { viewModel.removeClipboardItem(it) },
+                                    onClearAll = { viewModel.clearClipboardHistory() }
                                 )
                             }
                         }
                     } else {
-                        // Portrait Mode: Top Bar -> QR Card -> Connected Devices Section
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            MorphingGlassmorphicControlBar(
+                            StreamHeroCard(
                                 uiState = uiState,
-                                onStopServer = { onToggleServer() },
+                                onEndStream = { onToggleServer() },
+                                onCopyUrl = { copyToClipboard(it, serverUrlLabel) },
+                                onShareUrl = { shareUrl(it) },
                                 onCopyPin = { copyToClipboard(it, pairingPinLabel) }
                             )
 
-                            ServerRunningConnectionCard(
-                                uiState = uiState,
-                                onCopyUrl = { copyToClipboard(it, serverUrlLabel) },
-                                onShareUrl = { shareUrl(it) }
-                            )
-
-                            ConnectedDevicesSection(
+                            ConnectedReceiversSection(
                                 clients = uiState.connectedClients,
                                 onRevokeSession = { viewModel.revokeClientSession(it) }
                             )
@@ -605,840 +549,550 @@ fun HomeScreen(
     }
 }
 
-/**
- * Large Interactive Power Button for State A (No Network) and State B (Ready to Share).
- */
+/** Compact live status pill in the header: Standby, Reconnecting, or Live with uptime. */
 @Composable
-private fun PowerControlButton(
-    isNetworkAvailable: Boolean,
+private fun HeaderStatusPill(
+    uiState: HomeUiState,
+    isServerRunning: Boolean,
     onClick: () -> Unit
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "pulseTransition")
-    val pulseScale by infiniteTransition.animateFloat(
-        initialValue = 1.0f,
-        targetValue = 1.12f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulseScale"
-    )
-    val pulseAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.4f,
-        targetValue = 0.05f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulseAlpha"
-    )
+    val isReconnecting = uiState.serverStatus == ServerStatus.RECONNECTING
 
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier.size(175.dp)
-    ) {
-        // Outer Pulsing Halo Ring for State B (Network Available, Ready to Launch)
-        if (isNetworkAvailable) {
-            Box(
-                modifier = Modifier
-                    .size(165.dp)
-                    .scale(pulseScale)
-                    .clip(CircleShape)
-                    .background(IosGreen.copy(alpha = pulseAlpha))
-            )
-        }
-
-        // Main 148.dp Circular Power Control
-        val buttonBackground = when {
-            !isNetworkAvailable -> Brush.linearGradient(
-                colors = listOf(
-                    MaterialTheme.colorScheme.surfaceContainerHighest,
-                    MaterialTheme.colorScheme.surfaceContainerHigh
-                )
-            )
-            else -> Brush.linearGradient(
-                colors = listOf(
-                    IosGreen,
-                    Color(0xFF248A3D)
-                )
-            )
-        }
-
-        val iconTint = if (!isNetworkAvailable)
-            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-        else
-            Color.White
-
-        Box(
-            modifier = Modifier
-                .size(148.dp)
-                .clip(CircleShape)
-                .background(buttonBackground)
-                .border(
-                    width = 2.dp,
-                    color = if (isNetworkAvailable) IosGreen.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant,
-                    shape = CircleShape
-                )
-                .clickable(enabled = isNetworkAvailable) { onClick() },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                painter = painterResource(id = if (isNetworkAvailable) R.drawable.ic_power_settings else R.drawable.ic_wifi_off),
-                contentDescription = "Power Control",
-                modifier = Modifier.size(54.dp),
-                tint = iconTint
-            )
-        }
+    val label = when {
+        isReconnecting -> stringResource(id = R.string.reconnecting_status)
+        isServerRunning -> stringResource(id = R.string.live_status_format, uiState.formattedUptime.toAsciiDigits())
+        else -> stringResource(id = R.string.standby)
     }
-}
-
-@Composable
-private fun PulsingStatusDot(
-    modifier: Modifier = Modifier,
-    color: Color = IosGreen
-) {
-    val infiniteTransition = rememberInfiniteTransition(label = "pulseDotTransition")
-    val dotAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.3f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "dotAlpha"
-    )
-
-    Box(
-        modifier = modifier
-            .size(8.dp)
-            .graphicsLayer {
-                alpha = dotAlpha
-            }
-            .clip(CircleShape)
-            .background(color)
-    )
-}
-
-@Composable
-private fun UptimeCounter(
-    formattedUptime: String,
-    modifier: Modifier = Modifier
-) {
-    val uptimeAscii = remember(formattedUptime) {
-        "\u202D" + formattedUptime.toAsciiDigits() + "\u202C"
+    val dotColor = when {
+        isReconnecting -> IosAmber
+        isServerRunning -> IosGreen
+        else -> TextTertiary
     }
-    Text(
-        text = uptimeAscii,
-        style = MaterialTheme.typography.labelLarge.copy(
-            localeList = androidx.compose.ui.text.intl.LocaleList("en"),
-            fontFeatureSettings = "tnum"
-        ),
-        fontSize = 13.sp,
-        fontWeight = FontWeight.Bold,
-        fontFamily = FontFamily.Monospace,
-        color = MaterialTheme.colorScheme.onSurface,
-        modifier = modifier
-    )
-}
 
-/**
- * State C: Morphed Glassmorphic Top Bar with Red Stop Button & Telemetry.
- */
-@Composable
-private fun MorphingGlassmorphicControlBar(
-    uiState: HomeUiState,
-    onStopServer: () -> Unit,
-    onCopyPin: (String) -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(64.dp)
-            .clip(RoundedCornerShape(32.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f))
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), RoundedCornerShape(32.dp))
-            .padding(horizontal = 8.dp)
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = Surface1,
+        border = androidx.compose.foundation.BorderStroke(0.5.dp, HairlineStrong),
+        onClick = onClick,
+        modifier = Modifier.widthIn(max = 180.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            // Start: Docked Circular Red Stop Button (48.dp)
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(IosRed)
-                    .clickable { onStopServer() },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    painter = painterResource(id = R.drawable.ic_power_settings),
-                    contentDescription = "Stop Server",
-                    tint = Color.White,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-
-            // Center: Telemetry (Pulsing Dot + Active/Reconnecting + Uptime)
-            val isReconnecting = uiState.serverStatus == ServerStatus.RECONNECTING
-            val statusColor = if (isReconnecting) IosAmber else IosGreen
-            val statusTextRes = if (isReconnecting) R.string.reconnecting_status else R.string.online_status
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 8.dp)
-            ) {
-                PulsingStatusDot(color = statusColor)
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = stringResource(id = statusTextRes),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = statusColor
-                )
-                Text(
-                    text = " • ",
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                UptimeCounter(formattedUptime = uiState.formattedUptime)
-            }
-
-            // End: Interactive PIN Badge (Only shown when uiState.isPinRequired == true)
-            if (uiState.isPinRequired && uiState.pinCode.isNotEmpty()) {
-                val pinAscii = ("\u202D" + uiState.pinCode.toAsciiDigits() + "\u202C")
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(MaterialTheme.colorScheme.secondaryContainer)
-                        .clickable { onCopyPin(uiState.pinCode) }
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Text(
-                        text = "PIN# $pinAscii",
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            localeList = androidx.compose.ui.text.intl.LocaleList("en"),
-                            fontFeatureSettings = "tnum"
-                        ),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun StoragePermissionBanner(
-    onRequestAccess: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.errorContainer,
-            contentColor = MaterialTheme.colorScheme.onErrorContainer
-        )
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.15f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("⚠️", fontSize = 18.sp)
-                }
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = stringResource(id = R.string.storage_permission_banner_title),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = stringResource(id = R.string.storage_permission_banner_description),
-                        style = MaterialTheme.typography.bodySmall,
-                        fontSize = 11.sp,
-                        lineHeight = 15.sp,
-                        color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            Button(
-                onClick = onRequestAccess,
-                shape = RoundedCornerShape(10.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.onErrorContainer,
-                    contentColor = MaterialTheme.colorScheme.errorContainer
-                )
-            ) {
-                Text(stringResource(id = R.string.grant_access), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-    }
-}
-
-@Composable
-private fun ServerExitConfirmDialog(
-    isLandscape: Boolean,
-    onKeepInBackground: () -> Unit,
-    onStopAndExit: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-        modifier = Modifier
-            .widthIn(max = if (isLandscape) 840.dp else 420.dp)
-            .fillMaxWidth(if (isLandscape) 0.88f else 0.90f),
-        shape = RoundedCornerShape(28.dp),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        text = {
-            if (isLandscape) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(IntrinsicSize.Min)
-                        .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(20.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(0.85f)
-                            .fillMaxHeight()
-                            .padding(end = 4.dp, top = 20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(56.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_server_notification),
-                                contentDescription = "Server Icon",
-                                modifier = Modifier.size(30.dp),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        Text(
-                            text = stringResource(id = R.string.exit_dialog_title),
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .weight(1.15f)
-                            .fillMaxHeight()
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                            )
-                        ) {
-                            Text(
-                                text = stringResource(id = R.string.exit_dialog_message),
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                lineHeight = 18.sp,
-                                modifier = Modifier.padding(14.dp)
-                            )
-                        }
-                    }
-                }
-            } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 10.dp, bottom = 2.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    Box(
-                        modifier = Modifier
-                            .size(54.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_server_notification),
-                            contentDescription = "Server Icon",
-                            modifier = Modifier.size(30.dp),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-
-                    Text(
-                        text = stringResource(id = R.string.exit_dialog_title),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp,
-                        textAlign = TextAlign.Center
-                    )
-
-                    Spacer(modifier = Modifier.height(2.dp))
-
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                        )
-                    ) {
-                        Text(
-                            text = stringResource(id = R.string.exit_dialog_message),
-                            fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            lineHeight = 18.sp,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp)
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedButton(
-                    onClick = onStopAndExit,
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                ) {
-                    Text(
-                        text = stringResource(id = R.string.stop_and_exit),
-                        color = MaterialTheme.colorScheme.error,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp
-                    )
-                }
-
-                Button(
-                    onClick = onKeepInBackground,
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                ) {
-                    Text(
-                        text = stringResource(id = R.string.run_in_background),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp
-                    )
-                }
-            }
-        }
-    )
-}
-
-@Composable
-private fun ServerInspectorDialog(
-    uiState: HomeUiState,
-    isLandscape: Boolean,
-    onDismiss: () -> Unit,
-    onOpenHotspotSettings: () -> Unit
-) {
-    val mode = uiState.networkState.connectionMode
-    val interfaceName = uiState.networkState.interfaceName ?: "N/A"
-    val port = uiState.activeServerPort ?: uiState.networkState.selectedPort
-    val ip = uiState.networkState.selectedIpAddress
-    val offlineText = stringResource(id = R.string.offline)
-    val endpoint = if (ip != null) "http://$ip:$port" else offlineText
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-        modifier = Modifier
-            .widthIn(max = if (isLandscape) 840.dp else 420.dp)
-            .fillMaxWidth(if (isLandscape) 0.88f else 0.90f),
-        shape = RoundedCornerShape(28.dp),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        text = {
-            if (isLandscape) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(IntrinsicSize.Min)
-                        .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(20.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(0.85f)
-                            .fillMaxHeight()
-                            .padding(end = 4.dp, top = 18.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(56.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_server_notification),
-                                contentDescription = "Inspector Icon",
-                                modifier = Modifier.size(30.dp),
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        Text(
-                            text = stringResource(id = R.string.network_server_status_title),
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 18.sp,
-                            textAlign = TextAlign.Center
-                        )
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        InspectorModeBadge(mode = mode)
-
-                        GuidanceTip(mode = mode, modifier = Modifier.padding(top = 10.dp))
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .weight(1.15f)
-                            .fillMaxHeight()
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        InspectorDiagnosticContent(
-                            mode = mode,
-                            interfaceName = interfaceName,
-                            endpoint = endpoint,
-                            showTip = false
-                        )
-                    }
-                }
-            } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 10.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    Box(
-                        modifier = Modifier
-                            .size(54.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_server_notification),
-                            contentDescription = "Inspector Icon",
-                            modifier = Modifier.size(30.dp),
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-
-                    Text(
-                        text = stringResource(id = R.string.network_server_status_title),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp,
-                        textAlign = TextAlign.Center
-                    )
-
-                    InspectorModeBadge(mode = mode)
-
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    InspectorDiagnosticContent(
-                        mode = mode,
-                        interfaceName = interfaceName,
-                        endpoint = endpoint,
-                        showTip = true
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            InspectorActionButtons(
-                onDismiss = onDismiss,
-                onOpenHotspotSettings = onOpenHotspotSettings
-            )
-        }
-    )
-}
-
-@Composable
-private fun InspectorDiagnosticContent(
-    mode: ConnectionMode,
-    interfaceName: String,
-    endpoint: String,
-    showTip: Boolean = true
-) {
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        )
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
+            PulsingStatusDot(color = dotColor, pulse = isServerRunning)
             Text(
-                text = stringResource(id = R.string.active_interface_endpoint_label),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = "$interfaceName • $endpoint",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace,
-                color = MaterialTheme.colorScheme.primary,
-                maxLines = 1,
-                modifier = Modifier.basicMarquee()
-            )
-        }
-    }
-
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        )
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = stringResource(id = R.string.connection_topology_label),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = when (mode) {
-                    ConnectionMode.HOTSPOT_DIRECT -> stringResource(id = R.string.topology_hotspot_title)
-                    ConnectionMode.USB_TETHERING -> stringResource(id = R.string.topology_usb_title)
-                    ConnectionMode.WIFI_ROUTER -> stringResource(id = R.string.topology_wifi_title)
-                    ConnectionMode.DISCONNECTED -> stringResource(id = R.string.topology_offline_title)
-                },
+                text = label,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = if (mode == ConnectionMode.HOTSPOT_DIRECT || mode == ConnectionMode.USB_TETHERING) IosGreen else MaterialTheme.colorScheme.onSurface,
+                color = if (isServerRunning) Color.White else TextSecondary,
                 maxLines = 1,
-                modifier = Modifier.basicMarquee()
-            )
-            Text(
-                text = when (mode) {
-                    ConnectionMode.HOTSPOT_DIRECT -> stringResource(id = R.string.topology_hotspot_route)
-                    ConnectionMode.USB_TETHERING -> stringResource(id = R.string.topology_usb_route)
-                    ConnectionMode.WIFI_ROUTER -> stringResource(id = R.string.topology_wifi_route)
-                    ConnectionMode.DISCONNECTED -> stringResource(id = R.string.topology_offline_route)
-                },
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                modifier = Modifier.basicMarquee()
-            )
-        }
-    }
-
-    if (showTip && mode == ConnectionMode.WIFI_ROUTER) {
-        GuidanceTip(mode = mode)
-    }
-}
-
-@Composable
-private fun GuidanceTip(
-    mode: ConnectionMode,
-    modifier: Modifier = Modifier
-) {
-    if (mode == ConnectionMode.WIFI_ROUTER) {
-        Box(
-            modifier = modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainer)
-                .padding(horizontal = 12.dp, vertical = 8.dp)
-        ) {
-            Text(
-                text = stringResource(id = R.string.guidance_wifi_tip),
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                lineHeight = 15.sp
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
 }
 
+/** Frosted platter with radar rings — the AirDrop-style standby centerpiece. */
 @Composable
-private fun InspectorActionButtons(
-    onDismiss: () -> Unit,
-    onOpenHotspotSettings: () -> Unit
+private fun StandbyView(
+    isNetworkAvailable: Boolean,
+    connectionMode: ConnectionMode,
+    isLandscape: Boolean,
+    onStartBroadcast: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
-        verticalAlignment = Alignment.CenterVertically
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
     ) {
-        OutlinedButton(
-            onClick = onDismiss,
-            shape = RoundedCornerShape(12.dp),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(if (isLandscape) 14.dp else 26.dp)
         ) {
-            Text(stringResource(id = R.string.close), fontSize = 13.sp)
-        }
+            BroadcastPlatter(connectionMode = connectionMode)
 
-        Button(
-            onClick = onOpenHotspotSettings,
-            shape = RoundedCornerShape(12.dp),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-        ) {
-            Text(stringResource(id = R.string.open_hotspot_settings), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(horizontal = 16.dp)
+            ) {
+                Text(
+                    text = if (!isNetworkAvailable)
+                        stringResource(id = R.string.no_network_connection)
+                    else
+                        stringResource(id = R.string.ready_to_broadcast),
+                    fontSize = if (isLandscape) 19.sp else 22.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.3).sp,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = if (!isNetworkAvailable)
+                        stringResource(id = R.string.connect_network_subtitle)
+                    else
+                        stringResource(id = R.string.broadcast_subtitle),
+                    fontSize = if (isLandscape) 12.sp else 14.sp,
+                    lineHeight = if (isLandscape) 16.sp else 20.sp,
+                    color = TextSecondary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            StartBroadcastButton(
+                enabled = isNetworkAvailable,
+                compact = isLandscape,
+                onClick = onStartBroadcast
+            )
         }
     }
 }
 
 @Composable
-private fun InspectorModeBadge(mode: ConnectionMode) {
-    val (label, containerColor, textColor) = when (mode) {
-        ConnectionMode.HOTSPOT_DIRECT -> Triple(
-            stringResource(id = R.string.hotspot_turbo_mode_active),
-            IosGreen.copy(alpha = 0.14f),
-            IosGreen
+private fun BroadcastPlatter(connectionMode: ConnectionMode) {
+    Box(
+        modifier = Modifier.size(232.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        // Apple Continuity radar rings
+        RadarRing(delayMillis = 0)
+        RadarRing(delayMillis = 1800)
+
+        // Static middle ring
+        Box(
+            modifier = Modifier
+                .size(140.dp)
+                .clip(CircleShape)
+                .border(0.5.dp, HairlineStrong, CircleShape)
         )
-        ConnectionMode.USB_TETHERING -> Triple(
-            stringResource(id = R.string.usb_tethering_mode_active),
-            IosGreen.copy(alpha = 0.14f),
-            IosGreen
-        )
-        ConnectionMode.WIFI_ROUTER -> Triple(
-            stringResource(id = R.string.wifi_router_mode),
-            MaterialTheme.colorScheme.surfaceContainer,
-            MaterialTheme.colorScheme.onSurface
-        )
-        ConnectionMode.DISCONNECTED -> Triple(
-            stringResource(id = R.string.server_disconnected),
-            MaterialTheme.colorScheme.errorContainer,
-            MaterialTheme.colorScheme.onErrorContainer
-        )
+
+        // Center frosted squircle platter
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .size(128.dp)
+                .clip(RoundedCornerShape(36.dp))
+                .background(
+                    Brush.verticalGradient(listOf(Surface2, Color(0xFF161618)))
+                )
+                .border(0.5.dp, HairlineStrong, RoundedCornerShape(36.dp))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                painter = painterResource(id = R.drawable.ic_broadcast),
+                contentDescription = null,
+                modifier = Modifier.size(44.dp),
+                tint = Color.White
+            )
+            Text(
+                text = when (connectionMode) {
+                    ConnectionMode.HOTSPOT_DIRECT -> stringResource(id = R.string.hotspot_turbo_short)
+                    ConnectionMode.USB_TETHERING -> stringResource(id = R.string.usb_tethering_short)
+                    ConnectionMode.WIFI_ROUTER -> stringResource(id = R.string.wifi_router_short)
+                    ConnectionMode.DISCONNECTED -> stringResource(id = R.string.offline_short)
+                },
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
+}
+
+@Composable
+private fun RadarRing(delayMillis: Int) {
+    val transition = rememberInfiniteTransition(label = "radarRing")
+    val scale by transition.animateFloat(
+        initialValue = 0.86f,
+        targetValue = 1.4f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3600, delayMillis = delayMillis, easing = LinearEasing)
+        ),
+        label = "radarScale"
+    )
+    val ringAlpha by transition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3600, delayMillis = delayMillis, easing = LinearEasing)
+        ),
+        label = "radarAlpha"
+    )
+
+    Box(
+        modifier = Modifier
+            .size(224.dp)
+            .scale(scale)
+            .clip(CircleShape)
+            .border(1.dp, Color.White.copy(alpha = ringAlpha * 0.3f), CircleShape)
+    )
+}
+
+/** Crisp pill-shaped primary action — deliberately NOT a power circle. */
+@Composable
+private fun StartBroadcastButton(
+    enabled: Boolean,
+    compact: Boolean,
+    onClick: () -> Unit
+) {
+    val background = if (enabled) Color.White else Surface3
+    val contentColor = if (enabled) Color.Black else TextSecondary
 
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .background(containerColor)
-            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .background(background)
+            .clickable(enabled = enabled) { onClick() }
+            .padding(horizontal = 28.dp, vertical = if (compact) 12.dp else 15.dp)
     ) {
-        Text(
-            text = label,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            color = textColor
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                painter = painterResource(id = R.drawable.ic_play),
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = contentColor
+            )
+            Text(
+                text = stringResource(id = R.string.start_broadcast),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-0.2).sp,
+                color = contentColor
+            )
+        }
+    }
+}
+
+/** Live hero card: status row, QR squircle, endpoint and pill actions, telemetry. */
+@Composable
+private fun StreamHeroCard(
+    uiState: HomeUiState,
+    onEndStream: () -> Unit,
+    onCopyUrl: (String) -> Unit,
+    onShareUrl: (String) -> Unit,
+    onCopyPin: (String) -> Unit
+) {
+    val isReconnecting = uiState.serverStatus == ServerStatus.RECONNECTING
+    val port = uiState.activeServerPort ?: uiState.networkState.selectedPort
+
+    // The QR carries the pairing token; the visible endpoint stays clean
+    val displayUrl = remember(uiState.qrTargetUrl, uiState.networkState.serverUrl) {
+        uiState.networkState.serverUrl
+            ?: uiState.qrTargetUrl?.substringBefore("?")
+            ?: ""
+    }
+
+    Surface(
+        shape = RoundedCornerShape(26.dp),
+        color = Surface1,
+        border = androidx.compose.foundation.BorderStroke(0.5.dp, Hairline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Top bar: live status + End Stream
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    PulsingStatusDot(color = if (isReconnecting) IosAmber else IosGreen, pulse = true)
+                    Text(
+                        text = if (isReconnecting)
+                            stringResource(id = R.string.reconnecting_status)
+                        else
+                            stringResource(id = R.string.live_status_format, uiState.formattedUptime.toAsciiDigits()),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = IosRed.copy(alpha = 0.15f),
+                    onClick = onEndStream
+                ) {
+                    Text(
+                        text = stringResource(id = R.string.end_stream),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = IosRed,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                    )
+                }
+            }
+
+            // QR + endpoint panel
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = Color(0xFF121214),
+                border = androidx.compose.foundation.BorderStroke(0.5.dp, Hairline),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (uiState.qrCodeImage != null) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color.White,
+                            shadowElevation = 6.dp
+                        ) {
+                            Image(
+                                bitmap = uiState.qrCodeImage!!,
+                                contentDescription = stringResource(id = R.string.server_url_label),
+                                modifier = Modifier
+                                    .padding(10.dp)
+                                    .size(172.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = displayUrl.toAsciiDigits(),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontFamily = FontFamily.Monospace,
+                        color = IosBlue,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.basicMarquee()
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Surface2,
+                            onClick = { onCopyUrl(displayUrl) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 11.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_content_copy),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = Color.White.copy(alpha = 0.85f)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(id = R.string.copy),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color.White
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Surface2,
+                            onClick = { onShareUrl(displayUrl) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 11.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_public),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = Color.White.copy(alpha = 0.85f)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(id = R.string.share),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Telemetry bento strip: Port / PIN or Route / Receivers
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TelemetryTile(
+                    label = stringResource(id = R.string.port_tile),
+                    value = port.toString().toAsciiDigits(),
+                    modifier = Modifier.weight(1f)
+                )
+
+                if (uiState.isPinRequired && uiState.pinCode.isNotEmpty()) {
+                    TelemetryTile(
+                        label = stringResource(id = R.string.pin_tile),
+                        value = ("\u202D" + uiState.pinCode.toAsciiDigits() + "\u202C"),
+                        valueColor = IosBlue,
+                        onClick = { onCopyPin(uiState.pinCode) },
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    TelemetryTile(
+                        label = stringResource(id = R.string.connection_topology_label),
+                        value = when (uiState.networkState.connectionMode) {
+                            ConnectionMode.HOTSPOT_DIRECT -> stringResource(id = R.string.topology_hotspot_title)
+                            ConnectionMode.USB_TETHERING -> stringResource(id = R.string.topology_usb_title)
+                            ConnectionMode.WIFI_ROUTER -> stringResource(id = R.string.topology_wifi_title)
+                            ConnectionMode.DISCONNECTED -> stringResource(id = R.string.topology_offline_title)
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                TelemetryTile(
+                    label = stringResource(id = R.string.receivers_tile),
+                    value = uiState.connectedClients.size.toString().toAsciiDigits(),
+                    valueColor = if (uiState.connectedClients.isEmpty()) TextSecondary else IosGreen,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
     }
 }
 
 @Composable
-private fun ConnectedDevicesSection(
+private fun TelemetryTile(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    valueColor: Color = Color.White,
+    onClick: (() -> Unit)? = null
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = Color(0xFF121214),
+        border = androidx.compose.foundation.BorderStroke(0.5.dp, Hairline),
+        onClick = onClick ?: {},
+        enabled = onClick != null,
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = label,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = value,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = valueColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/** iOS inset-grouped list of connected browser receivers. */
+@Composable
+private fun ConnectedReceiversSection(
     clients: List<ConnectedClient>,
     onRevokeSession: (String) -> Unit
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(
-            text = stringResource(id = R.string.connected_devices_title, clients.size.toString().toAsciiDigits()),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold
-        )
-
-        if (clients.isEmpty()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text(
-                text = stringResource(id = R.string.no_active_sessions),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                text = stringResource(id = R.string.connected_devices_title, clients.size.toString().toAsciiDigits()),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.8.sp,
+                color = TextSecondary
             )
-        } else {
-            clients.forEach { client ->
-                ConnectedDeviceRowItem(
-                    client = client,
-                    onRevoke = { onRevokeSession(client.sessionId) }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = Surface1,
+            border = androidx.compose.foundation.BorderStroke(0.5.dp, Hairline),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            if (clients.isEmpty()) {
+                Text(
+                    text = stringResource(id = R.string.no_active_sessions),
+                    fontSize = 13.sp,
+                    color = TextSecondary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 18.dp)
                 )
+            } else {
+                Column {
+                    clients.forEachIndexed { index, client ->
+                        ReceiverRow(
+                            client = client,
+                            onRevoke = { onRevokeSession(client.sessionId) }
+                        )
+                        if (index < clients.lastIndex) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp)
+                                    .height(0.5.dp)
+                                    .background(HairlineStrong)
+                            )
+                        }
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun ConnectedDeviceRowItem(
+private fun ReceiverRow(
     client: ConnectedClient,
     onRevoke: () -> Unit
 ) {
@@ -1464,11 +1118,11 @@ private fun ConnectedDeviceRowItem(
         )
         ClientActivityType.VIEWING_MEDIA -> Pair(
             stringResource(id = R.string.client_activity_viewing, targetFileName ?: defaultMediaName),
-            MaterialTheme.colorScheme.primary
+            IosBlue
         )
         ClientActivityType.BROWSING -> Pair(
             stringResource(id = R.string.client_activity_browsing, targetFileName ?: defaultStorageName),
-            MaterialTheme.colorScheme.onSurfaceVariant
+            TextSecondary
         )
         ClientActivityType.IDLE -> Pair(
             stringResource(id = R.string.client_activity_idle),
@@ -1476,401 +1130,75 @@ private fun ConnectedDeviceRowItem(
         )
     }
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        )
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                val isHighActivity = activityType == ClientActivityType.STREAMING_VIDEO ||
-                        activityType == ClientActivityType.DOWNLOADING ||
-                        activityType == ClientActivityType.UPLOADING
-
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (isHighActivity)
-                                IosGreen.copy(alpha = 0.14f)
-                            else
-                                MaterialTheme.colorScheme.primaryContainer
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_server_notification),
-                        contentDescription = "Device",
-                        modifier = Modifier.size(20.dp),
-                        tint = if (isHighActivity)
-                            IosGreen
-                        else
-                            MaterialTheme.colorScheme.primary
-                    )
-                }
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = client.deviceAndBrowser,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-
-                    Text(
-                        text = client.ipAddress,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-
-                    AnimatedContent(
-                        targetState = activityText,
-                        transitionSpec = {
-                            fadeIn(animationSpec = tween(200)) togetherWith fadeOut(animationSpec = tween(200))
-                        },
-                        label = "activityTransition"
-                    ) { currentText ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(activityColor)
-                            )
-                            Text(
-                                text = currentText,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = activityColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            OutlinedButton(
-                onClick = onRevoke,
-                shape = RoundedCornerShape(10.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = MaterialTheme.colorScheme.error
-                )
-            ) {
-                Text(stringResource(id = R.string.disconnect), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-    }
-}
-
-@Composable
-private fun ConnectionModePill(
-    mode: ConnectionMode,
-    onClick: () -> Unit
-) {
-    val (label, containerColor, textColor) = when (mode) {
-        ConnectionMode.HOTSPOT_DIRECT -> Triple(
-            stringResource(id = R.string.hotspot_turbo_short),
-            IosGreen.copy(alpha = 0.14f),
-            IosGreen
-        )
-        ConnectionMode.USB_TETHERING -> Triple(
-            stringResource(id = R.string.usb_tethering_short),
-            IosGreen.copy(alpha = 0.14f),
-            IosGreen
-        )
-        ConnectionMode.WIFI_ROUTER -> Triple(
-            stringResource(id = R.string.wifi_router_short),
-            MaterialTheme.colorScheme.surfaceContainerHigh,
-            MaterialTheme.colorScheme.onSurface
-        )
-        ConnectionMode.DISCONNECTED -> Triple(
-            stringResource(id = R.string.offline_short),
-            MaterialTheme.colorScheme.errorContainer,
-            MaterialTheme.colorScheme.onErrorContainer
-        )
-    }
-
-    Box(
+    Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(containerColor)
-            .clickable { onClick() }
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = IosBlue.copy(alpha = 0.15f),
+            border = androidx.compose.foundation.BorderStroke(0.5.dp, IosBlue.copy(alpha = 0.25f))
+        ) {
+            Icon(
+                painter = painterResource(id = R.drawable.ic_computer),
+                contentDescription = null,
+                modifier = Modifier
+                    .padding(9.dp)
+                    .size(20.dp),
+                tint = IosBlue
+            )
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
-                text = label,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                color = textColor,
+                text = client.deviceAndBrowser,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Icon(
-                imageVector = Icons.Default.ArrowDropDown,
-                contentDescription = "Expand Inspector",
-                tint = textColor,
-                modifier = Modifier.size(18.dp)
+            Text(
+                text = client.ipAddress.toAsciiDigits(),
+                fontSize = 12.sp,
+                fontFamily = FontFamily.Monospace,
+                color = TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = activityText,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = activityColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = IosRed.copy(alpha = 0.15f),
+            onClick = onRevoke
+        ) {
+            Text(
+                text = stringResource(id = R.string.disconnect),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = IosRed,
+                modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp)
             )
         }
     }
 }
 
-@Composable
-private fun ServerRunningConnectionCard(
-    uiState: HomeUiState,
-    onCopyUrl: (String) -> Unit,
-    onShareUrl: (String) -> Unit
-) {
-    val activePort = uiState.activeServerPort ?: uiState.networkState.selectedPort
-    val serverUrl = uiState.networkState.selectedIpAddress?.let { ip -> "http://$ip:$activePort" }
-    val qrImage = uiState.qrCodeImage
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(28.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        )
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            if (qrImage != null) {
-                Box(
-                    modifier = Modifier
-                        .size(190.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(Color.White)
-                        .border(3.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
-                        .padding(10.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Image(
-                        bitmap = qrImage,
-                        contentDescription = "Scan QR Code",
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-            }
-
-            if (serverUrl != null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                            Text(
-                                text = serverUrl,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.primary,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.basicMarquee()
-                            )
-                        }
-
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            OutlinedButton(
-                                onClick = { onCopyUrl(serverUrl) },
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        painter = painterResource(id = R.drawable.ic_content_copy),
-                                        contentDescription = "Copy URL",
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(stringResource(id = R.string.copy), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-
-                            OutlinedButton(
-                                onClick = { onShareUrl(serverUrl) },
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Share,
-                                        contentDescription = "Share URL",
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(stringResource(id = R.string.share), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ServerRunningConnectionCardLandscape(
-    uiState: HomeUiState,
-    onCopyUrl: (String) -> Unit,
-    onShareUrl: (String) -> Unit
-) {
-    val activePort = uiState.activeServerPort ?: uiState.networkState.selectedPort
-    val ip = uiState.networkState.selectedIpAddress
-    val serverUrl = if (ip != null) "http://$ip:$activePort" else null
-    val qrImage = uiState.qrCodeImage
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        )
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            if (qrImage != null) {
-                Box(
-                    modifier = Modifier
-                        .size(140.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(Color.White)
-                        .border(2.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
-                        .padding(6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Image(
-                        bitmap = qrImage,
-                        contentDescription = "Scan QR Code",
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-            }
-
-            if (serverUrl != null) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        Text(
-                            text = serverUrl,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.basicMarquee()
-                        )
-                    }
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(
-                            onClick = { onCopyUrl(serverUrl) },
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_content_copy),
-                                    contentDescription = "Copy",
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(stringResource(id = R.string.copy), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-
-                        OutlinedButton(
-                            onClick = { onShareUrl(serverUrl) },
-                            shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Share,
-                                    contentDescription = "Share",
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(stringResource(id = R.string.share), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
+/** Shared clipboard with an iOS segmented mode control. */
 @Composable
 private fun SharedClipboardSection(
     uiState: HomeUiState,
@@ -1883,56 +1211,77 @@ private fun SharedClipboardSection(
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = stringResource(id = R.string.clipboard_section_title),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.8.sp,
+                color = TextSecondary
             )
 
             if (uiState.clipboardMode != ClipboardMode.OFF && uiState.clipboardItems.isNotEmpty()) {
-                TextButton(
-                    onClick = onClearAll,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = IosRed.copy(alpha = 0.15f),
+                    onClick = onClearAll
                 ) {
                     Text(
                         text = stringResource(id = R.string.clipboard_clear_action),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.error
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = IosRed,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                     )
                 }
             }
         }
 
-        // Mode Selector: 3 options (Off, Receive Only, Two-Way)
+        // Mode segmented control (Off / Receive / Two-Way)
         val modes = listOf(
             ClipboardMode.OFF to stringResource(id = R.string.clipboard_mode_off),
             ClipboardMode.RECEIVE_ONLY to stringResource(id = R.string.clipboard_mode_receive),
             ClipboardMode.TWO_WAY to stringResource(id = R.string.clipboard_mode_twoway)
         )
 
-        SingleChoiceSegmentedButtonRow(
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = Surface1,
+            border = androidx.compose.foundation.BorderStroke(0.5.dp, Hairline),
             modifier = Modifier.fillMaxWidth()
         ) {
-            modes.forEachIndexed { index, (mode, label) ->
-                SegmentedButton(
-                    selected = uiState.clipboardMode == mode,
-                    onClick = { onModeChange(mode) },
-                    shape = SegmentedButtonDefaults.itemShape(index = index, count = modes.size)
-                ) {
-                    Text(
-                        text = label,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        fontSize = 12.sp,
-                        fontWeight = if (uiState.clipboardMode == mode) FontWeight.Bold else FontWeight.Normal
-                    )
+            Row(
+                modifier = Modifier.padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                modes.forEach { (mode, label) ->
+                    val selected = uiState.clipboardMode == mode
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (selected) Surface3 else Color.Transparent)
+                            .clickable { onModeChange(mode) }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 12.5.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) Color.White else TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -1944,32 +1293,45 @@ private fun SharedClipboardSection(
         }
         Text(
             text = descText,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            color = TextSecondary,
+            modifier = Modifier.padding(horizontal = 4.dp)
         )
 
         if (uiState.clipboardMode != ClipboardMode.OFF) {
-            // Push Current Phone Clipboard Action & Manual Input (Available in Two-Way mode only)
             if (uiState.clipboardMode == ClipboardMode.TWO_WAY) {
-                OutlinedButton(
+                // Push current phone clipboard
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Surface2,
                     onClick = onPushPhoneClipboard,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_content_copy),
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = stringResource(id = R.string.clipboard_send_phone_action),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 12.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_content_copy),
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                            tint = Color.White.copy(alpha = 0.85f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(id = R.string.clipboard_send_phone_action),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White
+                        )
+                    }
                 }
 
-                // Quick text sharing input row (Rendered ONLY in TWO_WAY mode)
+                // Quick text sharing input row
                 var customText by remember { mutableStateOf("") }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1987,7 +1349,7 @@ private fun SharedClipboardSection(
                         },
                         modifier = Modifier.weight(1f),
                         singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
                         textStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp)
                     )
 
@@ -1999,31 +1361,25 @@ private fun SharedClipboardSection(
                             }
                         },
                         enabled = customText.isNotBlank(),
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Send,
                             contentDescription = stringResource(id = R.string.clipboard_send_text_button),
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(id = R.string.clipboard_send_text_button),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
+                            modifier = Modifier.size(15.dp)
                         )
                     }
                 }
             }
 
-            // List of items (Consistently rendered newest-first)
+            // Session items (newest first)
             if (uiState.clipboardItems.isEmpty()) {
                 Text(
                     text = stringResource(id = R.string.clipboard_empty_history),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier.padding(vertical = 4.dp)
+                    fontSize = 12.sp,
+                    color = TextSecondary.copy(alpha = 0.7f),
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
                 )
             } else {
                 uiState.clipboardItems.asReversed().forEach { item ->
@@ -2039,7 +1395,7 @@ private fun SharedClipboardSection(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 2.dp),
+                    .padding(start = 4.dp, end = 4.dp, top = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -2047,13 +1403,12 @@ private fun SharedClipboardSection(
                     painter = painterResource(id = R.drawable.ic_lock),
                     contentDescription = null,
                     modifier = Modifier.size(13.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                    tint = TextSecondary.copy(alpha = 0.7f)
                 )
                 Text(
                     text = stringResource(id = R.string.clipboard_privacy_note),
-                    style = MaterialTheme.typography.bodySmall,
                     fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                    color = TextSecondary.copy(alpha = 0.7f)
                 )
             }
         }
@@ -2067,19 +1422,16 @@ private fun ClipboardItemRow(
     onDelete: () -> Unit
 ) {
     val isPhone = item.source == ClipboardSessionStore.SOURCE_PHONE
-    val badgeBg = if (isPhone) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer
-    val badgeTextColor = if (isPhone) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer
     val sourceLabel = if (isPhone) stringResource(id = R.string.clipboard_source_phone) else stringResource(id = R.string.clipboard_source_web)
     val formattedTime = remember(item.timestamp) {
         java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date(item.timestamp))
     }
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
+    Surface(
         shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        )
+        color = Surface1,
+        border = androidx.compose.foundation.BorderStroke(0.5.dp, Hairline),
+        modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
@@ -2096,24 +1448,23 @@ private fun ClipboardItemRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(badgeBg)
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (isPhone) IosBlue.copy(alpha = 0.18f) else IosGreen.copy(alpha = 0.18f)
                     ) {
                         Text(
                             text = sourceLabel,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            color = badgeTextColor
+                            color = if (isPhone) IosBlue else IosGreen,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
 
                     Text(
-                        text = formattedTime,
+                        text = formattedTime.toAsciiDigits(),
                         fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = TextSecondary
                     )
                 }
 
@@ -2123,7 +1474,7 @@ private fun ClipboardItemRow(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = Color.White
                 )
             }
 
@@ -2133,30 +1484,499 @@ private fun ClipboardItemRow(
             ) {
                 IconButton(
                     onClick = onCopy,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(34.dp)
                 ) {
                     Icon(
                         painter = painterResource(id = R.drawable.ic_content_copy),
                         contentDescription = stringResource(id = R.string.clipboard_copy_action),
                         modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.primary
+                        tint = IosBlue
                     )
                 }
 
                 IconButton(
                     onClick = onDelete,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(34.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Delete,
                         contentDescription = stringResource(id = R.string.clipboard_clear_action),
                         modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.error.copy(alpha = 0.8f)
+                        tint = IosRed.copy(alpha = 0.85f)
                     )
                 }
             }
         }
     }
+}
+
+/** Floating frosted dock: transport pill, inspector and settings. */
+@Composable
+private fun FloatingDock(
+    mode: ConnectionMode,
+    onOpenInspector: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = Surface2.copy(alpha = 0.88f),
+            border = androidx.compose.foundation.BorderStroke(0.5.dp, HairlineStrong),
+            shadowElevation = 18.dp
+        ) {
+            Row(
+                modifier = Modifier.padding(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                // Transport selector pill
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.White.copy(alpha = 0.09f),
+                    onClick = onOpenInspector
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_broadcast),
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                            tint = if (mode == ConnectionMode.DISCONNECTED) TextSecondary else IosGreen
+                        )
+                        Text(
+                            text = when (mode) {
+                                ConnectionMode.HOTSPOT_DIRECT -> stringResource(id = R.string.hotspot_turbo_short)
+                                ConnectionMode.USB_TETHERING -> stringResource(id = R.string.usb_tethering_short)
+                                ConnectionMode.WIFI_ROUTER -> stringResource(id = R.string.wifi_router_short)
+                                ConnectionMode.DISCONNECTED -> stringResource(id = R.string.offline_short)
+                            },
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Icon(
+                            imageVector = Icons.Default.KeyboardArrowUp,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            tint = Color.White.copy(alpha = 0.6f)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(2.dp))
+
+                IconButton(onClick = onOpenInspector, modifier = Modifier.size(42.dp)) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_server_notification),
+                        contentDescription = stringResource(id = R.string.network_server_status_title),
+                        modifier = Modifier.size(19.dp),
+                        tint = Color.White.copy(alpha = 0.9f)
+                    )
+                }
+
+                IconButton(onClick = onOpenSettings, modifier = Modifier.size(42.dp)) {
+                    Icon(
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = stringResource(id = R.string.settings_title),
+                        modifier = Modifier.size(19.dp),
+                        tint = Color.White.copy(alpha = 0.9f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Connection inspector as an iOS-style bottom sheet. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun InspectorSheet(
+    uiState: HomeUiState,
+    isLandscape: Boolean,
+    onDismiss: () -> Unit,
+    onOpenHotspotSettings: () -> Unit
+) {
+    val mode = uiState.networkState.connectionMode
+    val interfaceName = uiState.networkState.interfaceName ?: "N/A"
+    val port = uiState.activeServerPort ?: uiState.networkState.selectedPort
+    val ip = uiState.networkState.selectedIpAddress
+    val offlineText = stringResource(id = R.string.offline)
+    val endpoint = if (ip != null) "http://$ip:$port" else offlineText
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Surface1,
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = stringResource(id = R.string.network_server_status_title),
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.3).sp
+                    )
+                    InspectorModeBadge(mode = mode)
+                }
+            }
+
+            InspectorDiagnosticContent(
+                mode = mode,
+                interfaceName = interfaceName,
+                endpoint = endpoint,
+                showTip = true
+            )
+
+            Button(
+                onClick = onOpenHotspotSettings,
+                shape = RoundedCornerShape(16.dp),
+                contentPadding = PaddingValues(vertical = 14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(id = R.string.open_hotspot_settings),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InspectorDiagnosticContent(
+    mode: ConnectionMode,
+    interfaceName: String,
+    endpoint: String,
+    showTip: Boolean = true
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = Surface2.copy(alpha = 0.7f),
+        border = androidx.compose.foundation.BorderStroke(0.5.dp, Hairline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = stringResource(id = R.string.active_interface_endpoint_label),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextSecondary
+                )
+                Text(
+                    text = "$interfaceName • $endpoint".toAsciiDigits(),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                    color = IosBlue,
+                    maxLines = 1,
+                    modifier = Modifier.basicMarquee()
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(0.5.dp)
+                    .background(HairlineStrong)
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = stringResource(id = R.string.connection_topology_label),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = TextSecondary
+                )
+                Text(
+                    text = when (mode) {
+                        ConnectionMode.HOTSPOT_DIRECT -> stringResource(id = R.string.topology_hotspot_title)
+                        ConnectionMode.USB_TETHERING -> stringResource(id = R.string.topology_usb_title)
+                        ConnectionMode.WIFI_ROUTER -> stringResource(id = R.string.topology_wifi_title)
+                        ConnectionMode.DISCONNECTED -> stringResource(id = R.string.topology_offline_title)
+                    },
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (mode == ConnectionMode.HOTSPOT_DIRECT || mode == ConnectionMode.USB_TETHERING) IosGreen else Color.White,
+                    maxLines = 1,
+                    modifier = Modifier.basicMarquee()
+                )
+                Text(
+                    text = when (mode) {
+                        ConnectionMode.HOTSPOT_DIRECT -> stringResource(id = R.string.topology_hotspot_route)
+                        ConnectionMode.USB_TETHERING -> stringResource(id = R.string.topology_usb_route)
+                        ConnectionMode.WIFI_ROUTER -> stringResource(id = R.string.topology_wifi_route)
+                        ConnectionMode.DISCONNECTED -> stringResource(id = R.string.topology_offline_route)
+                    },
+                    fontSize = 11.5.sp,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    modifier = Modifier.basicMarquee()
+                )
+            }
+
+            if (showTip && mode == ConnectionMode.WIFI_ROUTER) {
+                GuidanceTip(mode = mode)
+            }
+        }
+    }
+}
+
+@Composable
+private fun GuidanceTip(
+    mode: ConnectionMode,
+    modifier: Modifier = Modifier
+) {
+    if (mode == ConnectionMode.WIFI_ROUTER) {
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(Surface1)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Text(
+                text = stringResource(id = R.string.guidance_wifi_tip),
+                fontSize = 11.sp,
+                color = TextSecondary,
+                lineHeight = 15.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun InspectorModeBadge(mode: ConnectionMode) {
+    val (label, containerColor, textColor) = when (mode) {
+        ConnectionMode.HOTSPOT_DIRECT -> Triple(
+            stringResource(id = R.string.hotspot_turbo_mode_active),
+            IosGreen.copy(alpha = 0.14f),
+            IosGreen
+        )
+        ConnectionMode.USB_TETHERING -> Triple(
+            stringResource(id = R.string.usb_tethering_mode_active),
+            IosGreen.copy(alpha = 0.14f),
+            IosGreen
+        )
+        ConnectionMode.WIFI_ROUTER -> Triple(
+            stringResource(id = R.string.wifi_router_mode),
+            Surface2,
+            Color.White
+        )
+        ConnectionMode.DISCONNECTED -> Triple(
+            stringResource(id = R.string.server_disconnected),
+            IosRed.copy(alpha = 0.14f),
+            IosRed
+        )
+    }
+
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = containerColor
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = textColor,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+        )
+    }
+}
+
+@Composable
+private fun PulsingStatusDot(
+    modifier: Modifier = Modifier,
+    color: Color = IosGreen,
+    pulse: Boolean = true
+) {
+    val dotAlpha = if (pulse) {
+        val infiniteTransition = rememberInfiniteTransition(label = "pulseDotTransition")
+        val animated by infiniteTransition.animateFloat(
+            initialValue = 0.3f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 800, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "dotAlpha"
+        )
+        animated
+    } else {
+        1f
+    }
+
+    Box(
+        modifier = modifier
+            .size(8.dp)
+            .graphicsLayer { alpha = dotAlpha }
+            .clip(CircleShape)
+            .background(color)
+    )
+}
+
+@Composable
+private fun StoragePermissionBanner(
+    onRequestAccess: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = IosRed.copy(alpha = 0.14f),
+        border = androidx.compose.foundation.BorderStroke(0.5.dp, IosRed.copy(alpha = 0.35f)),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = stringResource(id = R.string.storage_permission_banner_title),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = stringResource(id = R.string.storage_permission_banner_description),
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                    color = Color.White.copy(alpha = 0.8f)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = Color.White,
+                onClick = onRequestAccess
+            ) {
+                Text(
+                    text = stringResource(id = R.string.grant_access),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.Black,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ServerExitConfirmDialog(
+    isLandscape: Boolean,
+    onKeepInBackground: () -> Unit,
+    onStopAndExit: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier
+            .widthIn(max = if (isLandscape) 840.dp else 420.dp)
+            .fillMaxWidth(if (isLandscape) 0.88f else 0.90f),
+        shape = RoundedCornerShape(28.dp),
+        containerColor = Surface2,
+        title = {
+            Text(
+                text = stringResource(id = R.string.exit_dialog_title),
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp
+            )
+        },
+        text = {
+            Text(
+                text = stringResource(id = R.string.exit_dialog_message),
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                color = TextSecondary
+            )
+        },
+        confirmButton = {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Text(text = stringResource(id = R.string.cancel), fontSize = 13.sp)
+                }
+
+                OutlinedButton(
+                    onClick = onKeepInBackground,
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = stringResource(id = R.string.run_in_background),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                Button(
+                    onClick = onStopAndExit,
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = IosRed,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Text(
+                        text = stringResource(id = R.string.stop_and_exit),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        },
+        dismissButton = {}
+    )
 }
 
 private fun Context.findActivity(): Activity? {
