@@ -25,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -50,6 +51,7 @@ class ServerForegroundService : Service() {
     private var networkMonitorJob: Job? = null
     private var reconnectJob: Job? = null
     private var clipboardModeObserverJob: Job? = null
+    private var urlChangeConfirmJob: Job? = null
 
     @Volatile
     private var isUserStopping = false
@@ -153,11 +155,41 @@ class ServerForegroundService : Service() {
                     localServerEngine.setReconnectingStatus(false)
 
                     val newUrl = state.serverUrl ?: "http://${state.selectedIpAddress}:$activePort"
-                    if (currentActiveServerUrl.isNotEmpty() && currentActiveServerUrl != newUrl) {
-                        localServerEngine.onHostUrlChanged(state.selectedIpAddress)
+
+                    if (currentActiveServerUrl.isEmpty()) {
+                        // First healthy observation after start: settle immediately, there are
+                        // no established guest sessions to protect
+                        urlChangeConfirmJob?.cancel()
+                        urlChangeConfirmJob = null
+                        currentActiveServerUrl = newUrl
+                    } else if (currentActiveServerUrl != newUrl) {
+                        // Candidate handover: only tear sessions down once the new URL is still
+                        // reported after a short settle delay. A transient mode flicker (e.g. a
+                        // hotspot client briefly leaving the detection window) must not kill
+                        // guest streams or rotate pairing tokens.
+                        if (urlChangeConfirmJob?.isActive != true) {
+                            urlChangeConfirmJob = serviceScope.launch {
+                                delay(URL_CHANGE_SETTLE_MS)
+                                if (isUserStopping) return@launch
+                                val confirmed = networkInfoProvider.getNetworkState(overridePort = activePort)
+                                val confirmedUrl = confirmed.serverUrl
+                                    ?: "http://${confirmed.selectedIpAddress}:$activePort"
+                                if (confirmed.selectedIpAddress != null &&
+                                    confirmedUrl == newUrl &&
+                                    confirmedUrl != currentActiveServerUrl
+                                ) {
+                                    localServerEngine.onHostUrlChanged(confirmed.selectedIpAddress)
+                                    currentActiveServerUrl = confirmedUrl
+                                }
+                            }
+                        }
+                    } else {
+                        // The reported URL settled back before the confirmation fired
+                        urlChangeConfirmJob?.cancel()
+                        urlChangeConfirmJob = null
                     }
-                    currentActiveServerUrl = newUrl
-                    val activeNotification = buildServerNotification(currentActiveServerUrl)
+
+                    val activeNotification = buildServerNotification(newUrl)
                     val notificationManager = getSystemService(NOTIFICATION_SERVICE) as? NotificationManager
                     notificationManager?.notify(NOTIFICATION_ID, activeNotification)
                 } else if (!isUserStopping && reconnectJob == null) {
@@ -349,6 +381,11 @@ class ServerForegroundService : Service() {
         const val ACTION_START_SERVER = "com.anasdev.fluxlink.action.START_SERVER"
         const val ACTION_STOP_SERVER = "com.anasdev.fluxlink.action.STOP_SERVER"
         const val EXTRA_PORT = "extra_port"
+
+        // How long a newly reported host URL must stay stable before guest sessions are torn
+        // down for a handover. Keeps transient connection-mode flickers from churning the PIN
+        // and resetting active streams.
+        const val URL_CHANGE_SETTLE_MS = 3_000L
 
         val CHANNEL_ID = BuildConfig.NOTIFICATION_CHANNEL_ID
         val NOTIFICATION_ID = BuildConfig.NOTIFICATION_ID

@@ -54,6 +54,21 @@ class SecurityManager @Inject constructor(
         return Pair(currentPin, sessionToken)
     }
 
+    /**
+     * Rotates only the session token while keeping the pairing PIN unchanged.
+     *
+     * A host URL change (Wi-Fi <-> Hotspot <-> USB handover) must invalidate old
+     * cookie sessions, but regenerating the PIN too would force every guest to
+     * re-pair with a different code mid-session. The PIN stays stable for the
+     * whole server run; guests re-enter the same PIN and receive a fresh token.
+     */
+    @Synchronized
+    fun rotateSessionToken() {
+        sessionToken = UUID.randomUUID().toString().replace("-", "").take(16)
+        activeSessions.clear()
+        activeSessions.add(sessionToken)
+    }
+
     fun validatePin(inputPin: String): Boolean {
         if (!requirePinAuth) return true
         return currentPin.isNotEmpty() && currentPin == inputPin.trim()

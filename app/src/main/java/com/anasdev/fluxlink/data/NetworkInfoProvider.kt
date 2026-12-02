@@ -194,8 +194,19 @@ class NetworkInfoProvider @Inject constructor(
                 } == true)
 
         val hotspotInterface = interfaces.firstOrNull { isHotspotInterface(it) }
-        val hasHotspotClient = hotspotInterface != null &&
+
+        // A live TCP session on the hotspot subnet counts as a hotspot guest even when the
+        // recent-request window has expired: a single long-held streaming request records the
+        // client once at its start and can stay open far beyond that window. Without this,
+        // mode selection flickers between hotspot and Wi-Fi while guests stream, which used to
+        // tear sessions down and rotate pairing credentials mid-playback.
+        val hasRecentHotspotClient = hotspotInterface != null &&
                 hotspotClientTracker.hasConnectedHotspotClient(hotspotInterface.ipAddress, hotspotInterface.interfaceName)
+        val hasLiveHotspotSession = hotspotInterface != null &&
+                connectedSessionManager.connectedClients.value.any { client ->
+                    hotspotClientTracker.isSameSubnet(client.ipAddress, hotspotInterface.ipAddress)
+                }
+        val hasHotspotClient = hasRecentHotspotClient || hasLiveHotspotSession
 
         val isWifiConnected = hasWifiTransport || interfaces.any { isWifiInterface(it) }
 

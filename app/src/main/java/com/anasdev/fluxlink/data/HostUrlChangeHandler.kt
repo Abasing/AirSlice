@@ -16,8 +16,10 @@ class HostUrlChangeHandler(
     private val activeClientSockets: MutableSet<Socket>
 ) {
     fun handleHostUrlChanged(newHostIp: String) {
-        // 1. Invalidate all active authenticated web sessions/tokens so old clients cannot stay attached
-        securityManager.generateNewPairingSession()
+        // 1. Invalidate all active authenticated web sessions/tokens so old clients cannot stay
+        //    attached. Only the token rotates; the pairing PIN stays stable for the server run so
+        //    guests re-enter the same code instead of chasing a different PIN on every handover.
+        securityManager.rotateSessionToken()
         connectedSessionManager.clearAllSessions()
         connectionApprovalManager.clearPendingRequest()
 
