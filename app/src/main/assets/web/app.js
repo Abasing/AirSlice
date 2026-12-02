@@ -127,7 +127,10 @@
             refreshView: 'Refresh this view',
             searchingScope: 'Searching in',
             audioTracksLocked: (tracks) => `This file has ${tracks} audio tracks, but browsers can only play the first one here. MP4 files support switching, or download the file to pick a track locally.`,
-            audioPill: 'Audio'
+            audioPill: 'Audio',
+            sortNameShort: 'Name',
+            sortModifiedShort: 'Modified',
+            sortSizeShort: 'Size'
         },
         ar: {
             wifiRouter: 'راوتر Wi-Fi',
@@ -255,7 +258,10 @@
             refreshView: 'تحديث هذا العرض',
             searchingScope: 'البحث في',
             audioTracksLocked: (tracks) => `يحتوي هذا الملف على ${tracks} مسارات صوتية، لكن المتصفحات تعمل بالمسار الأول فقط هنا. ملفات MP4 تدعم التبديل، أو قم بتنزيل الملف لاختيار مسار محلياً.`,
-            audioPill: 'الصوت'
+            audioPill: 'الصوت',
+            sortNameShort: 'الاسم',
+            sortModifiedShort: 'التعديل',
+            sortSizeShort: 'الحجم'
         }
     };
 
@@ -311,7 +317,7 @@
         if (searchInput) searchInput.placeholder = t.searchPlaceholderLong;
 
         document.querySelectorAll('#sort-segmented .sort-seg').forEach((seg) => {
-            const key = { name: 'sortName', modified: 'sortModified', size: 'sortSize' }[seg.dataset.sort];
+            const key = { name: 'sortNameShort', modified: 'sortModifiedShort', size: 'sortSizeShort' }[seg.dataset.sort];
             if (key && t[key]) seg.textContent = t[key];
         });
 

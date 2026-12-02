@@ -2372,3 +2372,17 @@ body.selection-active .floating-dock {
     overflow: hidden;
     text-overflow: ellipsis;
 }
+
+/* Checkbox anchor moved to the top-left per the HIG prototype */
+.item-card .card-checkbox {
+    inset-inline-end: auto;
+    inset-inline-start: 10px;
+    top: 10px;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+}
+
+.card-badge {
+    top: 9px;
+}
