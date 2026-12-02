@@ -119,6 +119,10 @@ import com.anasdev.fluxlink.domain.model.ConnectionMode
 import com.anasdev.fluxlink.domain.model.ServerStatus
 import com.anasdev.fluxlink.presentation.state.HomeUiState
 import com.anasdev.fluxlink.presentation.state.HomeViewModel
+import com.anasdev.fluxlink.presentation.ui.theme.IosAmber
+import com.anasdev.fluxlink.presentation.ui.theme.IosBlue
+import com.anasdev.fluxlink.presentation.ui.theme.IosGreen
+import com.anasdev.fluxlink.presentation.ui.theme.IosRed
 
 fun String.toAsciiDigits(): String = buildString(length) {
     for (ch in this@toAsciiDigits) {
@@ -640,7 +644,7 @@ private fun PowerControlButton(
                     .size(165.dp)
                     .scale(pulseScale)
                     .clip(CircleShape)
-                    .background(Color(0xFF10B981).copy(alpha = pulseAlpha))
+                    .background(IosGreen.copy(alpha = pulseAlpha))
             )
         }
 
@@ -654,8 +658,8 @@ private fun PowerControlButton(
             )
             else -> Brush.linearGradient(
                 colors = listOf(
-                    Color(0xFF10B981),
-                    Color(0xFF059669)
+                    IosGreen,
+                    Color(0xFF248A3D)
                 )
             )
         }
@@ -672,7 +676,7 @@ private fun PowerControlButton(
                 .background(buttonBackground)
                 .border(
                     width = 2.dp,
-                    color = if (isNetworkAvailable) Color(0xFF34D399).copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant,
+                    color = if (isNetworkAvailable) IosGreen.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant,
                     shape = CircleShape
                 )
                 .clickable(enabled = isNetworkAvailable) { onClick() },
@@ -691,7 +695,7 @@ private fun PowerControlButton(
 @Composable
 private fun PulsingStatusDot(
     modifier: Modifier = Modifier,
-    color: Color = Color(0xFF10B981)
+    color: Color = IosGreen
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "pulseDotTransition")
     val dotAlpha by infiniteTransition.animateFloat(
@@ -765,7 +769,7 @@ private fun MorphingGlassmorphicControlBar(
                 modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFFEF4444))
+                    .background(IosRed)
                     .clickable { onStopServer() },
                 contentAlignment = Alignment.Center
             ) {
@@ -779,7 +783,7 @@ private fun MorphingGlassmorphicControlBar(
 
             // Center: Telemetry (Pulsing Dot + Active/Reconnecting + Uptime)
             val isReconnecting = uiState.serverStatus == ServerStatus.RECONNECTING
-            val statusColor = if (isReconnecting) Color(0xFFF59E0B) else Color(0xFF10B981)
+            val statusColor = if (isReconnecting) IosAmber else IosGreen
             val statusTextRes = if (isReconnecting) R.string.reconnecting_status else R.string.online_status
 
             Row(
@@ -1284,7 +1288,7 @@ private fun InspectorDiagnosticContent(
                 },
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = if (mode == ConnectionMode.HOTSPOT_DIRECT || mode == ConnectionMode.USB_TETHERING) Color(0xFF69F0AE) else MaterialTheme.colorScheme.onSurface,
+                color = if (mode == ConnectionMode.HOTSPOT_DIRECT || mode == ConnectionMode.USB_TETHERING) IosGreen else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 modifier = Modifier.basicMarquee()
             )
@@ -1366,13 +1370,13 @@ private fun InspectorModeBadge(mode: ConnectionMode) {
     val (label, containerColor, textColor) = when (mode) {
         ConnectionMode.HOTSPOT_DIRECT -> Triple(
             stringResource(id = R.string.hotspot_turbo_mode_active),
-            Color(0xFF003829),
-            Color(0xFF69F0AE)
+            IosGreen.copy(alpha = 0.14f),
+            IosGreen
         )
         ConnectionMode.USB_TETHERING -> Triple(
             stringResource(id = R.string.usb_tethering_mode_active),
-            Color(0xFF003829),
-            Color(0xFF69F0AE)
+            IosGreen.copy(alpha = 0.14f),
+            IosGreen
         )
         ConnectionMode.WIFI_ROUTER -> Triple(
             stringResource(id = R.string.wifi_router_mode),
@@ -1448,15 +1452,15 @@ private fun ConnectedDeviceRowItem(
     val (activityText, activityColor) = when (activityType) {
         ClientActivityType.STREAMING_VIDEO -> Pair(
             stringResource(id = R.string.client_activity_streaming, targetFileName ?: defaultVideoName),
-            Color(0xFF00E676)
+            IosGreen
         )
         ClientActivityType.DOWNLOADING -> Pair(
             stringResource(id = R.string.client_activity_downloading, targetFileName ?: defaultFileName),
-            Color(0xFF40C4FF)
+            IosBlue
         )
         ClientActivityType.UPLOADING -> Pair(
             stringResource(id = R.string.client_activity_uploading, targetFileName ?: defaultFileName),
-            Color(0xFFFFD740)
+            IosAmber
         )
         ClientActivityType.VIEWING_MEDIA -> Pair(
             stringResource(id = R.string.client_activity_viewing, targetFileName ?: defaultMediaName),
@@ -1468,7 +1472,7 @@ private fun ConnectedDeviceRowItem(
         )
         ClientActivityType.IDLE -> Pair(
             stringResource(id = R.string.client_activity_idle),
-            Color(0xFF4CAF50)
+            IosGreen
         )
     }
 
@@ -1501,7 +1505,7 @@ private fun ConnectedDeviceRowItem(
                         .clip(CircleShape)
                         .background(
                             if (isHighActivity)
-                                Color(0xFF003829)
+                                IosGreen.copy(alpha = 0.14f)
                             else
                                 MaterialTheme.colorScheme.primaryContainer
                         ),
@@ -1512,7 +1516,7 @@ private fun ConnectedDeviceRowItem(
                         contentDescription = "Device",
                         modifier = Modifier.size(20.dp),
                         tint = if (isHighActivity)
-                            Color(0xFF69F0AE)
+                            IosGreen
                         else
                             MaterialTheme.colorScheme.primary
                     )
@@ -1593,13 +1597,13 @@ private fun ConnectionModePill(
     val (label, containerColor, textColor) = when (mode) {
         ConnectionMode.HOTSPOT_DIRECT -> Triple(
             stringResource(id = R.string.hotspot_turbo_short),
-            Color(0xFF003829),
-            Color(0xFF69F0AE)
+            IosGreen.copy(alpha = 0.14f),
+            IosGreen
         )
         ConnectionMode.USB_TETHERING -> Triple(
             stringResource(id = R.string.usb_tethering_short),
-            Color(0xFF003829),
-            Color(0xFF69F0AE)
+            IosGreen.copy(alpha = 0.14f),
+            IosGreen
         )
         ConnectionMode.WIFI_ROUTER -> Triple(
             stringResource(id = R.string.wifi_router_short),
