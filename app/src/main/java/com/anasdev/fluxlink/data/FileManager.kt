@@ -77,42 +77,7 @@ class FileManager @Inject constructor(
 
         val rawFiles = targetDir.listFiles() ?: emptyArray()
         val files = if (showHiddenFiles) rawFiles else rawFiles.filter { !it.name.startsWith(".") }.toTypedArray()
-        val itemsList = mutableListOf<FileMetadata>()
-
-        val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
-
-        for (file in files) {
-            val isDir = file.isDirectory
-            val name = file.name
-            val size = if (isDir) 0L else file.length()
-            val formattedSize = if (isDir) "Folder" else formatFileSize(size)
-            val date = dateFormat.format(Date(file.lastModified()))
-            val ext = file.extension.lowercase(Locale.ROOT)
-
-            val accessedMillis = fileAccessTracker.getLastAccess(file.absolutePath) ?: file.lastModified()
-            val accessDateStr = dateFormat.format(Date(accessedMillis))
-
-            val mimeType = getMimeType(file)
-            val isImg = isImageExtension(ext) || mimeType.startsWith("image/")
-            val isVid = isVideoExtension(ext) || mimeType.startsWith("video/")
-
-            itemsList.add(
-                FileMetadata(
-                    name = name,
-                    path = file.absolutePath,
-                    isDirectory = isDir,
-                    sizeBytes = size,
-                    formattedSize = formattedSize,
-                    lastModified = file.lastModified(),
-                    formattedDate = date,
-                    lastAccessedMillis = accessedMillis,
-                    formattedAccessDate = accessDateStr,
-                    mimeType = mimeType,
-                    isMediaImage = isImg,
-                    isMediaVideo = isVid,
-                )
-            )
-        }
+        val itemsList = files.map { buildFileMetadata(it) }.toMutableList()
 
         // Default Sort: Directories first, then files alphabetically
         itemsList.sortWith(compareBy({ !it.isDirectory }, { it.name.lowercase(Locale.ROOT) }))
@@ -123,6 +88,32 @@ class FileManager @Inject constructor(
             folderName = targetDir.name.ifEmpty { "Storage" },
             totalItems = itemsList.size,
             items = itemsList,
+        )
+    }
+
+    /** Builds the shared metadata snapshot for one file, used by listing and search. */
+    fun buildFileMetadata(file: File): FileMetadata {
+        val isDir = file.isDirectory
+        val size = if (isDir) 0L else file.length()
+        val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+        val ext = file.extension.lowercase(Locale.ROOT)
+
+        val accessedMillis = fileAccessTracker.getLastAccess(file.absolutePath) ?: file.lastModified()
+        val mimeType = getMimeType(file)
+
+        return FileMetadata(
+            name = file.name,
+            path = file.absolutePath,
+            isDirectory = isDir,
+            sizeBytes = size,
+            formattedSize = if (isDir) "Folder" else formatFileSize(size),
+            lastModified = file.lastModified(),
+            formattedDate = dateFormat.format(Date(file.lastModified())),
+            lastAccessedMillis = accessedMillis,
+            formattedAccessDate = dateFormat.format(Date(accessedMillis)),
+            mimeType = mimeType,
+            isMediaImage = isImageExtension(ext) || mimeType.startsWith("image/"),
+            isMediaVideo = isVideoExtension(ext) || mimeType.startsWith("video/"),
         )
     }
 
@@ -144,21 +135,7 @@ class FileManager @Inject constructor(
         sb.append("\"items\":[")
 
         for (i in directoryContent.items.indices) {
-            val item = directoryContent.items[i]
-            sb.append("{")
-            sb.append("\"name\":\"").append(escapeJson(item.name)).append("\",")
-            sb.append("\"path\":\"").append(escapeJson(item.path)).append("\",")
-            sb.append("\"isDirectory\":").append(item.isDirectory).append(",")
-            sb.append("\"sizeBytes\":").append(item.sizeBytes).append(",")
-            sb.append("\"formattedSize\":\"").append(escapeJson(item.formattedSize)).append("\",")
-            sb.append("\"lastModified\":").append(item.lastModified).append(",")
-            sb.append("\"formattedDate\":\"").append(escapeJson(item.formattedDate)).append("\",")
-            sb.append("\"lastAccessedMillis\":").append(item.lastAccessedMillis).append(",")
-            sb.append("\"formattedAccessDate\":\"").append(escapeJson(item.formattedAccessDate)).append("\",")
-            sb.append("\"mimeType\":\"").append(escapeJson(item.mimeType)).append("\",")
-            sb.append("\"isMediaImage\":").append(item.isMediaImage).append(",")
-            sb.append("\"isMediaVideo\":").append(item.isMediaVideo)
-            sb.append("}")
+            sb.append(itemToJson(directoryContent.items[i]))
             if (i < directoryContent.items.size - 1) {
                 sb.append(",")
             }
@@ -168,7 +145,42 @@ class FileManager @Inject constructor(
         return sb.toString()
     }
 
-    private fun escapeJson(str: String): String {
+    /** First NDJSON line of a streamed folder listing: folder context without items. */
+    fun directoryHeaderJson(directoryContent: DirectoryContent): String {
+        val sb = StringBuilder()
+        sb.append("{\"header\":true,")
+        sb.append("\"currentPath\":\"").append(escapeJson(directoryContent.currentPath)).append("\",")
+        sb.append("\"parentPath\":").append(if (directoryContent.parentPath != null) "\"${escapeJson(directoryContent.parentPath)}\"" else "null").append(",")
+        sb.append("\"folderName\":\"").append(escapeJson(directoryContent.folderName)).append("\",")
+        sb.append("\"totalItems\":").append(directoryContent.totalItems)
+        sb.append("}")
+        return sb.toString()
+    }
+
+    /** One NDJSON item line; [dirPath] marks the containing folder for search results. */
+    fun itemToJson(item: FileMetadata, dirPath: String? = null): String {
+        val sb = StringBuilder()
+        sb.append("{")
+        sb.append("\"name\":\"").append(escapeJson(item.name)).append("\",")
+        sb.append("\"path\":\"").append(escapeJson(item.path)).append("\",")
+        sb.append("\"isDirectory\":").append(item.isDirectory).append(",")
+        sb.append("\"sizeBytes\":").append(item.sizeBytes).append(",")
+        sb.append("\"formattedSize\":\"").append(escapeJson(item.formattedSize)).append("\",")
+        sb.append("\"lastModified\":").append(item.lastModified).append(",")
+        sb.append("\"formattedDate\":\"").append(escapeJson(item.formattedDate)).append("\",")
+        sb.append("\"lastAccessedMillis\":").append(item.lastAccessedMillis).append(",")
+        sb.append("\"formattedAccessDate\":\"").append(escapeJson(item.formattedAccessDate)).append("\",")
+        sb.append("\"mimeType\":\"").append(escapeJson(item.mimeType)).append(",")
+        sb.append("\"isMediaImage\":").append(item.isMediaImage).append(",")
+        sb.append("\"isMediaVideo\":").append(item.isMediaVideo)
+        if (dirPath != null) {
+            sb.append(",\"dirPath\":\"").append(escapeJson(dirPath)).append("\"")
+        }
+        sb.append("}")
+        return sb.toString()
+    }
+
+    fun escapeJson(str: String): String {
         return str.replace("\\", "\\\\")
             .replace("\"", "\\\"")
             .replace("\b", "\\b")
@@ -176,6 +188,88 @@ class FileManager @Inject constructor(
             .replace("\n", "\\n")
             .replace("\r", "\\r")
             .replace("\t", "\\t")
+    }
+
+    /**
+     * Breadth-first recursive search across the shared storage subtree, reported
+     * through [onMatch] as soon as each match is found so the HTTP layer can stream
+     * results to the guest while the scan is still running. Folders match by name
+     * only when no media type filter narrows the search to files.
+     */
+    fun searchStorage(
+        startDir: File,
+        query: String?,
+        mediaType: String?,
+        limits: StorageSearchLimits = StorageSearchLimits(),
+        onMatch: (File, File) -> Unit
+    ): StorageSearchSummary {
+        val normalizedQuery = query?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
+        val wantedType = mediaType?.lowercase(Locale.ROOT)?.takeIf { it in setOf("video", "photo", "audio") }
+
+        val queue = ArrayDeque<Pair<File, Int>>()
+        queue.addLast(startDir to 0)
+
+        var scannedDirectories = 0
+        var matched = 0
+
+        while (queue.isNotEmpty() && scannedDirectories < limits.maxDirectories && matched < limits.maxMatches) {
+            val (dir, depth) = queue.removeFirst()
+            val children = dir.listFiles() ?: continue
+            scannedDirectories++
+
+            for (file in children) {
+                if (!file.canRead()) continue
+                if (!showHiddenFiles && file.name.startsWith(".")) continue
+
+                if (file.isDirectory) {
+                    if (wantedType == null && normalizedQuery != null &&
+                        file.name.lowercase(Locale.ROOT).contains(normalizedQuery)
+                    ) {
+                        matched++
+                        onMatch(file, dir)
+                        if (matched >= limits.maxMatches) break
+                    }
+                    if (depth < limits.maxDepth) queue.addLast(file to depth + 1)
+                } else {
+                    val typeOk = wantedType == null || matchesMediaType(file, wantedType)
+                    val nameOk = normalizedQuery == null || file.name.lowercase(Locale.ROOT).contains(normalizedQuery)
+                    if (typeOk && nameOk) {
+                        matched++
+                        onMatch(file, dir)
+                        if (matched >= limits.maxMatches) break
+                    }
+                }
+            }
+        }
+
+        return StorageSearchSummary(scannedDirectories = scannedDirectories, matchedFiles = matched)
+    }
+
+    private fun matchesMediaType(file: File, mediaType: String): Boolean {
+        val ext = file.extension.lowercase(Locale.ROOT)
+        return when (mediaType) {
+            "video" -> isVideoExtension(ext) || getMimeType(file).startsWith("video/")
+            "photo" -> isImageExtension(ext) || getMimeType(file).startsWith("image/")
+            "audio" -> ext in AUDIO_EXTENSIONS || getMimeType(file).startsWith("audio/")
+            else -> true
+        }
+    }
+
+    data class StorageSearchLimits(
+        val maxDepth: Int = 10,
+        val maxDirectories: Int = 4000,
+        val maxMatches: Int = 500,
+    )
+
+    data class StorageSearchSummary(
+        val scannedDirectories: Int,
+        val matchedFiles: Int,
+    )
+
+    companion object {
+        private val AUDIO_EXTENSIONS = setOf(
+            "mp3", "wav", "m4a", "aac", "flac", "ogg", "oga", "opus", "wma", "amr", "mid", "midi"
+        )
     }
 
     fun getStorageStatsJson(): String {

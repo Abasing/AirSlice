@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="theme-color" content="#000000">
     <title>AirSlice</title>
-    <link rel="stylesheet" href="/style.css?v=970">
+    <link rel="stylesheet" href="/style.css?v=972">
 </head>
 <body>
 
@@ -25,42 +25,41 @@
                         </div>
                         <span class="logo-title">AirSlice</span>
                     </div>
-                    <span class="connection-badge connection-wifi" id="conn-badge">
-                        <span class="conn-dot"></span>
-                        <span class="conn-text">Checking…</span>
-                    </span>
+                    <div class="brand-side">
+                        <span class="connection-badge connection-wifi" id="conn-badge">
+                            <span class="conn-dot"></span>
+                            <span class="conn-text">Checking…</span>
+                        </span>
+                        <div class="storage-inline">
+                            <div class="storage-mini-bar"><div class="storage-mini-fill" id="storage-bar" style="width: 0%;"></div></div>
+                            <span class="storage-mini-text" id="storage-text">…</span>
+                        </div>
+                    </div>
                 </div>
 
                 <div class="navbar-right">
-                    <button id="btn-clipboard-toggle" class="btn-ghost btn-nav-clipboard">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
-                        <span>Clipboard</span>
-                    </button>
-                    <button id="btn-upload-file" class="btn-primary-ios">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-                        <span>Upload</span>
-                    </button>
-                    <input type="file" id="file-picker" multiple hidden>
+                    <div class="search-box-wrapper">
+                        <svg class="search-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                        <input type="text" id="search-input" class="search-input" placeholder="Filter media & files…" autocomplete="off" spellcheck="false">
+                        <span class="search-clear hidden" id="search-clear">&times;</span>
+                    </div>
                 </div>
             </div>
 
-            <div class="navbar-action-row">
-                <button id="btn-zip-current" class="btn-ghost btn-zip-nav">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                    <span>Download Folder</span>
-                </button>
-                <div class="search-box-wrapper">
-                    <svg class="search-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                    <input type="text" id="search-input" class="search-input" placeholder="Filter files in current folder…" autocomplete="off">
+            <div class="navbar-filter-row">
+                <div class="filter-pills" id="filter-pills">
+                    <button class="filter-pill active" data-filter="all">All</button>
+                    <button class="filter-pill" data-filter="video">Videos</button>
+                    <button class="filter-pill" data-filter="photo">Photos</button>
+                    <button class="filter-pill" data-filter="audio">Audio</button>
+                    <button class="filter-pill" data-filter="folder">Folders</button>
                 </div>
-            </div>
 
-            <div class="storage-container">
-                <div class="storage-info">
-                    <span id="storage-text">Loading storage…</span>
-                </div>
-                <div class="progress-bar-bg">
-                    <div class="progress-bar-fill" id="storage-bar" style="width: 0%;"></div>
+                <div class="sort-segmented" id="sort-segmented">
+                    <button class="sort-seg active" data-sort="name">Name</button>
+                    <button class="sort-seg" data-sort="modified">Modified</button>
+                    <button class="sort-seg" data-sort="size">Size</button>
+                    <button class="sort-dir" id="btn-sort-direction" title="Toggle sort direction">&#8593;</button>
                 </div>
             </div>
 
@@ -69,7 +68,7 @@
 
     <main class="container" id="main-container">
 
-        <!-- Breadcrumbs + sort + selection -->
+        <!-- Breadcrumbs + live status + selection -->
         <nav class="breadcrumbs-card" id="breadcrumbs-nav">
             <div class="breadcrumbs-left-group">
                 <button id="btn-nav-back" class="btn-nav-back hidden" title="Back to previous folder">
@@ -80,33 +79,14 @@
                 </div>
             </div>
             <div class="nav-toolbar-right">
-                <div class="sort-controls-group">
-                    <div class="sort-select-wrap">
-                        <select id="sort-select" class="sort-select">
-                            <option value="name">Sort by Name</option>
-                            <option value="modified">Sort by Modified</option>
-                            <option value="accessed">Sort by Accessed</option>
-                            <option value="size">Sort by Size</option>
-                        </select>
-                        <svg class="sort-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
-                    </div>
-                    <button id="btn-sort-direction" class="btn-sort-dir" title="Toggle sort direction">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg>
-                    </button>
-                </div>
+                <span class="live-status hidden" id="live-status"></span>
+                <button id="btn-refresh" class="btn-refresh" title="Refresh this view">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                </button>
                 <button id="btn-toggle-select-all" class="btn-ghost btn-select-toggle">Select All</button>
                 <span class="item-badge" id="item-count">0 items</span>
             </div>
         </nav>
-
-        <!-- Media type filter pills -->
-        <div class="filter-pills" id="filter-pills">
-            <button class="filter-pill active" data-filter="all">All</button>
-            <button class="filter-pill" data-filter="video">Videos</button>
-            <button class="filter-pill" data-filter="photo">Photos</button>
-            <button class="filter-pill" data-filter="audio">Audio</button>
-            <button class="filter-pill" data-filter="folder">Folders</button>
-        </div>
 
         <!-- Files & folders grid -->
         <div class="grid" id="grid">
@@ -114,7 +94,26 @@
         </div>
     </main>
 
-    <!-- Floating batch action dock -->
+    <!-- Floating frosted action dock -->
+    <div class="floating-dock" id="floating-dock">
+        <button id="btn-upload-file" class="dock-btn dock-btn-primary">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <span>Upload</span>
+        </button>
+        <input type="file" id="file-picker" multiple hidden>
+        <button id="btn-zip-current" class="dock-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span class="dock-btn-label">Download Folder</span>
+        </button>
+        <span class="dock-divider"></span>
+        <button id="btn-clipboard-toggle" class="dock-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
+            <span>Clipboard</span>
+            <span class="dock-dot" id="dock-clipboard-dot" hidden></span>
+        </button>
+    </div>
+
+    <!-- Floating batch action bar -->
     <div class="batch-bar hidden" id="batch-bar">
         <div class="batch-info">
             <span class="batch-count-badge" id="batch-count">0 selected</span>
@@ -139,6 +138,7 @@
                     </span>
                     <span class="lightbox-title" id="lb-title">File Preview</span>
                     <span class="item-badge hidden" id="lb-res-badge">1920×1080</span>
+                    <span class="item-badge hidden" id="lb-track-badge"></span>
                     <span class="item-badge hidden" id="lb-img-counter">1 / 1</span>
                 </div>
                 <div class="lightbox-actions">
@@ -258,7 +258,7 @@
     <div class="drag-overlay hidden" id="drag-overlay">
         <div class="drag-modal">
             <span class="drag-icon">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
             </span>
             <h2 id="drag-overlay-title">Drop files here to upload</h2>
             <p id="drag-overlay-desc">Files stream directly into phone storage at full local speed</p>
@@ -368,6 +368,6 @@
     </div>
 
     <script src="/vendor/artplayer.js"></script>
-    <script src="/app.js?v=970"></script>
+    <script src="/app.js?v=972"></script>
 </body>
 </html>
