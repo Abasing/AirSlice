@@ -144,4 +144,84 @@ class NetworkModeDetectionTest {
         assertEquals(NetworkType.DISCONNECTED, result.networkType)
         assertEquals(null, result.selectedInterface)
     }
+
+    // ==========================================
+    // 3. USB Tethering Mode Rules
+    // ==========================================
+
+    private val usbRndisInterface = NetworkInterfaceInfo(
+        interfaceName = "rndis0",
+        ipAddress = "192.168.42.129",
+        isWifiOrHotspot = true,
+        isPreferred192Subnet = true
+    )
+
+    private val usbNcmInterface = NetworkInterfaceInfo(
+        interfaceName = "usb0",
+        ipAddress = "192.168.139.129",
+        isWifiOrHotspot = true,
+        isPreferred192Subnet = true
+    )
+
+    @Test
+    fun usbInterfaceIsDetectedRegardlessOfDriverName() {
+        assertTrue(NetworkInfoProvider.isUsbTetheringInterface(usbRndisInterface))
+        assertTrue(NetworkInfoProvider.isUsbTetheringInterface(usbNcmInterface))
+        assertTrue(NetworkInfoProvider.isUsbTetheringInterface(usbNcmInterface.copy(interfaceName = "ncm0")))
+        assertFalse(NetworkInfoProvider.isUsbTetheringInterface(wifiInterface))
+        assertFalse(NetworkInfoProvider.isUsbTetheringInterface(hotspotInterface))
+    }
+
+    @Test
+    fun usbInterfaceIsNotMisclassifiedAsHotspotOrWifi() {
+        assertFalse(NetworkInfoProvider.isHotspotInterface(usbRndisInterface))
+        assertFalse(NetworkInfoProvider.isWifiInterface(usbRndisInterface))
+    }
+
+    @Test
+    fun rule1_usbTetheringWithNoHotspotClients_selectsUsbMode() {
+        val interfaces = listOf(wifiInterface, usbRndisInterface)
+        val result = NetworkInfoProvider.resolveConnectionModeAndInterface(
+            interfaces = interfaces,
+            hasWifiConnected = true,
+            hasHotspotClient = false
+        )
+
+        assertEquals(ConnectionMode.USB_TETHERING, result.connectionMode)
+        assertEquals(NetworkType.USB_TETHERING, result.networkType)
+        assertEquals("192.168.42.129", result.selectedInterface?.ipAddress)
+        assertEquals("rndis0", result.selectedInterface?.interfaceName)
+    }
+
+    @Test
+    fun usbTetheringWinsEvenWhenWifiAndHotspotAreOff() {
+        val interfaces = listOf(usbNcmInterface)
+        val result = NetworkInfoProvider.resolveConnectionModeAndInterface(
+            interfaces = interfaces,
+            hasWifiConnected = false,
+            hasHotspotClient = false
+        )
+
+        assertEquals(ConnectionMode.USB_TETHERING, result.connectionMode)
+        assertEquals(NetworkType.USB_TETHERING, result.networkType)
+        assertEquals("192.168.139.129", result.selectedInterface?.ipAddress)
+    }
+
+    @Test
+    fun activeHotspotClientsOutrankUsbTethering() {
+        val interfaces = listOf(usbRndisInterface, hotspotInterface)
+        val result = NetworkInfoProvider.resolveConnectionModeAndInterface(
+            interfaces = interfaces,
+            hasWifiConnected = false,
+            hasHotspotClient = true
+        )
+
+        assertEquals(
+            "Guests already streaming over the hotspot must not be re-routed to USB",
+            ConnectionMode.HOTSPOT_DIRECT,
+            result.connectionMode
+        )
+        assertEquals(NetworkType.HOTSPOT, result.networkType)
+        assertEquals("192.168.43.1", result.selectedInterface?.ipAddress)
+    }
 }

@@ -41,6 +41,13 @@ class NetworkInfoProvider @Inject constructor(
     )
 
     companion object {
+        fun isUsbTetheringInterface(info: NetworkInterfaceInfo): Boolean {
+            val name = info.interfaceName.lowercase(Locale.ROOT)
+            return name.startsWith("rndis") ||
+                    name.startsWith("usb") ||
+                    name.startsWith("ncm")
+        }
+
         fun isHotspotInterface(info: NetworkInterfaceInfo): Boolean {
             val name = info.interfaceName.lowercase(Locale.ROOT)
             val ip = info.ipAddress
@@ -50,7 +57,6 @@ class NetworkInfoProvider @Inject constructor(
                     name.startsWith("swlan") ||
                     name.startsWith("wlan1") ||
                     name.startsWith("wlan2") ||
-                    name.startsWith("rndis") ||
                     name.startsWith("p2p") ||
                     name.startsWith("tether")
 
@@ -65,7 +71,9 @@ class NetworkInfoProvider @Inject constructor(
 
         fun isWifiInterface(info: NetworkInterfaceInfo): Boolean {
             val name = info.interfaceName.lowercase(Locale.ROOT)
-            return !isHotspotInterface(info) && (info.isWifiOrHotspot || name.startsWith("wlan"))
+            return !isHotspotInterface(info) &&
+                    !isUsbTetheringInterface(info) &&
+                    (info.isWifiOrHotspot || name.startsWith("wlan"))
         }
 
         fun isPrivateIp(ip: String): Boolean {
@@ -85,10 +93,14 @@ class NetworkInfoProvider @Inject constructor(
 
         /**
          * State Machine Priority Rules:
-         * 1. Wi-Fi connected + Hotspot ON + 0 clients -> Wi-Fi Router mode (using Wi-Fi LAN IP).
-         * 2. Wi-Fi connected + Hotspot ON + >= 1 hotspot client -> Hotspot mode (Turbo).
-         * 3. Wi-Fi NOT connected + Hotspot ON (even with 0 clients) -> Hotspot mode.
-         * 4. Wi-Fi connected + Hotspot OFF -> Wi-Fi Router mode.
+         * 1. USB tethering interface present + 0 hotspot clients -> USB mode (wired direct link).
+         * 2. Wi-Fi connected + Hotspot ON + 0 clients -> Wi-Fi Router mode (using Wi-Fi LAN IP).
+         * 3. Wi-Fi connected + Hotspot ON + >= 1 hotspot client -> Hotspot mode (Turbo).
+         * 4. Wi-Fi NOT connected + Hotspot ON (even with 0 clients) -> Hotspot mode.
+         * 5. Wi-Fi connected + Hotspot OFF -> Wi-Fi Router mode.
+         *
+         * Active hotspot clients outrank USB because those guests are already streaming;
+         * otherwise the wired USB link to a PC is the most stable guest route.
          */
         fun resolveConnectionModeAndInterface(
             interfaces: List<NetworkInterfaceInfo>,
@@ -103,14 +115,24 @@ class NetworkInfoProvider @Inject constructor(
                 )
             }
 
+            val usbInterface = interfaces.firstOrNull { isUsbTetheringInterface(it) }
             val hotspotInterface = interfaces.firstOrNull { isHotspotInterface(it) }
             val wifiInterface = interfaces.firstOrNull { isWifiInterface(it) }
-                ?: interfaces.firstOrNull { !isHotspotInterface(it) }
+                ?: interfaces.firstOrNull { !isHotspotInterface(it) && !isUsbTetheringInterface(it) }
 
             val isHotspotOn = hotspotInterface != null
 
             return when {
-                // Rule 1: Wi-Fi connected + Hotspot ON + 0 hotspot clients detected -> Wi-Fi Router mode
+                // Rule 1: USB tethering active with no actively served hotspot guests -> USB mode
+                usbInterface != null && !hasHotspotClient -> {
+                    ModeSelectionResult(
+                        ConnectionMode.USB_TETHERING,
+                        NetworkType.USB_TETHERING,
+                        usbInterface
+                    )
+                }
+
+                // Rule 2: Wi-Fi connected + Hotspot ON + 0 hotspot clients -> Wi-Fi Router mode
                 hasWifiConnected && isHotspotOn && !hasHotspotClient -> {
                     ModeSelectionResult(
                         ConnectionMode.WIFI_ROUTER,
@@ -119,7 +141,7 @@ class NetworkInfoProvider @Inject constructor(
                     )
                 }
 
-                // Rule 2: Wi-Fi connected + Hotspot ON + >= 1 hotspot client detected -> Hotspot mode (Turbo)
+                // Rule 3: Wi-Fi connected + Hotspot ON + >= 1 hotspot client detected -> Hotspot mode (Turbo)
                 hasWifiConnected && isHotspotOn && hasHotspotClient -> {
                     ModeSelectionResult(
                         ConnectionMode.HOTSPOT_DIRECT,
@@ -128,7 +150,7 @@ class NetworkInfoProvider @Inject constructor(
                     )
                 }
 
-                // Rule 3: Wi-Fi NOT connected + Hotspot ON (even with 0 clients) -> Hotspot mode
+                // Rule 4: Wi-Fi NOT connected + Hotspot ON (even with 0 clients) -> Hotspot mode
                 !hasWifiConnected && isHotspotOn -> {
                     ModeSelectionResult(
                         ConnectionMode.HOTSPOT_DIRECT,
@@ -137,7 +159,7 @@ class NetworkInfoProvider @Inject constructor(
                     )
                 }
 
-                // Rule 4: Wi-Fi connected + Hotspot OFF -> Wi-Fi Router mode
+                // Rule 5: Wi-Fi connected + Hotspot OFF -> Wi-Fi Router mode
                 hasWifiConnected && !isHotspotOn -> {
                     ModeSelectionResult(
                         ConnectionMode.WIFI_ROUTER,
@@ -309,7 +331,6 @@ class NetworkInfoProvider @Inject constructor(
                 lower.startsWith("softap") ||
                 lower.startsWith("p2p") ||
                 lower.startsWith("wifi") ||
-                lower.startsWith("rndis") ||
                 lower.startsWith("tether")
     }
 }

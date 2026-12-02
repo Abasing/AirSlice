@@ -2,6 +2,7 @@ package com.anasdev.fluxlink.domain.model
 
 enum class ConnectionMode(val title: String, val isTurbo: Boolean) {
     HOTSPOT_DIRECT("⚡ Turbo Mode Active (Direct Hotspot)", isTurbo = true),
+    USB_TETHERING("🔌 USB Tethering Active (Wired Direct)", isTurbo = true),
     WIFI_ROUTER("Connected via Wi-Fi Router", isTurbo = false),
     DISCONNECTED("Disconnected", isTurbo = false)
 }

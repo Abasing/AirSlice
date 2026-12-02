@@ -18,6 +18,8 @@
     <string name="connection_topology_label">Connection Route</string>
     <string name="topology_hotspot_title">⚡ Direct Device-to-Device</string>
     <string name="topology_hotspot_route">Direct route (1 hop) • Lowest latency</string>
+    <string name="topology_usb_title">🔌 Wired USB Tethering</string>
+    <string name="topology_usb_route">Wired route (1 hop) • Most stable link</string>
     <string name="topology_wifi_title">📶 Local Network Routing</string>
     <string name="topology_wifi_route">Router hop (2 hops) • Shared bandwidth</string>
     <string name="topology_offline_title">⚠️ Offline</string>
@@ -30,6 +32,7 @@
     <string name="stop_and_exit">Stop and Exit</string>
     <string name="open_hotspot_settings">Open Hotspot Settings</string>
     <string name="hotspot_turbo_mode_active">⚡ Hotspot Turbo Mode Active</string>
+    <string name="usb_tethering_mode_active">🔌 USB Tethering Mode Active</string>
     <string name="wifi_router_mode">📶 Wi-Fi Router Mode</string>
     <string name="server_disconnected">⚠️ Server Disconnected</string>
     <string name="connected_devices_title">Connected Devices (%1$s)</string>
@@ -48,6 +51,7 @@
     <string name="start_server">Start Server</string>
     <string name="stop_server">Stop Server</string>
     <string name="hotspot_turbo_short">⚡ Hotspot Turbo</string>
+    <string name="usb_tethering_short">🔌 USB Tethering</string>
     <string name="wifi_router_short">📶 Wi-Fi Router</string>
     <string name="offline_short">⚠️ Offline</string>
     <string name="ready_to_share">Ready to Share</string>

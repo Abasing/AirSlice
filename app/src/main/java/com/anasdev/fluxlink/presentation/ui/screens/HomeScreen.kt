@@ -1278,18 +1278,20 @@ private fun InspectorDiagnosticContent(
             Text(
                 text = when (mode) {
                     ConnectionMode.HOTSPOT_DIRECT -> stringResource(id = R.string.topology_hotspot_title)
+                    ConnectionMode.USB_TETHERING -> stringResource(id = R.string.topology_usb_title)
                     ConnectionMode.WIFI_ROUTER -> stringResource(id = R.string.topology_wifi_title)
                     ConnectionMode.DISCONNECTED -> stringResource(id = R.string.topology_offline_title)
                 },
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = if (mode == ConnectionMode.HOTSPOT_DIRECT) Color(0xFF69F0AE) else MaterialTheme.colorScheme.onSurface,
+                color = if (mode == ConnectionMode.HOTSPOT_DIRECT || mode == ConnectionMode.USB_TETHERING) Color(0xFF69F0AE) else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 modifier = Modifier.basicMarquee()
             )
             Text(
                 text = when (mode) {
                     ConnectionMode.HOTSPOT_DIRECT -> stringResource(id = R.string.topology_hotspot_route)
+                    ConnectionMode.USB_TETHERING -> stringResource(id = R.string.topology_usb_route)
                     ConnectionMode.WIFI_ROUTER -> stringResource(id = R.string.topology_wifi_route)
                     ConnectionMode.DISCONNECTED -> stringResource(id = R.string.topology_offline_route)
                 },
@@ -1364,6 +1366,11 @@ private fun InspectorModeBadge(mode: ConnectionMode) {
     val (label, containerColor, textColor) = when (mode) {
         ConnectionMode.HOTSPOT_DIRECT -> Triple(
             stringResource(id = R.string.hotspot_turbo_mode_active),
+            Color(0xFF003829),
+            Color(0xFF69F0AE)
+        )
+        ConnectionMode.USB_TETHERING -> Triple(
+            stringResource(id = R.string.usb_tethering_mode_active),
             Color(0xFF003829),
             Color(0xFF69F0AE)
         )
@@ -1586,6 +1593,11 @@ private fun ConnectionModePill(
     val (label, containerColor, textColor) = when (mode) {
         ConnectionMode.HOTSPOT_DIRECT -> Triple(
             stringResource(id = R.string.hotspot_turbo_short),
+            Color(0xFF003829),
+            Color(0xFF69F0AE)
+        )
+        ConnectionMode.USB_TETHERING -> Triple(
+            stringResource(id = R.string.usb_tethering_short),
             Color(0xFF003829),
             Color(0xFF69F0AE)
         )

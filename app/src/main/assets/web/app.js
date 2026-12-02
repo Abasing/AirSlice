@@ -5,6 +5,7 @@
             brandSubtitle: 'Cloud',
             wifiRouter: '📶 Wi-Fi Router',
             hotspotTurbo: '⚡ Hotspot Turbo',
+            usbTethering: '🔌 USB Tethering',
             checking: '📶 Checking...',
             upload: '📤 Upload',
             downloadFolder: '📦 Download Folder',
@@ -109,6 +110,7 @@
             brandSubtitle: 'سحابي',
             wifiRouter: '📶 راوتر Wi-Fi',
             hotspotTurbo: '⚡ نقطة اتصال سريعة',
+            usbTethering: '🔌 مشاركة عبر USB',
             checking: '📶 جارٍ الفحص...',
             upload: '📤 رفع',
             downloadFolder: '📦 تحميل المجلد',
@@ -731,6 +733,9 @@
                     if (data.connectionMode === 'HOTSPOT_DIRECT') {
                         connBadge.className = 'connection-badge connection-hotspot';
                         connBadge.innerText = t.hotspotTurbo;
+                    } else if (data.connectionMode === 'USB_TETHERING') {
+                        connBadge.className = 'connection-badge connection-usb';
+                        connBadge.innerText = t.usbTethering;
                     } else {
                         connBadge.className = 'connection-badge connection-wifi';
                         connBadge.innerText = t.wifiRouter;

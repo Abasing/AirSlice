@@ -101,6 +101,12 @@ body {
     border: 1px solid rgba(59, 130, 246, 0.3);
 }
 
+.connection-usb {
+    background-color: rgba(16, 185, 129, 0.15);
+    color: var(--accent-success);
+    border: 1px solid rgba(16, 185, 129, 0.5);
+}
+
 .search-box-wrapper {
     flex: 1;
     max-width: 420px;
