@@ -142,6 +142,8 @@ class LocalServerEngine @Inject constructor(
                 clientSocket.tcpNoDelay = true
                 clientSocket.sendBufferSize = 1024 * 1024 // 1 MB Send Buffer
                 clientSocket.receiveBufferSize = 1024 * 1024 // 1 MB Receive Buffer
+                // Drop connections whose peer never completes sending the request headers
+                clientSocket.soTimeout = 30_000
 
                 activeClientSockets.add(clientSocket)
                 activeConnections.add(clientSocket)
@@ -155,9 +157,13 @@ class LocalServerEngine @Inject constructor(
                     handleClientRequest(clientSocket)
                 }
             } catch (_: SocketException) {
+                // Closed while stopping, or accept failed on a dead listener
+                if (!socket.isClosed && _serverStatus.value == ServerStatus.RUNNING) {
+                    Log.w("LocalServerEngine", "Accept failed while running; listener exiting")
+                }
                 break
             } catch (e: Exception) {
-                e.printStackTrace()
+                Log.w("LocalServerEngine", "Accept loop error: ${e.message}")
             }
         }
     }
@@ -190,11 +196,15 @@ class LocalServerEngine @Inject constructor(
             val clientIp = rawIp.trim().removePrefix("::ffff:")
             hotspotClientTracker.recordClient(clientIp)
 
-            Log.e("HTTP_TRACE", "[RAW HTTP INCOMING] $method $fullUrl from $clientIp")
+            Log.i("HTTP_TRACE", "[RAW HTTP INCOMING] $method $fullUrl from $clientIp")
 
             while (true) {
                 val line = readHeaderLine(inputStream) ?: break
                 if (line.isEmpty()) break // Empty line separates headers from body
+                if (headersMap.size >= MAX_REQUEST_HEADERS) {
+                    Log.w("LocalServerEngine", "Rejecting request with excessive headers from $clientIp")
+                    return
+                }
                 val colonIdx = line.indexOf(":")
                 if (colonIdx > 0) {
                     val key = line.substring(0, colonIdx).trim().lowercase()
@@ -363,7 +373,7 @@ class LocalServerEngine @Inject constructor(
             }
 
             if (!isAuthenticated) {
-                Log.e("HTTP_TRACE", "[AUTH REJECTED 401] Token missing or invalid for $method $fullUrl from $clientIp")
+                Log.i("HTTP_TRACE", "[AUTH REJECTED 401] Token missing or invalid for $method $fullUrl from $clientIp")
                 val json401 = "{\"success\":false,\"error\":\"Authentication required\"}"
                 sendJsonResponse(outputStream, json401, 401, "Unauthorized", acceptEncoding)
                 return
@@ -384,7 +394,7 @@ class LocalServerEngine @Inject constructor(
                         ClientActivityType.BROWSING,
                         directoryContent.folderName
                     )
-                    Log.e("HTTP_TRACE", "[/api/files SUCCESS] Folder '${directoryContent.folderName}' returned ${directoryContent.totalItems} items")
+                    Log.i("HTTP_TRACE", "[/api/files SUCCESS] Folder '${directoryContent.folderName}' returned ${directoryContent.totalItems} items")
                     val jsonResponse = fileManager.toJson(directoryContent)
                     sendJsonResponse(outputStream, jsonResponse, acceptEncoding = acceptEncoding)
                 }
@@ -810,6 +820,9 @@ class LocalServerEngine @Inject constructor(
             if (b == -1) {
                 if (sb.isEmpty()) return null
                 break
+            }
+            if (sb.length >= MAX_HEADER_LINE_BYTES) {
+                return null
             }
             if (b == '\r'.code) {
                 val next = inputStream.read()
@@ -1350,5 +1363,10 @@ class LocalServerEngine @Inject constructor(
         } catch (e: Exception) {
             e.printStackTrace()
         }
+    }
+
+    companion object {
+        private const val MAX_REQUEST_HEADERS = 100
+        private const val MAX_HEADER_LINE_BYTES = 8 * 1024
     }
 }
