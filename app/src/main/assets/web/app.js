@@ -109,7 +109,12 @@
             clipboardRamNote: '🔒 Kept in RAM only — cleared when server stops',
             folderLoadFailed: (msg) => `Couldn't load this folder: ${msg}`,
             folderLoadHint: 'Check that the server is still running on the phone and that you are on the same connection, then retry.',
-            retryLoad: '↻ Retry'
+            retryLoad: '↻ Retry',
+            sourceResolutionBadge: (w, h) => `Source ${w}×${h}`,
+            codecUnsupportedWarning: (codecName) => `This browser can't decode ${codecName} video — the picture may stay black while sound plays. Edge or Safari can decode it, or download the file to watch locally.`,
+            playbackFailedWarning: 'Playback failed in this browser. The video codec is probably unsupported — try Edge or Safari, or download the file.',
+            audioSwitchFailed: 'Audio track switch failed — reopening the video with the selected track...',
+            audioTrackHint: (n) => `${n} audio tracks — this file switches tracks by reloading the stream`
         },
         ar: {
             brandSubtitle: 'سحابي',
@@ -219,7 +224,12 @@
             clipboardRamNote: '🔒 محفوظة في الذاكرة العشوائية (RAM) فقط — تُحذف عند إيقاف الخادم',
             folderLoadFailed: (msg) => `تعذر تحميل هذا المجلد: ${msg}`,
             folderLoadHint: 'تأكد من أن الخادم لا يزال يعمل على الهاتف ومن أنك متصل بنفس الشبكة، ثم أعد المحاولة.',
-            retryLoad: '↻ إعادة المحاولة'
+            retryLoad: '↻ إعادة المحاولة',
+            sourceResolutionBadge: (w, h) => `المصدر ${w}×${h}`,
+            codecUnsupportedWarning: (codecName) => `لا يستطيع هذا المتصفح فك ترميز فيديو ${codecName} — قد تبقى الصورة سوداء بينما يعمل الصوت. متصفح Edge أو Safari يدعمه، أو قم بتنزيل الملف للمشاهدة محلياً.`,
+            playbackFailedWarning: 'فشل التشغيل في هذا المتصفح. ترميز الفيديو على الأرجح غير مدعوم — جرّب Edge أو Safari، أو قم بتنزيل الملف.',
+            audioSwitchFailed: 'فشل تبديل المسار الصوتي — إعادة فتح الفيديو بالمسار المحدد...',
+            audioTrackHint: (n) => `${n} مسارات صوتية — يتم التبديل بإعادة تحميل البث`
         }
     };
 
@@ -997,7 +1007,129 @@
 
         const player = new Artplayer(options);
 
-        // Audio track switching only when the browser actually exposes multiple tracks
+        // Truthful playback failure: when the browser cannot decode the video track it
+        // often still decodes audio, which looks like a black screen with sound
+        player.on('error', () => {
+            showCodecWarning(t.playbackFailedWarning);
+        });
+
+        return player;
+    }
+
+    // ============================== Media capability reporting ==============================
+
+    // Video being previewed, so async /api/media-info results can be attached to the
+    // right player instance and ignored after the modal has moved on
+    let activeVideoPreview = null;
+
+    const VIDEO_CODEC_PROBES = {
+        hvc1: 'video/mp4; codecs="hvc1.1.6.L93.B0"',
+        hev1: 'video/mp4; codecs="hvc1.1.6.L93.B0"',
+        avc1: 'video/mp4; codecs="avc1.42E01E"',
+        avc3: 'video/mp4; codecs="avc1.42E01E"',
+        av01: 'video/mp4; codecs="av01.0.05M.08"',
+        vp09: 'video/mp4; codecs="vp09.00.10.08"',
+        mp4v: 'video/mp4; codecs="mp4v.20.8"'
+    };
+
+    const VIDEO_CODEC_NAMES = {
+        hvc1: 'H.265 (HEVC)',
+        hev1: 'H.265 (HEVC)',
+        av01: 'AV1',
+        vp09: 'VP9',
+        mp4v: 'MPEG-4 Visual'
+    };
+
+    /**
+     * Probes the browser's decoder support for an MP4 fourcc. Returns 'supported',
+     * 'unsupported' or 'unknown' (no probe string known) — never guessed.
+     */
+    function getVideoCodecSupport(fourcc) {
+        if (!fourcc) return 'unknown';
+        const probe = VIDEO_CODEC_PROBES[fourcc.toLowerCase()];
+        if (!probe) return 'unknown';
+        try {
+            const support = document.createElement('video').canPlayType(probe);
+            return support ? 'supported' : 'unsupported';
+        } catch (err) {
+            return 'unknown';
+        }
+    }
+
+    function showCodecWarning(message) {
+        const warning = document.getElementById('lb-codec-warning');
+        if (!warning) return;
+        warning.textContent = message;
+        warning.classList.remove('hidden');
+    }
+
+    function hideCodecWarning() {
+        const warning = document.getElementById('lb-codec-warning');
+        if (warning) warning.classList.add('hidden');
+    }
+
+    function showResolutionBadge(info) {
+        const badge = document.getElementById('lb-res-badge');
+        if (!badge) return;
+        const video = info && info.video;
+        if (video && video.width > 0 && video.height > 0) {
+            badge.innerText = t.sourceResolutionBadge(video.width, video.height);
+            badge.classList.remove('hidden');
+        } else {
+            badge.classList.add('hidden');
+        }
+    }
+
+    function formatAudioTrackLabel(track) {
+        const parts = [`Audio ${track.index + 1}`];
+        if (track.language && track.language !== 'und') parts.push(track.language.toUpperCase());
+        if (track.codec && track.codec !== 'unknown') parts.push(track.codec.toUpperCase());
+        if (track.channels === 2) parts.push('Stereo');
+        else if (track.channels >= 6) parts.push('5.1');
+        else if (track.channels > 0) parts.push(`${track.channels}ch`);
+        return parts.join(' \u00b7 ');
+    }
+
+    /**
+     * Audio track switching for MP4 files: the server moves the chosen track to the
+     * front of the moov box (byte-identical patch, no re-encode), which is the only
+     * mechanism that works in every browser because Chromium exposes no audioTracks API.
+     */
+    function addServerAudioTrackSetting(player, streamUrl, info) {
+        if (!player.setting) return;
+        player.setting.add({
+            html: t.audioTrackLabel,
+            selector: info.audioTracks.map(track => ({
+                html: formatAudioTrackLabel(track),
+                index: track.index,
+                default: track.index === 0
+            })),
+            onSelect(item) {
+                switchAudioTrack(streamUrl, item.index);
+                return item.html;
+            }
+        });
+    }
+
+    function switchAudioTrack(streamUrl, audioIndex) {
+        if (!artPlayerInstance) return;
+        const resumeTime = artPlayerInstance.currentTime || 0;
+        const wasPaused = artPlayerInstance.paused;
+        if (activeVideoPreview) activeVideoPreview.audioIndex = audioIndex;
+
+        Promise.resolve(artPlayerInstance.switchUrl(`${streamUrl}&audio=${audioIndex}`))
+            .then(() => {
+                if (!artPlayerInstance) return;
+                artPlayerInstance.currentTime = resumeTime;
+                if (!wasPaused) artPlayerInstance.play();
+            })
+            .catch(() => {
+                showCodecWarning(t.audioSwitchFailed);
+            });
+    }
+
+    /** Fallback for non-MP4 containers: the browser's own audioTracks API when present. */
+    function addNativeAudioTrackSetting(player) {
         player.on('ready', () => {
             try {
                 const media = player.video;
@@ -1020,8 +1152,39 @@
                 console.log('Audio track detection unsupported:', err);
             }
         });
+    }
 
-        return player;
+    /**
+     * Fetches the file's track inventory and attaches everything it enables: the
+     * source resolution badge, a decoder warning for codecs this browser cannot
+     * play, and the audio track selector (server-side for MP4, native otherwise).
+     */
+    function attachMediaInfoFeatures(player, streamUrl, videoItem) {
+        const previewPath = videoItem.path;
+        activeVideoPreview = { path: previewPath, streamUrl: streamUrl, audioIndex: 0 };
+
+        fetch(`/api/media-info?path=${encodeURIComponent(videoItem.path)}`)
+            .then(res => (res.ok ? res.json() : null))
+            .then(info => {
+                if (!info) return;
+                if (!activeVideoPreview || activeVideoPreview.path !== previewPath) return;
+
+                showResolutionBadge(info);
+
+                if (info.container === 'mp4') {
+                    const codecSupport = getVideoCodecSupport(info.video && info.video.codec);
+                    if (codecSupport === 'unsupported') {
+                        const codecName = VIDEO_CODEC_NAMES[(info.video.codec || '').toLowerCase()] || 'this';
+                        showCodecWarning(t.codecUnsupportedWarning(codecName));
+                    }
+                    if (info.audioTracks && info.audioTracks.length > 1) {
+                        addServerAudioTrackSetting(player, streamUrl, info);
+                    }
+                } else {
+                    addNativeAudioTrackSetting(player);
+                }
+            })
+            .catch(err => console.log('media-info unavailable:', err));
     }
 
     function resetMediaPlayers() {
@@ -1030,6 +1193,11 @@
         const graphicThumb = document.getElementById('lb-graphic-thumb');
 
         destroyArtPlayer();
+
+        activeVideoPreview = null;
+        hideCodecWarning();
+        const resBadge = document.getElementById('lb-res-badge');
+        if (resBadge) resBadge.classList.add('hidden');
 
         if (audioPlayer) {
             audioPlayer.pause();
@@ -1157,6 +1325,9 @@
             artPlayerInstance = buildArtPlayer(artContainer, videoStreamUrl, item);
             if (!artPlayerInstance) {
                 console.log('ArtPlayer unavailable; video cannot be played inline');
+            } else {
+                // Track inventory, source resolution and decoder warnings arrive async
+                attachMediaInfoFeatures(artPlayerInstance, videoStreamUrl, item);
             }
 
         } else if (item.isMediaImage) {

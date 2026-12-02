@@ -54,7 +54,8 @@ class LocalServerEngine @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val clipboardSessionStore: ClipboardSessionStore,
     private val clipboardRateLimiter: ClipboardRateLimiter,
-    private val hotspotClientTracker: HotspotClientTracker
+    private val hotspotClientTracker: HotspotClientTracker,
+    private val mp4TrackAnalyzer: Mp4TrackAnalyzer
 ) {
 
     private var serverSocket: ServerSocket? = null
@@ -439,15 +440,50 @@ class LocalServerEngine @Inject constructor(
                                 ClientActivityType.STREAMING_VIDEO,
                                 videoFile.name
                             )
+
+                            // Optional server-side audio track selection: browsers only play the
+                            // first audio track of an MP4 and Chromium exposes no audioTracks API,
+                            // so a chosen track is moved to the front inside a byte-identical
+                            // moov patch. Chunk offsets stay untouched, so range seeking is unaffected.
+                            val audioPatch = resolveAudioTrackPatch(videoFile, queryParams["audio"]?.toIntOrNull())
+
                             sendVideoStreamResponse(
                                 outputStream = outputStream,
                                 file = videoFile,
                                 rangeRequest = rangeRequest,
                                 mimeType = mimeType,
-                                isHeadRequest = isHeadRequest
+                                isHeadRequest = isHeadRequest,
+                                audioPatch = audioPatch
                             )
                         } else {
                             send404Response(outputStream, "Video file not found or unreadable")
+                        }
+                    }
+                }
+
+                // MP4 track inventory (audio languages/codecs, video codec and resolution)
+                "/api/media-info" -> withContext(serverDispatchers.fastUiDispatcher) {
+                    val resolvedMedia = fileManager.resolveWithinStorageRoot(queryParams["path"])
+                    if (resolvedMedia == null) {
+                        sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Requested path is outside the shared storage boundary\"}", 403, "Forbidden", acceptEncoding)
+                    } else {
+                        val mediaFile = resolvedMedia
+                        if (mediaFile.exists() && mediaFile.isFile && mediaFile.canRead()) {
+                            val info = mp4TrackAnalyzer.getCachedMediaInfo(mediaFile)
+                            val json = if (info == null) {
+                                "{\"container\":\"other\"}"
+                            } else {
+                                val audioJson = info.audioTracks.mapIndexed { index, track ->
+                                    "{\"index\":$index,\"trackId\":${track.trackId},\"codec\":\"${track.codecFourcc}\",\"language\":\"${track.language}\",\"channels\":${track.channelCount ?: -1}}"
+                                }.joinToString(",")
+                                val videoJson = info.videoTrack?.let { track ->
+                                    "{\"codec\":\"${track.codecFourcc}\",\"width\":${track.width},\"height\":${track.height}}"
+                                } ?: "null"
+                                "{\"container\":\"mp4\",\"audioTracks\":[$audioJson],\"video\":$videoJson}"
+                            }
+                            sendJsonResponse(outputStream, json, acceptEncoding = acceptEncoding)
+                        } else {
+                            send404Response(outputStream, "File not found or unreadable")
                         }
                     }
                 }
@@ -602,12 +638,30 @@ class LocalServerEngine @Inject constructor(
         }
     }
 
+    /** Byte-identical-length replacement for a region of the response body. */
+    private data class BodyPatch(val offset: Long, val bytes: ByteArray)
+
+    /**
+     * Prepares a moov patch that makes the requested audio track the default, or null
+     * when no selection is requested, the index is unknown, or the file is not a
+     * patchable MP4. audioIndex follows the /api/media-info audioTracks order;
+     * 0 means the file already plays the requested track.
+     */
+    private fun resolveAudioTrackPatch(videoFile: File, audioIndex: Int?): BodyPatch? {
+        if (audioIndex == null || audioIndex <= 0) return null
+        val info = mp4TrackAnalyzer.getCachedMediaInfo(videoFile) ?: return null
+        val track = info.audioTracks.getOrNull(audioIndex) ?: return null
+        val reordered = mp4TrackAnalyzer.getReorderedMoov(videoFile, info, track.trackId) ?: return null
+        return BodyPatch(offset = info.moovOffset, bytes = reordered)
+    }
+
     private suspend fun sendVideoStreamResponse(
         outputStream: OutputStream,
         file: File,
         rangeRequest: VideoRangeRequest,
         mimeType: String,
-        isHeadRequest: Boolean
+        isHeadRequest: Boolean,
+        audioPatch: BodyPatch? = null
     ) {
         try {
             val headers = when (rangeRequest) {
@@ -658,25 +712,105 @@ class LocalServerEngine @Inject constructor(
 
             when (rangeRequest) {
                 is VideoRangeRequest.Unsatisfiable -> Unit
-                is VideoRangeRequest.FullFile -> videoStreamDataSource.streamByteRange(
+                is VideoRangeRequest.FullFile -> streamBodyRange(
                     file = file,
-                    rangeSpec = ByteRangeSpec(
-                        startByte = 0L,
-                        endByte = (rangeRequest.fileLength - 1L).coerceAtLeast(0L),
-                        contentLength = rangeRequest.fileLength,
-                        fileLength = rangeRequest.fileLength,
-                    ),
+                    startByte = 0L,
+                    endByteExclusive = rangeRequest.fileLength.coerceAtLeast(0L),
+                    audioPatch = audioPatch,
                     outputStream = outputStream
                 )
 
-                is VideoRangeRequest.Partial -> videoStreamDataSource.streamByteRange(
+                is VideoRangeRequest.Partial -> streamBodyRange(
                     file = file,
-                    rangeSpec = rangeRequest.spec,
+                    startByte = rangeRequest.spec.startByte,
+                    endByteExclusive = rangeRequest.spec.endByte + 1L,
+                    audioPatch = audioPatch,
                     outputStream = outputStream
                 )
             }
         } catch (_: Exception) {
             // Graceful handling of client-abort during video seeking
+        }
+    }
+
+    /**
+     * Streams the byte range [startByte, endByteExclusive) of [file], substituting
+     * the patched moov region from [audioPatch] where the two overlap. The patch is
+     * the same length as the region it replaces, so offsets and Content-Length are
+     * unaffected and everything outside moov is served zero-copy as before.
+     */
+    private suspend fun streamBodyRange(
+        file: File,
+        startByte: Long,
+        endByteExclusive: Long,
+        audioPatch: BodyPatch?,
+        outputStream: OutputStream
+    ) {
+        if (audioPatch == null) {
+            if (endByteExclusive > startByte) {
+                videoStreamDataSource.streamByteRange(
+                    file = file,
+                    rangeSpec = ByteRangeSpec(
+                        startByte = startByte,
+                        endByte = endByteExclusive - 1L,
+                        contentLength = endByteExclusive - startByte,
+                        fileLength = file.length()
+                    ),
+                    outputStream = outputStream
+                )
+            }
+            return
+        }
+
+        val patchStart = audioPatch.offset
+        val patchEnd = audioPatch.offset + audioPatch.bytes.size
+
+        // Segment before the patch region: plain file bytes
+        if (startByte < patchStart) {
+            val segmentEnd = endByteExclusive.coerceAtMost(patchStart)
+            if (segmentEnd > startByte) {
+                videoStreamDataSource.streamByteRange(
+                    file = file,
+                    rangeSpec = ByteRangeSpec(
+                        startByte = startByte,
+                        endByte = segmentEnd - 1L,
+                        contentLength = segmentEnd - startByte,
+                        fileLength = file.length()
+                    ),
+                    outputStream = outputStream
+                )
+            }
+        }
+
+        // Segment inside the patch region: patched moov bytes
+        val patchFrom = startByte.coerceAtLeast(patchStart)
+        val patchTo = endByteExclusive.coerceAtMost(patchEnd)
+        if (patchFrom < patchTo) {
+            withContext(Dispatchers.IO) {
+                outputStream.write(
+                    audioPatch.bytes,
+                    (patchFrom - patchStart).toInt(),
+                    (patchTo - patchFrom).toInt()
+                )
+                outputStream.flush()
+            }
+        }
+
+        // Segment after the patch region: plain file bytes again
+        if (endByteExclusive > patchEnd) {
+            val segmentStart = startByte.coerceAtLeast(patchEnd)
+            if (segmentStart < endByteExclusive) {
+                videoStreamDataSource.streamByteRange(
+                    file = file,
+                    rangeSpec = ByteRangeSpec(
+                        startByte = segmentStart,
+                        endByte = endByteExclusive - 1L,
+                        contentLength = endByteExclusive - segmentStart,
+                        fileLength = file.length()
+                    ),
+                    outputStream = outputStream
+                )
+            }
         }
     }
 

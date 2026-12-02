@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>AirSlice Mobile Cloud Storage</title>
-    <link rel="stylesheet" href="/style.css?v=962">
+    <link rel="stylesheet" href="/style.css?v=963">
 </head>
 <body>
     <!-- Sticky Glassmorphism Top Navbar (Linear / Vercel Dark Style) -->
@@ -101,6 +101,7 @@
                 <div class="lightbox-title-group">
                     <span class="lightbox-file-icon" id="lb-icon">📄</span>
                     <span class="lightbox-title" id="lb-title">File Preview</span>
+                    <span class="item-badge hidden" id="lb-res-badge">1920×1080</span>
                     <span class="item-badge hidden" id="lb-img-counter">1 / 1</span>
                 </div>
                 <div class="lightbox-actions">
@@ -115,6 +116,7 @@
 
                 <!-- Layout 1: Media Theater View (Videos & Images) -->
                 <div class="media-theater-layout hidden" id="lb-theater-layout">
+                    <div class="codec-warning hidden" id="lb-codec-warning"></div>
                     <div class="media-viewport">
                         <!-- Next / Previous Image Navigation Overlay Buttons -->
                         <button id="lb-btn-prev-img" class="btn-img-nav btn-img-prev hidden" title="Previous Image (Left Arrow)">◀</button>
@@ -323,6 +325,6 @@
     </div>
 
     <script src="/vendor/artplayer.js"></script>
-    <script src="/app.js?v=962"></script>
+    <script src="/app.js?v=963"></script>
 </body>
 </html>
