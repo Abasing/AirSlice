@@ -382,6 +382,9 @@ class LocalServerEngine @Inject constructor(
 
             // 4. Authenticated Request Routing with Real-Time Activity Reporting & File Access Tracking
             when (rawPath) {
+                // NDJSON folder listing: header line, one item per line, final done line.
+                // Items stream to the guest as they are read so large folders render
+                // progressively instead of waiting for the whole directory scan.
                 "/api/files" -> withContext(serverDispatchers.fastUiDispatcher) {
                     val targetDir = fileManager.resolveWithinStorageRoot(queryParams["path"])
                     if (targetDir == null || !targetDir.isDirectory) {
@@ -395,9 +398,49 @@ class LocalServerEngine @Inject constructor(
                         ClientActivityType.BROWSING,
                         directoryContent.folderName
                     )
-                    Log.i("HTTP_TRACE", "[/api/files SUCCESS] Folder '${directoryContent.folderName}' returned ${directoryContent.totalItems} items")
-                    val jsonResponse = fileManager.toJson(directoryContent)
-                    sendJsonResponse(outputStream, jsonResponse, acceptEncoding = acceptEncoding)
+                    Log.i("HTTP_TRACE", "[/api/files SUCCESS] Folder '${directoryContent.folderName}' returning ${directoryContent.totalItems} items as NDJSON stream")
+
+                    sendNdjsonStreamHeader(outputStream)
+                    writeNdjsonLine(outputStream, fileManager.directoryHeaderJson(directoryContent))
+                    for (item in directoryContent.items) {
+                        writeNdjsonLine(outputStream, fileManager.itemToJson(item))
+                    }
+                    writeNdjsonLine(outputStream, "{\"done\":true,\"totalItems\":${directoryContent.totalItems}}")
+                }
+
+                // Recursive progressive search: one match per NDJSON line as the scan runs.
+                // "q" narrows by name substring, "type" narrows to video/photo/audio,
+                // both are optional; results are capped to keep the phone responsive.
+                "/api/search" -> withContext(serverDispatchers.fastUiDispatcher) {
+                    val startDir = fileManager.resolveWithinStorageRoot(queryParams["path"])
+                    if (startDir == null || !startDir.isDirectory) {
+                        sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Requested path is outside the shared storage boundary\"}", 403, "Forbidden", acceptEncoding)
+                        return@withContext
+                    }
+
+                    val query = queryParams["q"]?.takeIf { it.isNotBlank() }
+                    val mediaType = queryParams["type"]?.takeIf { it.isNotBlank() }
+                    connectedSessionManager.updateClientActivity(
+                        clientIp,
+                        ClientActivityType.BROWSING,
+                        query ?: mediaType ?: "search"
+                    )
+
+                    sendNdjsonStreamHeader(outputStream)
+                    writeNdjsonLine(
+                        outputStream,
+                        "{\"header\":true,\"query\":${query?.let { "\"" + fileManager.escapeJson(it) + "\"" } ?: "null"}," +
+                            "\"type\":${mediaType?.let { "\"" + fileManager.escapeJson(it) + "\"" } ?: "null"}," +
+                            "\"basePath\":\"${fileManager.escapeJson(startDir.absolutePath)}\"}"
+                    )
+
+                    val summary = fileManager.searchStorage(startDir, query, mediaType) { file, dir ->
+                        writeNdjsonLine(outputStream, fileManager.itemToJson(fileManager.buildFileMetadata(file), dir.absolutePath))
+                    }
+                    writeNdjsonLine(
+                        outputStream,
+                        "{\"done\":true,\"scannedDirs\":${summary.scannedDirectories},\"matched\":${summary.matchedFiles}}"
+                    )
                 }
 
                 "/api/thumbnail" -> withContext(serverDispatchers.thumbnailDispatcher) {
@@ -461,7 +504,10 @@ class LocalServerEngine @Inject constructor(
                     }
                 }
 
-                // MP4 track inventory (audio languages/codecs, video codec and resolution)
+                // Track inventory (audio languages/codecs, video codec and resolution).
+                // MP4 files go through the byte-level analyzer (their tracks are switchable
+                // via the moov reorder patch); every other container falls back to
+                // MediaExtractor so the guest still sees a truthful track list.
                 "/api/media-info" -> withContext(serverDispatchers.fastUiDispatcher) {
                     val resolvedMedia = fileManager.resolveWithinStorageRoot(queryParams["path"])
                     if (resolvedMedia == null) {
@@ -470,16 +516,16 @@ class LocalServerEngine @Inject constructor(
                         val mediaFile = resolvedMedia
                         if (mediaFile.exists() && mediaFile.isFile && mediaFile.canRead()) {
                             val info = mp4TrackAnalyzer.getCachedMediaInfo(mediaFile)
-                            val json = if (info == null) {
-                                "{\"container\":\"other\"}"
-                            } else {
+                            val json = if (info != null) {
                                 val audioJson = info.audioTracks.mapIndexed { index, track ->
                                     "{\"index\":$index,\"trackId\":${track.trackId},\"codec\":\"${track.codecFourcc}\",\"language\":\"${track.language}\",\"channels\":${track.channelCount ?: -1}}"
                                 }.joinToString(",")
                                 val videoJson = info.videoTrack?.let { track ->
                                     "{\"codec\":\"${track.codecFourcc}\",\"width\":${track.width},\"height\":${track.height}}"
                                 } ?: "null"
-                                "{\"container\":\"mp4\",\"audioTracks\":[$audioJson],\"video\":$videoJson}"
+                                "{\"container\":\"mp4\",\"switchable\":true,\"audioTracks\":[$audioJson],\"video\":$videoJson}"
+                            } else {
+                                extractGenericMediaInfoJson(mediaFile) ?: "{\"container\":\"other\"}"
                             }
                             sendJsonResponse(outputStream, json, acceptEncoding = acceptEncoding)
                         } else {
@@ -640,6 +686,83 @@ class LocalServerEngine @Inject constructor(
 
     /** Byte-identical-length replacement for a region of the response body. */
     private data class BodyPatch(val offset: Long, val bytes: ByteArray)
+
+    /**
+     * NDJSON stream preamble: chunked-style live body with no Content-Length, so the
+     * guest browser can parse lines the moment they arrive.
+     */
+    private fun sendNdjsonStreamHeader(outputStream: OutputStream) {
+        val sb = StringBuilder()
+        sb.append("HTTP/1.1 200 OK\r\n")
+        sb.append("Content-Type: application/x-ndjson; charset=UTF-8\r\n")
+        sb.append("Cache-Control: no-cache, no-store, must-revalidate, max-age=0\r\n")
+        sb.append("Pragma: no-cache\r\n")
+        sb.append("Expires: 0\r\n")
+        sb.append("Access-Control-Allow-Origin: *\r\n")
+        sb.append("X-Accel-Buffering: no\r\n")
+        sb.append("Connection: close\r\n\r\n")
+        outputStream.write(sb.toString().toByteArray(Charsets.UTF_8))
+        outputStream.flush()
+    }
+
+    /** Writes one newline-delimited JSON record and pushes it to the client immediately. */
+    private fun writeNdjsonLine(outputStream: OutputStream, line: String) {
+        outputStream.write((line + "\n").toByteArray(Charsets.UTF_8))
+        outputStream.flush()
+    }
+
+    /**
+     * Track inventory for containers the MP4 box analyzer cannot parse (MKV, WebM,
+     * TS, AVI...). Browsers can only ever play the first audio track of these
+     * containers, so the result is marked switchable=false and the web client
+     * surfaces it as information instead of offering a fake switcher.
+     */
+    private fun extractGenericMediaInfoJson(file: File): String? {
+        return try {
+            val extractor = android.media.MediaExtractor()
+            try {
+                extractor.setDataSource(file.absolutePath)
+
+                val audioTracks = mutableListOf<String>()
+                var videoJson: String? = null
+
+                for (i in 0 until extractor.trackCount) {
+                    val format = extractor.getTrackFormat(i)
+                    val mime = format.getString(android.media.MediaFormat.KEY_MIME) ?: continue
+                    if (mime.startsWith("audio/")) {
+                        val channels = if (format.containsKey(android.media.MediaFormat.KEY_CHANNEL_COUNT)) {
+                            format.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT)
+                        } else -1
+                        val language = if (format.containsKey(android.media.MediaFormat.KEY_LANGUAGE)) {
+                            format.getString(android.media.MediaFormat.KEY_LANGUAGE) ?: "und"
+                        } else "und"
+                        val codec = mime.substringAfter("audio/").uppercase(java.util.Locale.ROOT)
+                        audioTracks.add(
+                            "{\"index\":${audioTracks.size},\"codec\":\"$codec\",\"language\":\"${fileManager.escapeJson(language)}\",\"channels\":$channels}"
+                        )
+                    } else if (mime.startsWith("video/") && videoJson == null) {
+                        val width = if (format.containsKey(android.media.MediaFormat.KEY_WIDTH)) {
+                            format.getInteger(android.media.MediaFormat.KEY_WIDTH)
+                        } else 0
+                        val height = if (format.containsKey(android.media.MediaFormat.KEY_HEIGHT)) {
+                            format.getInteger(android.media.MediaFormat.KEY_HEIGHT)
+                        } else 0
+                        val codec = mime.substringAfter("video/").uppercase(java.util.Locale.ROOT)
+                        videoJson = "{\"codec\":\"$codec\",\"width\":$width,\"height\":$height}"
+                    }
+                }
+
+                if (audioTracks.isEmpty() && videoJson == null) return null
+
+                val container = file.extension.lowercase(java.util.Locale.ROOT).ifEmpty { "other" }
+                "{\"container\":\"$container\",\"switchable\":false,\"audioTracks\":[${audioTracks.joinToString(",")}],\"video\":${videoJson ?: "null"}}"
+            } finally {
+                extractor.release()
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     /**
      * Prepares a moov patch that makes the requested audio track the default, or null

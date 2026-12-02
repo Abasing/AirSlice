@@ -117,7 +117,17 @@
             filterVideos: 'Videos',
             filterPhotos: 'Photos',
             filterAudio: 'Audio',
-            filterFolders: 'Folders'
+            filterFolders: 'Folders',
+            searchPlaceholderLong: 'Search media & files…',
+            searchingLive: 'Searching',
+            searchInFolder: 'in this folder tree',
+            searchNoMatches: (q) => `No matches for "${q}" in this folder tree`,
+            filterNoMatches: (label) => `No ${label} found in this folder tree`,
+            reconnectingAttempt: (n) => `Connection lost — retrying automatically (attempt ${n})…`,
+            refreshView: 'Refresh this view',
+            searchingScope: 'Searching in',
+            audioTracksLocked: (tracks) => `This file has ${tracks} audio tracks, but browsers can only play the first one here. MP4 files support switching, or download the file to pick a track locally.`,
+            audioPill: 'Audio'
         },
         ar: {
             wifiRouter: 'راوتر Wi-Fi',
@@ -235,7 +245,17 @@
             filterVideos: 'فيديو',
             filterPhotos: 'صور',
             filterAudio: 'صوت',
-            filterFolders: 'مجلدات'
+            filterFolders: 'مجلدات',
+            searchPlaceholderLong: 'ابحث عن الوسائط والملفات…',
+            searchingLive: 'جارٍ البحث',
+            searchInFolder: 'في شجرة هذا المجلد',
+            searchNoMatches: (q) => `لا توجد نتائج تطابق "${q}" في شجرة هذا المجلد`,
+            filterNoMatches: (label) => `لم يتم العثور على ${label} في شجرة هذا المجلد`,
+            reconnectingAttempt: (n) => `انقطع الاتصال — جارٍ إعادة المحاولة تلقائياً (محاولة ${n})…`,
+            refreshView: 'تحديث هذا العرض',
+            searchingScope: 'البحث في',
+            audioTracksLocked: (tracks) => `يحتوي هذا الملف على ${tracks} مسارات صوتية، لكن المتصفحات تعمل بالمسار الأول فقط هنا. ملفات MP4 تدعم التبديل، أو قم بتنزيل الملف لاختيار مسار محلياً.`,
+            audioPill: 'الصوت'
         }
     };
 
@@ -249,10 +269,19 @@
     let currentImageIndex = -1;
     let selectedItemsMap = new Map(); // path -> item
     let dragCounter = 0;
-    let activeFolderAbortController = null;
     let searchQuery = '';
     let currentMediaFilter = 'all';
     let pollingTimer = null;
+
+    // Progressive streaming state (folder listings and recursive searches)
+    let activeStreamController = null;
+    let activeSearch = null; // { query, type } while a streamed search is on screen
+    let searchDebounceTimer = null;
+    let folderRetryAttempt = 0;
+    let folderRetryTimer = null;
+    let streamBuffer = [];
+    let streamContext = null;
+    let streamRenderTimer = null;
 
     let currentSortBy = localStorage.getItem('airslice_sort_by') || 'name';
     let currentSortDir = localStorage.getItem('airslice_sort_dir') || 'asc';
@@ -273,15 +302,27 @@
         const btnToggleSelectAll = document.getElementById('btn-toggle-select-all');
         const btnBatchDownloadZip = document.getElementById('btn-batch-download-zip');
         const btnBatchClear = document.getElementById('btn-batch-clear');
-        const sortSelect = document.getElementById('sort-select');
 
         if (btnUploadFile) btnUploadFile.innerHTML = navIconSvg('upload') + `<span>${escapeHtml(t.upload)}</span>`;
         if (btnZipCurrent) {
-            btnZipCurrent.innerHTML = navIconSvg('zip') + `<span>${escapeHtml(t.downloadFolder)}</span>`;
+            btnZipCurrent.innerHTML = navIconSvg('zip') + `<span class="dock-btn-label">${escapeHtml(t.downloadFolder)}</span>`;
             btnZipCurrent.title = t.downloadFolderTooltip;
         }
-        if (searchInput) searchInput.placeholder = t.searchPlaceholder;
+        if (searchInput) searchInput.placeholder = t.searchPlaceholderLong;
 
+        document.querySelectorAll('#sort-segmented .sort-seg').forEach((seg) => {
+            const key = { name: 'sortName', modified: 'sortModified', size: 'sortSize' }[seg.dataset.sort];
+            if (key && t[key]) seg.textContent = t[key];
+        });
+
+        if (btnToggleSelectAll) {
+            const isAllSelected = selectedItemsMap.size > 0 && selectedItemsMap.size === currentFolderItems.length;
+            btnToggleSelectAll.innerText = isAllSelected ? t.deselectAll : t.selectAll;
+        }
+        if (btnBatchDownloadZip) btnBatchDownloadZip.innerText = t.downloadSelectedZip;
+        if (btnBatchClear) btnBatchClear.innerText = t.clearSelection;
+
+        // Translate filter pills
         document.querySelectorAll('#filter-pills .filter-pill').forEach((pill) => {
             const key = {
                 all: 'filterAll',
@@ -292,20 +333,6 @@
             }[pill.dataset.filter];
             if (key && t[key]) pill.textContent = t[key];
         });
-
-        if (btnToggleSelectAll) {
-            const isAllSelected = selectedItemsMap.size > 0 && selectedItemsMap.size === currentFolderItems.length;
-            btnToggleSelectAll.innerText = isAllSelected ? t.deselectAll : t.selectAll;
-        }
-        if (btnBatchDownloadZip) btnBatchDownloadZip.innerText = t.downloadSelectedZip;
-        if (btnBatchClear) btnBatchClear.innerText = t.clearSelection;
-
-        if (sortSelect) {
-            sortSelect.options[0].text = t.sortName;
-            sortSelect.options[1].text = t.sortModified;
-            sortSelect.options[2].text = t.sortAccessed;
-            sortSelect.options[3].text = t.sortSize;
-        }
 
         // Translate modal texts if present
         const confirmTitle = document.getElementById('confirm-zip-title');
@@ -468,23 +495,82 @@
 
         document.querySelectorAll('#filter-pills .filter-pill').forEach((pill) => {
             pill.addEventListener('click', () => {
-                currentMediaFilter = pill.dataset.filter || 'all';
-                document.querySelectorAll('#filter-pills .filter-pill').forEach((p) => {
-                    p.classList.toggle('active', p === pill);
-                });
-                if (currentFolderData) {
-                    renderGrid(currentFolderData);
-                }
+                setFilterPill(pill.dataset.filter || 'all');
+                handleSearchIntent();
+            });
+        });
+
+        document.querySelectorAll('#filter-pills .filter-pill').forEach((pill) => {
+            pill.addEventListener('click', () => {
+                setFilterPill(pill.dataset.filter || 'all');
+                handleSearchIntent();
+            });
+        });
+
+        document.querySelectorAll('#filter-pills .filter-pill').forEach((pill) => {
+            pill.addEventListener('click', () => {
+                setFilterPill(pill.dataset.filter || 'all');
+                handleSearchIntent();
+            });
+        });
+
+        document.querySelectorAll('#filter-pills .filter-pill').forEach((pill) => {
+            pill.addEventListener('click', () => {
+                setFilterPill(pill.dataset.filter || 'all');
+                handleSearchIntent();
             });
         });
 
         if (searchInput) {
             searchInput.addEventListener('input', (e) => {
-                searchQuery = (e.target.value || '').trim().toLowerCase();
-                if (currentFolderData) {
-                    renderGrid(currentFolderData);
-                }
+                searchQuery = (e.target.value || '').trim();
+                const clearBtn = document.getElementById('search-clear');
+                if (clearBtn) clearBtn.classList.toggle('hidden', searchQuery.length === 0);
+
+                if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+                searchDebounceTimer = setTimeout(() => {
+                    handleSearchIntent();
+                }, 350);
             });
+        }
+
+        const searchClear = document.getElementById('search-clear');
+        if (searchClear) {
+            searchClear.addEventListener('click', () => {
+                const input = document.getElementById('search-input');
+                if (input) input.value = '';
+                searchQuery = '';
+                searchClear.classList.add('hidden');
+                if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+                handleSearchIntent();
+            });
+        }
+
+        const btnRefresh = document.getElementById('btn-refresh');
+        if (btnRefresh) {
+            btnRefresh.addEventListener('click', () => {
+                refreshCurrentView();
+            });
+        }
+    }
+
+    /**
+     * Decides what the current search box + filter pill combination should show:
+     * video/photo/audio pills always stream a recursive type search, a typed query
+     * streams a recursive name search, and everything else shows the plain folder.
+     */
+    function handleSearchIntent() {
+        const typeSearchActive = ['video', 'photo', 'audio'].includes(currentMediaFilter);
+
+        if (searchQuery) {
+            startStreamedSearch({ query: searchQuery, type: typeSearchActive ? currentMediaFilter : null });
+        } else if (typeSearchActive) {
+            startStreamedSearch({ query: null, type: currentMediaFilter });
+        } else if (activeSearch) {
+            activeSearch = null;
+            loadFolder(currentPath);
+        } else if (currentFolderData) {
+            renderGrid();
         }
     }
 
@@ -593,29 +679,32 @@
     }
 
     function initSortControls() {
-        const sortSelect = document.getElementById('sort-select');
         const btnSortDir = document.getElementById('btn-sort-direction');
+        const segments = document.querySelectorAll('#sort-segmented .sort-seg');
 
-        if (sortSelect) {
-            sortSelect.value = currentSortBy;
-            sortSelect.addEventListener('change', (e) => {
-                currentSortBy = e.target.value || 'name';
-                localStorage.setItem('airslice_sort_by', currentSortBy);
-                if (currentFolderData) {
-                    renderGrid(currentFolderData);
-                }
-            });
+        // Sort choices stored by older builds may no longer exist as segments
+        if (!['name', 'modified', 'size'].includes(currentSortBy)) {
+            currentSortBy = 'name';
+            localStorage.setItem('airslice_sort_by', currentSortBy);
         }
 
+        segments.forEach((seg) => {
+            seg.classList.toggle('active', seg.dataset.sort === currentSortBy);
+            seg.addEventListener('click', () => {
+                currentSortBy = seg.dataset.sort || 'name';
+                localStorage.setItem('airslice_sort_by', currentSortBy);
+                segments.forEach((s) => s.classList.toggle('active', s === seg));
+                renderGrid();
+            });
+        });
+
         if (btnSortDir) {
-            btnSortDir.innerText = currentSortDir === 'asc' ? '↑' : '↓';
+            btnSortDir.innerText = currentSortDir === 'asc' ? '\u2191' : '\u2193';
             btnSortDir.addEventListener('click', () => {
                 currentSortDir = currentSortDir === 'asc' ? 'desc' : 'asc';
                 localStorage.setItem('airslice_sort_dir', currentSortDir);
-                btnSortDir.innerText = currentSortDir === 'asc' ? '↑' : '↓';
-                if (currentFolderData) {
-                    renderGrid(currentFolderData);
-                }
+                btnSortDir.innerText = currentSortDir === 'asc' ? '\u2191' : '\u2193';
+                renderGrid();
             });
         }
     }
@@ -718,6 +807,8 @@
         const grid = document.getElementById('grid');
 
         const selectedCount = selectedItemsMap.size;
+
+        document.body.classList.toggle('selection-active', selectedCount > 0);
 
         if (selectedCount === 0) {
             if (batchBar) batchBar.classList.add('hidden');
@@ -1092,6 +1183,16 @@
         if (!warning) return;
         warning.textContent = message;
         warning.classList.remove('hidden');
+        warning.classList.remove('codec-info');
+    }
+
+    /** Neutral informational note (blue) — used for locked audio track inventories. */
+    function showTrackInfo(message) {
+        const warning = document.getElementById('lb-codec-warning');
+        if (!warning) return;
+        warning.textContent = message;
+        warning.classList.add('codec-info');
+        warning.classList.remove('hidden');
     }
 
     function hideCodecWarning() {
@@ -1127,26 +1228,69 @@
      * mechanism that works in every browser because Chromium exposes no audioTracks API.
      */
     function addServerAudioTrackSetting(player, streamUrl, info) {
-        if (!player.setting) return;
-        player.setting.add({
-            html: t.audioTrackLabel,
-            selector: info.audioTracks.map(track => ({
-                html: formatAudioTrackLabel(track),
-                index: track.index,
-                default: track.index === 0
-            })),
-            onSelect(item) {
-                switchAudioTrack(streamUrl, item.index);
-                return item.html;
+        activeAudioTrackIndex = 0;
+
+        if (player.setting) {
+            player.setting.add({
+                html: t.audioTrackLabel,
+                selector: info.audioTracks.map(track => ({
+                    html: formatAudioTrackLabel(track),
+                    index: track.index,
+                    default: track.index === 0
+                })),
+                onSelect(item) {
+                    switchAudioTrack(streamUrl, item.index);
+                    return item.html;
+                }
+            });
+        }
+
+        // Always-visible control pill: one tap cycles to the next track
+        if (player.controls && typeof player.controls.add === 'function') {
+            try {
+                player.controls.add({
+                    name: 'audioTrackPill',
+                    position: 'right',
+                    index: 30,
+                    html: `<span class="ap-audio-pill">${escapeHtml(formatAudioTrackLabel(info.audioTracks[0]))}</span>`,
+                    click() {
+                        if (!info.audioTracks || info.audioTracks.length < 2) return;
+                        const next = (activeAudioTrackIndex + 1) % info.audioTracks.length;
+                        switchAudioTrack(streamUrl, next);
+                    },
+                    mounted(el) {
+                        audioPillElement = el;
+                    }
+                });
+            } catch (err) {
+                console.log('Audio pill control unavailable:', err);
             }
-        });
+        }
     }
+
+    function updateAudioPillLabel(audioIndex) {
+        if (!audioPillElement) return;
+        try {
+            const span = audioPillElement.querySelector('.ap-audio-pill');
+            const info = lastMediaInfo;
+            if (span && info && info.audioTracks && info.audioTracks[audioIndex]) {
+                span.textContent = formatAudioTrackLabel(info.audioTracks[audioIndex]);
+            }
+        } catch (err) {
+            console.log('Audio pill label update skipped:', err);
+        }
+    }
+
+    let audioPillElement = null;
+    let activeAudioTrackIndex = 0;
 
     function switchAudioTrack(streamUrl, audioIndex) {
         if (!artPlayerInstance) return;
         const resumeTime = artPlayerInstance.currentTime || 0;
         const wasPaused = artPlayerInstance.paused;
         if (activeVideoPreview) activeVideoPreview.audioIndex = audioIndex;
+        activeAudioTrackIndex = audioIndex;
+        updateAudioPillLabel(audioIndex);
 
         Promise.resolve(artPlayerInstance.switchUrl(`${streamUrl}&audio=${audioIndex}`))
             .then(() => {
@@ -1190,9 +1334,13 @@
      * source resolution badge, a decoder warning for codecs this browser cannot
      * play, and the audio track selector (server-side for MP4, native otherwise).
      */
+    let lastMediaInfo = null;
+
     function attachMediaInfoFeatures(player, streamUrl, videoItem) {
         const previewPath = videoItem.path;
         activeVideoPreview = { path: previewPath, streamUrl: streamUrl, audioIndex: 0 };
+        lastMediaInfo = null;
+        audioPillElement = null;
 
         fetch(`/api/media-info?path=${encodeURIComponent(videoItem.path)}`)
             .then(res => (res.ok ? res.json() : null))
@@ -1200,9 +1348,21 @@
                 if (!info) return;
                 if (!activeVideoPreview || activeVideoPreview.path !== previewPath) return;
 
+                lastMediaInfo = info;
                 showResolutionBadge(info);
 
-                if (info.container === 'mp4') {
+                // Track badge in the lightbox header (e.g. "3 audio tracks")
+                const trackBadge = document.getElementById('lb-track-badge');
+                if (trackBadge) {
+                    if (info.audioTracks && info.audioTracks.length > 1) {
+                        trackBadge.innerText = `${info.audioTracks.length} audio`;
+                        trackBadge.classList.remove('hidden');
+                    } else {
+                        trackBadge.classList.add('hidden');
+                    }
+                }
+
+                if (info.container === 'mp4' && info.switchable !== false) {
                     const codecSupport = getVideoCodecSupport(info.video && info.video.codec);
                     if (codecSupport === 'unsupported') {
                         const codecName = VIDEO_CODEC_NAMES[(info.video.codec || '').toLowerCase()] || 'this';
@@ -1211,8 +1371,10 @@
                     if (info.audioTracks && info.audioTracks.length > 1) {
                         addServerAudioTrackSetting(player, streamUrl, info);
                     }
-                } else {
-                    addNativeAudioTrackSetting(player);
+                } else if (info.audioTracks && info.audioTracks.length > 1) {
+                    // Non-MP4 containers: browsers lock onto the first audio track and
+                    // expose no switching API, so this stays honest instead of fake.
+                    showTrackInfo(t.audioTracksLocked(info.audioTracks.length));
                 }
             })
             .catch(err => console.log('media-info unavailable:', err));
@@ -1226,9 +1388,13 @@
         destroyArtPlayer();
 
         activeVideoPreview = null;
+        lastMediaInfo = null;
+        audioPillElement = null;
         hideCodecWarning();
         const resBadge = document.getElementById('lb-res-badge');
         if (resBadge) resBadge.classList.add('hidden');
+        const trackBadge = document.getElementById('lb-track-badge');
+        if (trackBadge) trackBadge.classList.add('hidden');
 
         if (audioPlayer) {
             audioPlayer.pause();
@@ -1543,6 +1709,13 @@
             await uploadSingleFile(files[i]);
         }
         await loadStorageStats();
+
+        // Uploaded files land in the current folder; return to that plain listing
+        const input = document.getElementById('search-input');
+        if (input) input.value = '';
+        searchQuery = '';
+        setFilterPill('all');
+        activeSearch = null;
         await loadFolder(currentPath);
     }
 
@@ -1661,16 +1834,66 @@
         }
     }
 
-    async function loadFolder(targetPath, pushHistory = true) {
+    // ==============================
+    // Progressive NDJSON streams (folder listings + recursive search)
+    // ==============================
+
+    function abortActiveStream() {
+        if (activeStreamController) {
+            activeStreamController.abort();
+            activeStreamController = null;
+        }
+        if (streamRenderTimer) {
+            clearTimeout(streamRenderTimer);
+            streamRenderTimer = null;
+        }
+        if (folderRetryTimer) {
+            clearTimeout(folderRetryTimer);
+            folderRetryTimer = null;
+        }
+    }
+
+    /** Reads a newline-delimited JSON body, invoking handlers as records arrive. */
+    async function consumeNdjsonStream(response, handlers) {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+
+            let newlineIndex;
+            while ((newlineIndex = buffer.indexOf('\n')) >= 0) {
+                const line = buffer.slice(0, newlineIndex).trim();
+                buffer = buffer.slice(newlineIndex + 1);
+                if (!line) continue;
+
+                let record;
+                try {
+                    record = JSON.parse(line);
+                } catch (err) {
+                    continue;
+                }
+
+                if (record.header) handlers.onHeader(record);
+                else if (record.done) handlers.onDone(record);
+                else handlers.onItem(record);
+            }
+        }
+    }
+
+    async function loadFolder(targetPath, pushHistory = true, isRetry = false) {
         // Clear selection on folder navigation
         selectedItemsMap.clear();
         updateBatchBar();
+        abortActiveStream();
+        activeSearch = null;
+        if (!isRetry) folderRetryAttempt = 0;
 
-        if (activeFolderAbortController) {
-            activeFolderAbortController.abort();
-        }
-        activeFolderAbortController = new AbortController();
-        const signal = activeFolderAbortController.signal;
+        activeStreamController = new AbortController();
+        const signal = activeStreamController.signal;
 
         const grid = document.getElementById('grid');
         const itemCount = document.getElementById('item-count');
@@ -1680,10 +1903,14 @@
         if (grid) {
             grid.innerHTML = `<div class="loading-spinner">${t.scanningFolder}</div>`;
         }
+        if (itemCount) itemCount.innerText = t.itemsBadge(0);
+        setLiveStatus(null);
 
         const url = targetPath
             ? `/api/files?path=${encodeURIComponent(targetPath)}`
             : '/api/files';
+
+        const streamedItems = [];
 
         try {
             const res = await fetch(url, { signal });
@@ -1692,83 +1919,233 @@
                 if (modal) modal.classList.remove('hidden');
                 return;
             }
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
             if (modal) modal.classList.add('hidden');
+            folderRetryAttempt = 0;
 
-            const data = await res.json();
-            currentPath = data.currentPath;
-            currentFolderData = data;
-            currentFolderItems = data.items || [];
+            await consumeNdjsonStream(res, {
+                onHeader(header) {
+                    currentPath = header.currentPath;
+                    currentFolderData = header;
+                    setLiveStatus(null);
 
-            // Update Back button visibility (hidden only at storage root)
-            if (btnNavBack) {
-                if (data.parentPath) {
-                    btnNavBack.classList.remove('hidden');
-                } else {
-                    btnNavBack.classList.add('hidden');
+                    // Update Back button visibility (hidden only at storage root)
+                    if (btnNavBack) {
+                        btnNavBack.classList.toggle('hidden', !header.parentPath);
+                    }
+
+                    // Sync with browser history state so mobile hardware back navigates up
+                    if (pushHistory) {
+                        const stateObj = { folderPath: header.currentPath, isRoot: !header.parentPath };
+                        const displayUrl = header.currentPath ? `?dir=${encodeURIComponent(header.currentPath)}` : window.location.pathname;
+                        window.history.pushState(stateObj, '', displayUrl);
+                    }
+
+                    updateBreadcrumbs(header.currentPath);
+                    if (grid) grid.innerHTML = '';
+                },
+                onItem(item) {
+                    streamedItems.push(item);
+                    appendItemCard(item, {});
+                    if (itemCount) itemCount.innerText = t.itemsBadge(streamedItems.length);
+                },
+                onDone() {
+                    currentFolderItems = streamedItems;
+                    renderGrid();
                 }
-            }
-
-            // Sync with browser history state so mobile hardware back button navigates up
-            if (pushHistory) {
-                const stateObj = { folderPath: data.currentPath, isRoot: !data.parentPath };
-                const displayUrl = data.currentPath ? `?dir=${encodeURIComponent(data.currentPath)}` : window.location.pathname;
-                window.history.pushState(stateObj, '', displayUrl);
-            }
-
-            updateBreadcrumbs(data.currentPath);
-
-            if (itemCount) {
-                itemCount.innerText = `${data.totalItems} items`;
-            }
-
-            renderGrid(data);
+            });
 
         } catch (err) {
             if (err.name === 'AbortError') return;
-            if (grid) {
-                grid.innerHTML = `
-                    <div class="folder-error-card">
-                        <div class="folder-error-title">${t.folderLoadFailed(escapeHtml(err.message || 'Network error'))}</div>
-                        <div class="folder-error-hint">${t.folderLoadHint}</div>
-                        <button id="btn-retry-folder" class="btn-action-primary">${t.retryLoad}</button>
-                    </div>`;
-                const retryBtn = document.getElementById('btn-retry-folder');
-                if (retryBtn) {
-                    retryBtn.addEventListener('click', () => loadFolder(targetPath, pushHistory));
-                }
-            }
+            scheduleFolderRetry(targetPath, pushHistory);
         }
     }
 
-    function renderGrid(data) {
+    /**
+     * Silent self-healing: a failed folder load retries with growing backoff and
+     * never asks the user to click anything — the view recovers on its own as soon
+     * as the phone is reachable again.
+     */
+    function scheduleFolderRetry(targetPath, pushHistory) {
+        folderRetryAttempt++;
+        const grid = document.getElementById('grid');
+        if (grid) {
+            grid.innerHTML = `<div class="loading-spinner">${t.reconnectingAttempt(folderRetryAttempt)}</div>`;
+        }
+        const delay = Math.min(6000, 700 * folderRetryAttempt);
+        folderRetryTimer = setTimeout(() => {
+            folderRetryTimer = null;
+            loadFolder(targetPath, pushHistory, true);
+        }, delay);
+    }
+
+    // ==============================
+    // Recursive streamed search (Windows-style live results)
+    // ==============================
+
+    function filterLabel(type) {
+        return { video: t.filterVideos, photo: t.filterPhotos, audio: t.filterAudio }[type] || '';
+    }
+
+    function searchSuffixLabel(query, type) {
+        if (query) return ` "${query}"`;
+        if (type) return ` ${filterLabel(type)}`;
+        return '';
+    }
+
+    async function startStreamedSearch({ query, type }) {
+        selectedItemsMap.clear();
+        updateBatchBar();
+        abortActiveStream();
+        activeSearch = { query: query || '', type: type || null };
+
+        activeStreamController = new AbortController();
+        const signal = activeStreamController.signal;
+
+        const grid = document.getElementById('grid');
+        const itemCount = document.getElementById('item-count');
+        const modal = document.getElementById('login-modal');
+        const btnNavBack = document.getElementById('btn-nav-back');
+
+        const scopeSuffix = searchSuffixLabel(query, type);
+        if (grid) {
+            grid.innerHTML = `<div class="loading-spinner">${t.searchingLive}${scopeSuffix}…</div>`;
+        }
+        if (itemCount) itemCount.innerText = t.itemsBadge(0);
+        if (btnNavBack) btnNavBack.classList.remove('hidden');
+        setLiveStatus(`${t.searchingLive}${scopeSuffix}…`);
+
+        const params = new URLSearchParams();
+        if (query) params.set('q', query);
+        if (type) params.set('type', type);
+        if (currentPath) params.set('path', currentPath);
+
+        const streamedItems = [];
+
+        try {
+            const res = await fetch('/api/search?' + params.toString(), { signal });
+
+            if (res.status === 401) {
+                if (modal) modal.classList.remove('hidden');
+                return;
+            }
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+            let basePath = currentPath || '';
+
+            await consumeNdjsonStream(res, {
+                onHeader(header) {
+                    basePath = header.basePath || '';
+                    updateSearchBreadcrumbs(query, type);
+                    if (grid) grid.innerHTML = '';
+                },
+                onItem(item) {
+                    streamedItems.push(item);
+                    appendItemCard(item, { searchMode: true, basePath });
+                    if (itemCount) itemCount.innerText = t.itemsBadge(streamedItems.length);
+                    setLiveStatus(`${t.searchingLive}${scopeSuffix} · ${streamedItems.length}`);
+                },
+                onDone() {
+                    setLiveStatus(null);
+                    if (grid && streamedItems.length === 0) {
+                        const emptyText = query
+                            ? t.searchNoMatches(escapeHtml(query))
+                            : t.filterNoMatches(escapeHtml(filterLabel(type)));
+                        grid.innerHTML = `<div class="loading-spinner">${emptyText}</div>`;
+                    }
+                }
+            });
+
+        } catch (err) {
+            if (err.name === 'AbortError') return;
+            // One silent self-healing retry; search hiccups recover on their own
+            if (grid) {
+                grid.innerHTML = `<div class="loading-spinner">${t.reconnectingAttempt(1)}</div>`;
+            }
+            folderRetryTimer = setTimeout(() => {
+                folderRetryTimer = null;
+                if (activeSearch) startStreamedSearch({ query, type });
+            }, 1500);
+        }
+    }
+
+    function refreshCurrentView() {
+        if (activeSearch) {
+            startStreamedSearch(activeSearch);
+        } else {
+            loadFolder(currentPath);
+        }
+    }
+
+    function setLiveStatus(text) {
+        const el = document.getElementById('live-status');
+        if (!el) return;
+        if (text) {
+            el.innerText = text;
+            el.classList.remove('hidden');
+        } else {
+            el.classList.add('hidden');
+            el.innerText = '';
+        }
+    }
+
+    function setFilterPill(filter) {
+        currentMediaFilter = filter;
+        document.querySelectorAll('#filter-pills .filter-pill').forEach((p) => {
+            p.classList.toggle('active', (p.dataset.filter || 'all') === filter);
+        });
+    }
+
+    function exitToFolder(targetPath) {
+        const input = document.getElementById('search-input');
+        if (input) input.value = '';
+        searchQuery = '';
+        const clearBtn = document.getElementById('search-clear');
+        if (clearBtn) clearBtn.classList.add('hidden');
+        setFilterPill('all');
+        activeSearch = null;
+        loadFolder(targetPath);
+    }
+
+    function appendItemCard(item, context) {
+        const grid = document.getElementById('grid');
+        if (!grid) return;
+        if (grid.querySelector('.loading-spinner')) grid.innerHTML = '';
+        grid.appendChild(buildItemCard(item, context));
+    }
+
+    function renderGrid() {
         const grid = document.getElementById('grid');
         if (!grid) return;
 
         grid.innerHTML = '';
+        setLiveStatus(null);
 
-        // Filter items if search query or type filter is active
-        let itemsToRender = data.items || [];
-        if (searchQuery) {
-            itemsToRender = itemsToRender.filter(item =>
-                (item.name || '').toLowerCase().includes(searchQuery)
-            );
-        }
-        if (currentMediaFilter !== 'all') {
-            itemsToRender = itemsToRender.filter(item => mediaFilterMatches(item, currentMediaFilter));
+        const data = currentFolderData || {};
+        let itemsToRender = currentFolderItems || [];
+
+        // The Folders pill narrows the plain listing locally; video/photo/audio pills
+        // run streamed recursive searches instead of a local filter.
+        if (currentMediaFilter === 'folder') {
+            itemsToRender = itemsToRender.filter(item => item.isDirectory);
         }
 
         // Apply Client-Side Sorting (< 1ms zero-latency)
         itemsToRender = getSortedItems(itemsToRender);
 
         // Render Parent Folder Link if available (only unfiltered)
-        if (data.parentPath && !searchQuery && currentMediaFilter === 'all') {
+        if (data.parentPath && currentMediaFilter === 'all' && !searchQuery) {
             const parentCard = document.createElement('div');
-            parentCard.className = 'item-card';
+            parentCard.className = 'item-card parent-card';
             parentCard.innerHTML = `
                 <div class="thumb-wrapper">${fileIconSpan('folder')}</div>
-                <div class="item-title">${escapeHtml(t.parentFolder)}</div>
-                <div class="item-sub">${escapeHtml(t.directory)}</div>
+                <div class="card-footer">
+                    <div class="card-footer-text">
+                        <div class="item-title">${escapeHtml(t.parentFolder)}</div>
+                        <div class="item-sub">${escapeHtml(t.directory)}</div>
+                    </div>
+                </div>
             `;
             parentCard.addEventListener('click', () => loadFolder(data.parentPath));
             grid.appendChild(parentCard);
@@ -1783,109 +2160,127 @@
 
         // Render Folder & File Items
         itemsToRender.forEach((item) => {
-            const card = document.createElement('div');
-            const isSelected = selectedItemsMap.has(item.path);
-            card.className = isSelected ? 'item-card selected-card' : 'item-card';
-
-            const iconKind = getFileIconKind(item);
-            let previewHtml = '';
-
-            const isMedia = item.isMediaImage || item.isMediaVideo || isMediaFileName(item.name, item.mimeType);
-
-            if (item.isDirectory) {
-                previewHtml = fileIconSpan('folder');
-            } else if (isMedia) {
-                const thumbUrl = `/api/thumbnail?path=${encodeURIComponent(item.path)}`;
-                previewHtml = `<img class="thumb-img" src="${thumbUrl}" loading="lazy" decoding="async" alt="thumb" onerror="this.replaceWith(thumbFallbackIcon('${iconKind}'))">`;
-            } else {
-                previewHtml = fileIconSpan(iconKind);
-            }
-
-            let actionBtnHtml = '';
-            if (item.isDirectory) {
-                actionBtnHtml = `<button class="btn-download btn-zip-item" title="${escapeHtml(t.downloadFolderTooltip)}">${escapeHtml(t.downloadFolder)}</button>`;
-            } else {
-                actionBtnHtml = `
-                    <button class="btn-download btn-preview-item">${escapeHtml(t.view)}</button>
-                    <a class="btn-download btn-icon-only btn-file-item" href="/api/download?path=${encodeURIComponent(item.path)}" target="_blank" title="${escapeHtml(t.downloadFile)}">${ICON_SVGS.download}</a>
-                `;
-            }
-
-            // Dynamic Subtitle Based on Sort Selection
-            let subtitleText = '';
-            if (currentSortBy === 'accessed') {
-                const relativeTime = getRelativeTimeString(item.lastAccessedMillis || item.lastModified);
-                subtitleText = item.isDirectory ? t.openedAgo(relativeTime) : `${item.formattedSize} • ${t.openedAgo(relativeTime)}`;
-            } else if (currentSortBy === 'modified') {
-                subtitleText = item.isDirectory ? t.modifiedOn(item.formattedDate) : `${item.formattedSize} • ${t.modifiedOn(item.formattedDate)}`;
-            } else if (currentSortBy === 'size') {
-                subtitleText = item.isDirectory ? t.folder : `${item.formattedSize} • ${t.modifiedOn(item.formattedDate)}`;
-            } else {
-                subtitleText = item.isDirectory ? t.folder : `${item.formattedSize} • ${t.modifiedOn(item.formattedDate)}`;
-            }
-
-            card.innerHTML = `
-                <input type="checkbox" class="card-checkbox" ${isSelected ? 'checked' : ''}>
-                <div class="thumb-wrapper">${previewHtml}</div>
-                <div class="item-title" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</div>
-                <div class="item-sub">${escapeHtml(subtitleText)}</div>
-                <div class="item-actions-row">${actionBtnHtml}</div>
-            `;
-
-            // Checkbox Handler
-            const checkbox = card.querySelector('.card-checkbox');
-            if (checkbox) {
-                checkbox.addEventListener('click', (e) => {
-                    e.stopPropagation();
-                    if (checkbox.checked) {
-                        selectedItemsMap.set(item.path, item);
-                        card.classList.add('selected-card');
-                    } else {
-                        selectedItemsMap.delete(item.path);
-                        card.classList.remove('selected-card');
-                    }
-                    updateBatchBar();
-                });
-            }
-
-            // Card Click Handler
-            card.addEventListener('click', () => {
-                if (item.isDirectory) {
-                    loadFolder(item.path);
-                } else {
-                    openFilePreviewModal(item);
-                }
-            });
-
-            const zipItemBtn = card.querySelector('.btn-zip-item');
-            if (zipItemBtn) {
-                zipItemBtn.addEventListener('click', (e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    showConfirmZipModal(item.name, () => {
-                        triggerZipDownload(item.path);
-                    });
-                });
-            }
-
-            const previewItemBtn = card.querySelector('.btn-preview-item');
-            if (previewItemBtn) {
-                previewItemBtn.addEventListener('click', (e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    openFilePreviewModal(item);
-                });
-            }
-
-            const fileItemBtn = card.querySelector('.btn-file-item');
-            if (fileItemBtn) {
-                fileItemBtn.addEventListener('click', (e) => {
-                    e.stopPropagation();
-                });
-            }
-
-            grid.appendChild(card);
+            grid.appendChild(buildItemCard(item, {}));
         });
+    }
+
+    /** Uppercase extension badge for file cards, mirroring the HIG design. */
+    function getFileBadge(item) {
+        if (item.isDirectory) return '';
+        const dotIndex = (item.name || '').lastIndexOf('.');
+        if (dotIndex <= 0) return '';
+        const ext = item.name.slice(dotIndex + 1).toUpperCase();
+        return ext ? ext.slice(0, 5) : '';
+    }
+
+    function buildItemCard(item, context) {
+        const card = document.createElement('div');
+        const isSelected = selectedItemsMap.has(item.path);
+        card.className = isSelected ? 'item-card selected-card' : 'item-card';
+
+        const iconKind = getFileIconKind(item);
+        const isMedia = item.isMediaImage || item.isMediaVideo || isMediaFileName(item.name, item.mimeType);
+
+        let previewHtml = '';
+        if (item.isDirectory) {
+            previewHtml = fileIconSpan('folder');
+        } else if (isMedia) {
+            const thumbUrl = `/api/thumbnail?path=${encodeURIComponent(item.path)}`;
+            previewHtml = `<img class="thumb-img" src="${thumbUrl}" loading="lazy" decoding="async" alt="thumb" onerror="this.replaceWith(thumbFallbackIcon('${iconKind}'))">`;
+        } else {
+            previewHtml = fileIconSpan(iconKind);
+        }
+
+        // Video play glyph overlay
+        const playOverlayHtml = (item.isMediaVideo || (!item.isDirectory && isVideoName(item.name)))
+            ? '<div class="thumb-play"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v14l11-7-11-7z"/></svg></div>'
+            : '';
+
+        const badge = getFileBadge(item);
+        const badgeHtml = badge ? `<span class="card-badge">${escapeHtml(badge)}</span>` : '';
+
+        // Location line for streamed search results (Windows-like path context)
+        let locationHtml = '';
+        if (context.searchMode && context.basePath && item.dirPath) {
+            let relativeDir = item.dirPath.startsWith(context.basePath)
+                ? item.dirPath.slice(context.basePath.length)
+                : item.dirPath;
+            relativeDir = relativeDir.replace(/^\//, '').replace(/\/$/, '');
+            if (relativeDir) {
+                locationHtml = `<div class="item-location" title="${escapeHtml(relativeDir)}">${escapeHtml(relativeDir)}</div>`;
+            }
+        }
+
+        // Dynamic Subtitle Based on Sort Selection
+        let subtitleText = '';
+        if (currentSortBy === 'modified') {
+            subtitleText = item.isDirectory ? t.modifiedOn(item.formattedDate) : `${item.formattedSize} • ${t.modifiedOn(item.formattedDate)}`;
+        } else if (currentSortBy === 'size') {
+            subtitleText = item.isDirectory ? t.folder : `${item.formattedSize} • ${t.modifiedOn(item.formattedDate)}`;
+        } else {
+            subtitleText = item.isDirectory ? t.folder : `${item.formattedSize} • ${t.modifiedOn(item.formattedDate)}`;
+        }
+
+        const downloadTitle = item.isDirectory ? t.downloadFolderTooltip : t.downloadFile;
+        card.innerHTML = `
+            <input type="checkbox" class="card-checkbox" ${isSelected ? 'checked' : ''} aria-label="Select item">
+            <div class="thumb-wrapper">${previewHtml}${playOverlayHtml}${badgeHtml}</div>
+            <div class="card-footer">
+                <div class="card-footer-text">
+                    <div class="item-title" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</div>
+                    ${locationHtml}
+                    <div class="item-sub">${escapeHtml(subtitleText)}</div>
+                </div>
+                <a class="btn-card-download${item.isDirectory ? ' is-folder' : ''}" href="${item.isDirectory ? '#' : `/api/download?path=${encodeURIComponent(item.path)}`}" target="${item.isDirectory ? '_self' : '_blank'}" title="${escapeHtml(downloadTitle)}">${ICON_SVGS.download}</a>
+            </div>
+        `;
+
+        // Checkbox Handler
+        const checkbox = card.querySelector('.card-checkbox');
+        if (checkbox) {
+            checkbox.addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (checkbox.checked) {
+                    selectedItemsMap.set(item.path, item);
+                    card.classList.add('selected-card');
+                } else {
+                    selectedItemsMap.delete(item.path);
+                    card.classList.remove('selected-card');
+                }
+                updateBatchBar();
+            });
+        }
+
+        // Card Click Handler
+        card.addEventListener('click', () => {
+            if (item.isDirectory) {
+                loadFolder(item.path);
+            } else {
+                openFilePreviewModal(item);
+            }
+        });
+
+        // Per-card download: files stream straight down, folders confirm a ZIP first
+        const downloadBtn = card.querySelector('.btn-card-download');
+        if (downloadBtn && item.isDirectory) {
+            downloadBtn.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                showConfirmZipModal(item.name, () => {
+                    triggerZipDownload(item.path);
+                });
+            });
+        } else if (downloadBtn) {
+            downloadBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+            });
+        }
+
+        return card;
+    }
+
+    function isVideoName(name) {
+        return /\.(mp4|mkv|avi|mov|webm|3gp|ts|m4v)$/i.test(name || '');
     }
 
     function formatBytes(size) {
@@ -1895,7 +2290,7 @@
         return (size / Math.pow(1024, i)).toFixed(1) + ' ' + units[i];
     }
 
-    function updateBreadcrumbs(fullPath) {
+    function updateBreadcrumbs(fullPath, options = {}) {
         const container = document.getElementById('breadcrumbs');
         if (!container || !fullPath) return;
 
@@ -1905,9 +2300,9 @@
         let accumulatedPath = '';
 
         const homeCrumb = document.createElement('span');
-        homeCrumb.className = parts.length === 0 ? 'crumb active' : 'crumb';
+        homeCrumb.className = (parts.length === 0 && !options.inactiveTail) ? 'crumb active' : 'crumb';
         homeCrumb.innerText = t.storageHome;
-        homeCrumb.addEventListener('click', () => loadFolder(null));
+        homeCrumb.addEventListener('click', () => options.clickHandler ? options.clickHandler(null) : loadFolder(null));
         container.appendChild(homeCrumb);
 
         parts.forEach((part, index) => {
@@ -1924,7 +2319,7 @@
 
             const crumb = document.createElement('span');
             const isLast = (index === parts.length - 1);
-            crumb.className = isLast ? 'crumb active' : 'crumb';
+            crumb.className = (isLast && !options.inactiveTail) ? 'crumb active' : 'crumb';
 
             let displayName = part;
             if (accumulatedPath === '/storage/emulated/0') {
@@ -1934,12 +2329,30 @@
             crumb.innerText = displayName;
 
             const targetPath = accumulatedPath;
-            if (!isLast) {
-                crumb.addEventListener('click', () => loadFolder(targetPath));
+            if (!isLast || options.inactiveTail) {
+                crumb.addEventListener('click', () => options.clickHandler ? options.clickHandler(targetPath) : loadFolder(targetPath));
             }
 
             container.appendChild(crumb);
         });
+    }
+
+    /** Search mode breadcrumbs: the folder trail stays clickable, the active crumb is the query. */
+    function updateSearchBreadcrumbs(query, type) {
+        updateBreadcrumbs(currentPath, { inactiveTail: true, clickHandler: exitToFolder });
+
+        const container = document.getElementById('breadcrumbs');
+        if (!container) return;
+
+        const separator = document.createElement('span');
+        separator.className = 'crumb-separator';
+        separator.innerText = '/';
+        container.appendChild(separator);
+
+        const searchCrumb = document.createElement('span');
+        searchCrumb.className = 'crumb active';
+        searchCrumb.innerText = query ? `“${query}”` : filterLabel(type);
+        container.appendChild(searchCrumb);
     }
 
     async function handlePinLogin() {
@@ -2234,6 +2647,9 @@
         const textarea = document.getElementById('clipboard-input');
         const btnSend = document.getElementById('btn-clipboard-send');
         const btnClearAll = document.getElementById('btn-clipboard-clear-all');
+
+        const dockDot = document.getElementById('dock-clipboard-dot');
+        if (dockDot) dockDot.hidden = (mode === 'OFF');
 
         if (!badge || !banner) return;
 

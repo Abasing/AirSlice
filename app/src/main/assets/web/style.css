@@ -2001,3 +2001,374 @@ button {
         transition-duration: 0.01ms !important;
     }
 }
+
+/* ==========================================================================
+   Apple HIG redesign additions (Gemini prototype pass)
+   Floating dock, inline storage meter, segmented sort, HIG media cards,
+   live search status, refresh control, audio track pill.
+   ========================================================================== */
+
+/* --- Brand block with inline storage meter ------------------------------- */
+.brand-side {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+}
+
+.storage-inline {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.storage-mini-bar {
+    width: 108px;
+    height: 3px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+    overflow: hidden;
+    flex-shrink: 0;
+}
+
+.storage-mini-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--blue);
+    transition: width 0.5s ease;
+}
+
+.storage-mini-text {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+}
+
+@media (max-width: 900px) {
+    .storage-inline { display: none; }
+}
+
+/* --- Filter + segmented sort row ----------------------------------------- */
+.navbar-filter-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-top: 2px;
+    flex-wrap: wrap;
+}
+
+.sort-segmented {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    background: var(--surface-1);
+    border: 0.5px solid var(--hairline-strong);
+    border-radius: 999px;
+    padding: 3px;
+    flex-shrink: 0;
+}
+
+.sort-seg {
+    border: none;
+    background: transparent;
+    color: var(--text-2);
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 6px 12px;
+    border-radius: 999px;
+    cursor: pointer;
+    min-height: 32px;
+    transition: background 0.2s ease, color 0.2s ease;
+}
+
+.sort-seg:hover { color: var(--text-1); }
+
+.sort-seg.active {
+    background: var(--surface-3);
+    color: var(--text-1);
+}
+
+.sort-dir {
+    width: 28px;
+    height: 28px;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--blue);
+    font-size: 13px;
+    font-weight: 800;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-inline-start: 2px;
+}
+
+.sort-dir:hover { background: rgba(255, 255, 255, 0.08); }
+
+/* --- Search capsule clear button ----------------------------------------- */
+.search-clear {
+    position: absolute;
+    inset-inline-end: 10px;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.14);
+    color: var(--text-1);
+    font-size: 14px;
+    line-height: 20px;
+    text-align: center;
+    cursor: pointer;
+    user-select: none;
+}
+
+/* --- Refresh + live status ------------------------------------------------ */
+.btn-refresh {
+    width: 38px;
+    height: 38px;
+    border: 0.5px solid var(--hairline);
+    border-radius: 999px;
+    background: var(--surface-1);
+    color: var(--text-1);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.2s ease, transform 0.2s ease;
+}
+
+.btn-refresh svg { width: 16px; height: 16px; }
+.btn-refresh:hover { background: var(--surface-2); }
+.btn-refresh:active { transform: scale(0.9); }
+
+.live-status {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--blue);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+    max-width: 240px;
+}
+
+/* --- Floating action dock -------------------------------------------------- */
+.floating-dock {
+    position: fixed;
+    bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 46;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px;
+    border-radius: 999px;
+    background: rgba(34, 34, 38, 0.78);
+    backdrop-filter: blur(28px) saturate(190%);
+    -webkit-backdrop-filter: blur(28px) saturate(190%);
+    border: 0.5px solid rgba(255, 255, 255, 0.18);
+    box-shadow: 0 20px 48px rgba(0, 0, 0, 0.8), inset 0 0.5px 0 rgba(255, 255, 255, 0.2);
+    max-width: calc(100vw - 24px);
+    transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+body.selection-active .floating-dock {
+    opacity: 0;
+    pointer-events: none;
+    transform: translateX(-50%) translateY(16px);
+}
+
+.dock-btn {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    border: none;
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-1);
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 10px 16px;
+    border-radius: 999px;
+    cursor: pointer;
+    min-height: 44px;
+    white-space: nowrap;
+    transition: background 0.2s ease, transform 0.18s ease;
+}
+
+.dock-btn svg { width: 15px; height: 15px; flex-shrink: 0; }
+.dock-btn:hover { background: rgba(255, 255, 255, 0.16); }
+.dock-btn:active { transform: scale(0.95); }
+
+.dock-btn-primary {
+    background: var(--blue);
+    color: #FFFFFF;
+}
+
+.dock-btn-primary:hover { background: var(--blue-deep); }
+
+.dock-btn-label { display: inline; }
+
+@media (max-width: 560px) {
+    .dock-btn-label { display: none; }
+    .dock-btn { padding: 10px 13px; }
+}
+
+.dock-divider {
+    width: 1px;
+    height: 22px;
+    background: rgba(255, 255, 255, 0.16);
+    margin: 0 2px;
+    flex-shrink: 0;
+}
+
+.dock-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--green);
+    flex-shrink: 0;
+}
+
+/* --- HIG media card internals ---------------------------------------------- */
+.item-card {
+    padding: 0;
+}
+
+.thumb-wrapper {
+    aspect-ratio: 16 / 10;
+    border-radius: 0;
+    background: linear-gradient(180deg, #252529 0%, #161618 100%);
+}
+
+.item-card:hover .thumb-img { transform: scale(1.05); }
+
+.card-badge {
+    position: absolute;
+    top: 8px;
+    inset-inline-end: 8px;
+    z-index: 3;
+    padding: 3px 7px;
+    border-radius: 7px;
+    background: rgba(0, 0, 0, 0.62);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    border: 0.5px solid rgba(255, 255, 255, 0.14);
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    color: rgba(255, 255, 255, 0.92);
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+}
+
+.thumb-play {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+}
+
+.thumb-play svg {
+    width: 38px;
+    height: 38px;
+    padding: 10px;
+    box-sizing: content-box;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.55);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    border: 0.5px solid rgba(255, 255, 255, 0.25);
+    color: #FFFFFF;
+    transition: transform 0.24s var(--ease-spring);
+}
+
+.item-card:hover .thumb-play svg { transform: scale(1.1); }
+
+.card-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px 12px;
+    min-width: 0;
+}
+
+.card-footer-text {
+    min-width: 0;
+    flex: 1;
+}
+
+.card-footer .item-title { margin-top: 0; }
+
+.item-location {
+    font-size: 10.5px;
+    font-weight: 500;
+    color: var(--blue);
+    opacity: 0.85;
+    margin-top: 2px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    direction: ltr;
+}
+
+.btn-card-download {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: var(--surface-2);
+    border: 0.5px solid var(--hairline);
+    color: var(--text-1);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transition: background 0.2s ease, transform 0.18s ease;
+}
+
+.btn-card-download svg { width: 15px; height: 15px; }
+.btn-card-download:hover { background: var(--surface-3); }
+.btn-card-download:active { transform: scale(0.9); }
+
+.parent-card .thumb-wrapper {
+    background: linear-gradient(180deg, #1E1E22 0%, #121214 100%);
+}
+
+/* --- Codec warning info variant (audio track inventories) ------------------ */
+.codec-warning.codec-info {
+    background: rgba(10, 132, 255, 0.14);
+    border-color: rgba(10, 132, 255, 0.4);
+    color: #9FC7FF;
+}
+
+/* --- ArtPlayer audio track control pill ------------------------------------ */
+.ap-audio-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.16);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    font-size: 11px;
+    font-weight: 700;
+    color: #FFFFFF;
+    max-width: 190px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
