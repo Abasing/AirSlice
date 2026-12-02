@@ -6,15 +6,29 @@
 ![Platform](https://img.shields.io/badge/Android-API%2026%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white)
 ![APK Size](https://img.shields.io/badge/APK%20Size-3.5%20MB-00C853?style=for-the-badge)
 
-**AirSlice** (`com.anasdev.fluxlink`) is an offline-first, embedded HTTP file server and low-latency media streaming engine for Android. It transforms any Android device into a zero-configuration cloud workspace and video streaming server accessible from any desktop or mobile browser over local Wi-Fi or Direct Mobile Hotspot—requiring **zero internet connection, zero cables, and zero client software installation**.
+**AirSlice** (`com.anasdev.fluxlink`) is an offline-first, embedded HTTP file server and low-latency media streaming engine for Android. It transforms any Android device into a zero-configuration media server accessible from any desktop or mobile browser — guests pick one of three connection paths: shared Wi-Fi, a direct mobile hotspot, or a **USB tethering cable**. No internet connection and no client software installation are required on any guest device.
 
 ---
 
 # Latest Release APK
 
-[Download APK](https://github.com/EngAnasMuhammad/AirSlice/releases/latest)
+Development builds from the `develop` branch and formal releases are published on this repository:
+
+[Download from Releases](https://github.com/Abasing/AirSlice/releases) — the latest automated development build is always available as a numbered prerelease (`dev-N`).
 
 ---
+
+# Development
+
+This repository is the actively maintained fork of [EngAnasMuhammad/AirSlice](https://github.com/EngAnasMuhammad/AirSlice) (MIT License), focused on turning the file server into a reliable local media streaming experience. Recent work on `develop`:
+
+- **🎬 ArtPlayer-powered guest theater:** the bare browser controls were replaced with a vendored [ArtPlayer](https://github.com/zhw2590582/ArtPlayer) engine exposing playback speed, aspect ratio, flip, screenshot, picture-in-picture, fullscreen, keyboard shortcuts, audio track switching (only when the browser really exposes multiple tracks), and sidecar subtitles (`SRT`/`ASS`/`VTT`) auto-loaded from the same folder, with a time offset control for resyncing drifted tracks.
+- **🔌 USB tethering as a first-class connection mode:** `rndis`/`usb`/`ncm` interfaces are classified separately from hotspot interfaces, the wired link is preferred when no hotspot guests are already streaming, and the mode is surfaced on the host dashboard and the guest connection badge — so watching over a cable no longer shows a misleading hotspot address.
+- **🛡️ Hardened HTTP engine:** 30-second client read timeouts, header count and line length caps, RFC 9110 range semantics with `HEAD` support on media endpoints, and file endpoints restricted to the shared storage root.
+- **🔁 Recoverable failures:** a failed folder load now renders the reason plus a retry action instead of a dead-end message.
+- **📦 Automated development builds:** every push to `develop` runs the unit test suite, builds a debug APK, tags `dev-N`, and publishes it as a prerelease with notes generated from the commits since the previous tag.
+
+Hardware note: throughput claims and the USB tethering path (RNDIS/NCM handover on specific OEM builds) were not re-verified on physical devices in this fork; the unit test suite covers the interface classification, mode selection, range parsing and path-boundary logic, and the development builds verify compilation on every push.
 
 ## 🌟 What's New in Release v1.3.0
 
@@ -146,10 +160,11 @@ com.anasdev.fluxlink
 └── assets/web                        # Offline Single-Page Web Application (HTML5 / CSS3 / ES6 Vanilla JS)
 ```
 
-## 👤 Developer & Maintainer
-Developer: Anas Muhammad
+## 👤 Credits
 
-GitHub Repository: [EngAnasMuhammad/AirSlice](https://github.com/EngAnasMuhammad/AirSlice)
+Upstream project by Anas Muhammad: [EngAnasMuhammad/AirSlice](https://github.com/EngAnasMuhammad/AirSlice).
+
+This fork is maintained by [Abasing](https://github.com/Abasing).
 
 ## 📦 Open-Source Components
 - [ArtPlayer](https://github.com/zhw2590582/ArtPlayer) by Harvey Zack — MX Player-style web video engine (playback speed, aspect ratio, flip, subtitle offset, screenshot, picture-in-picture), vendored under `app/src/main/assets/web/vendor/artplayer.js`, MIT License. Copyright (c) 2017-2025 Harvey Zack.
