@@ -15,9 +15,17 @@ name: AirSlice Development Build
 # next run reuses the same number. Pushes carrying [skip ci] postpone
 # their build to the next push.
 
+# Documentation-only pushes (README, LICENSE, ...) skip the build; the next
+# push touching app code cuts the build.
+
 on:
   push:
     branches: [develop]
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE'
+      - '.gitignore'
+      - 'docs/**'
   workflow_dispatch:
 
 concurrency:
