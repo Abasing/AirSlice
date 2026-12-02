@@ -361,8 +361,12 @@ class LocalServerEngine @Inject constructor(
             // 4. Authenticated Request Routing with Real-Time Activity Reporting & File Access Tracking
             when (rawPath) {
                 "/api/files" -> withContext(serverDispatchers.fastUiDispatcher) {
-                    val requestedPath = queryParams["path"]
-                    val directoryContent = fileManager.getDirectoryContent(requestedPath)
+                    val targetDir = fileManager.resolveWithinStorageRoot(queryParams["path"])
+                    if (targetDir == null || !targetDir.isDirectory) {
+                        sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Requested path is outside the shared storage boundary\"}", 403, "Forbidden", acceptEncoding)
+                        return@withContext
+                    }
+                    val directoryContent = fileManager.getDirectoryContent(targetDir.absolutePath)
                     fileAccessTracker.recordAccess(directoryContent.currentPath)
                     connectedSessionManager.updateClientActivity(
                         clientIp,
@@ -375,10 +379,11 @@ class LocalServerEngine @Inject constructor(
                 }
 
                 "/api/thumbnail" -> withContext(serverDispatchers.thumbnailDispatcher) {
-                    val filePath = queryParams["path"]
-                    if (filePath.isNullOrBlank()) {
-                        send404Response(outputStream, "Thumbnail path missing")
+                    val resolvedThumb = fileManager.resolveWithinStorageRoot(queryParams["path"])
+                    if (resolvedThumb == null) {
+                        sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Requested path is outside the shared storage boundary\"}", 403, "Forbidden", acceptEncoding)
                     } else {
+                        val filePath = resolvedThumb.absolutePath
                         val cachedThumbFile = thumbnailGenerator.getOrGenerateWebpThumbnail(filePath)
                         if (cachedThumbFile != null && cachedThumbFile.exists() && cachedThumbFile.length() > 0L) {
                             sendFileNioChannelResponse(
@@ -396,11 +401,11 @@ class LocalServerEngine @Inject constructor(
 
                 // HTTP 206 Partial Content Video Streaming Engine
                 "/api/stream" -> withContext(serverDispatchers.heavyTransferDispatcher) {
-                    val filePath = queryParams["path"]
-                    if (filePath.isNullOrBlank()) {
-                        send404Response(outputStream, "Video path missing")
+                    val resolvedVideo = fileManager.resolveWithinStorageRoot(queryParams["path"])
+                    if (resolvedVideo == null) {
+                        sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Requested path is outside the shared storage boundary\"}", 403, "Forbidden", acceptEncoding)
                     } else {
-                        val videoFile = File(filePath)
+                        val videoFile = resolvedVideo
                         if (videoFile.exists() && videoFile.isFile && videoFile.canRead()) {
                             val rangeHeader = headersMap["range"]
                             val rangeSpec = videoStreamDataSource.parseRangeHeader(videoFile, rangeHeader)
@@ -426,11 +431,11 @@ class LocalServerEngine @Inject constructor(
 
                 // Inline File Stream Viewing with Background Thumbnail Pre-Caching
                 "/api/view" -> withContext(serverDispatchers.fastUiDispatcher) {
-                    val filePath = queryParams["path"]
-                    if (filePath.isNullOrBlank()) {
-                        send404Response(outputStream, "File path missing")
+                    val resolvedView = fileManager.resolveWithinStorageRoot(queryParams["path"])
+                    if (resolvedView == null) {
+                        sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Requested path is outside the shared storage boundary\"}", 403, "Forbidden", acceptEncoding)
                     } else {
-                        val viewFile = File(filePath)
+                        val viewFile = resolvedView
                         if (viewFile.exists() && viewFile.isFile && viewFile.canRead()) {
                             val mimeType = fileManager.getMimeType(viewFile)
                             fileAccessTracker.recordAccess(viewFile.absolutePath)
@@ -460,11 +465,11 @@ class LocalServerEngine @Inject constructor(
 
                 // High-Performance File Download
                 "/api/download" -> withContext(serverDispatchers.heavyTransferDispatcher) {
-                    val filePath = queryParams["path"]
-                    if (filePath.isNullOrBlank()) {
-                        send404Response(outputStream, "File path missing")
+                    val resolvedDownload = fileManager.resolveWithinStorageRoot(queryParams["path"])
+                    if (resolvedDownload == null) {
+                        sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Requested path is outside the shared storage boundary\"}", 403, "Forbidden", acceptEncoding)
                     } else {
-                        val downloadFile = File(filePath)
+                        val downloadFile = resolvedDownload
                         if (downloadFile.exists() && downloadFile.isFile && downloadFile.canRead()) {
                             val mimeType = fileManager.getMimeType(downloadFile)
                             fileAccessTracker.recordAccess(downloadFile.absolutePath)
@@ -680,14 +685,19 @@ class LocalServerEngine @Inject constructor(
             return
         }
 
-        val rootPath = fileManager.getDefaultStoragePath()
-        val destFolder = if (targetDirPath.isNullOrBlank()) File(rootPath) else File(targetDirPath)
-
-        if (!destFolder.exists()) {
-            destFolder.mkdirs()
+        val destFolder = fileManager.resolveWithinStorageRoot(targetDirPath)
+        if (destFolder == null || !destFolder.isDirectory) {
+            sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Upload target is outside the shared storage boundary\"}", 403, "Forbidden")
+            return
         }
 
-        val destFile = File(destFolder, fileName)
+        val safeFileName = File(fileName).name
+        if (safeFileName.isBlank() || safeFileName == "." || safeFileName == "..") {
+            sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Invalid upload file name\"}", 400, "Bad Request")
+            return
+        }
+
+        val destFile = File(destFolder, safeFileName)
 
         try {
             FileOutputStream(destFile).use { fos ->

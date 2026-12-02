@@ -224,25 +224,37 @@ class FileManager @Inject constructor(
     }
 
     /**
+     * Resolves a guest-requested path against the shared storage root.
+     * A null or blank request resolves to the storage root itself; anything
+     * outside the shared root, unreadable, or unresolvable returns null.
+     */
+    fun resolveWithinStorageRoot(requestedPath: String?): File? {
+        if (requestedPath.isNullOrBlank()) return File(getDefaultStoragePath()).canonicalFile
+        return resolveSharedFile(requestedPath)
+    }
+
+    /**
+     * Canonical boundary check shared by every file-serving endpoint:
+     * the target must exist, be readable, and stay inside shared storage.
+     */
+    fun resolveSharedFile(requestedPath: String): File? {
+        return try {
+            val target = File(requestedPath).canonicalFile
+            val rootDir = File(getDefaultStoragePath()).canonicalFile
+            if (target.canRead() && FileAccessBoundary.isWithinRoot(rootDir.path, target.path)) target else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
      * Validates input path strings against the shared storage root to prevent
      * path-traversal attacks (`..`).
      */
     fun validateAndResolvePaths(inputPaths: List<String>): List<File> {
-        val rootDir = File(getDefaultStoragePath()).canonicalFile
-        val resolvedList = mutableListOf<File>()
-
-        for (p in inputPaths) {
-            if (p.isBlank()) continue
-            try {
-                val target = File(p).canonicalFile
-                if (target.exists() && target.canRead() && target.path.startsWith(rootDir.path)) {
-                    resolvedList.add(target)
-                }
-            } catch (_: Exception) {
-                // Ignore invalid or malicious paths
-            }
+        return inputPaths.mapNotNull { p ->
+            if (p.isBlank()) null else resolveSharedFile(p)
         }
-        return resolvedList
     }
 
     /**
