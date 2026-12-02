@@ -959,6 +959,8 @@
             mutex: true,
             backdrop: true,
             hotkey: true,
+            // Show ArtPlayer's subtitle offset control when a sidecar is loaded
+            subtitleOffset: subtitles.length > 0,
             moreVideoAttr: {
                 playsInline: true
             },
