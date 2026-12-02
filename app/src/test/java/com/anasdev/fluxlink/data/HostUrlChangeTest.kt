@@ -113,4 +113,32 @@ class HostUrlChangeTest {
         assertTrue("New valid session token should be generated", securityManager.sessionToken.isNotBlank())
         assertTrue(securityManager.sessionToken != oldToken)
     }
+
+    @Test
+    fun hostUrlChangeKeepsThePairingPinStable() {
+        securityManager.generateNewPairingSession()
+        val pinBeforeHandover = securityManager.currentPin
+        val oldToken = securityManager.sessionToken
+
+        hostUrlChangeHandler.handleHostUrlChanged("192.168.43.1")
+
+        assertEquals("The PIN must stay stable across a URL handover", pinBeforeHandover, securityManager.currentPin)
+        assertTrue("The session token must rotate on handover", securityManager.sessionToken != oldToken)
+        assertFalse("The old token must stop validating", securityManager.validateToken(oldToken))
+        assertTrue("The same PIN must still validate", securityManager.validatePin(pinBeforeHandover))
+    }
+
+    @Test
+    fun rotateSessionTokenKeepsPinAndRotatesToken() {
+        securityManager.generateNewPairingSession()
+        val originalPin = securityManager.currentPin
+        val originalToken = securityManager.sessionToken
+
+        securityManager.rotateSessionToken()
+
+        assertEquals("rotateSessionToken must not change the PIN", originalPin, securityManager.currentPin)
+        assertTrue("rotateSessionToken must issue a new token", securityManager.sessionToken != originalToken)
+        assertFalse(securityManager.validateToken(originalToken))
+        assertTrue(securityManager.validateToken(securityManager.sessionToken))
+    }
 }
