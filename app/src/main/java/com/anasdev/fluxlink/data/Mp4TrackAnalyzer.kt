@@ -68,18 +68,18 @@ class Mp4TrackAnalyzer @Inject constructor() {
                     (bytes[3].toInt() and 0xFF)
         }
 
-        private const val BOX_FTYP = fourcc("ftyp")
-        private const val BOX_MOOV = fourcc("moov")
-        private const val BOX_TRAK = fourcc("trak")
-        private const val BOX_TKHD = fourcc("tkhd")
-        private const val BOX_MDIA = fourcc("mdia")
-        private const val BOX_MDHD = fourcc("mdhd")
-        private const val BOX_HDLR = fourcc("hdlr")
-        private const val BOX_MINF = fourcc("minf")
-        private const val BOX_STBL = fourcc("stbl")
-        private const val BOX_STSD = fourcc("stsd")
-        private const val HANDLER_SOUN = fourcc("soun")
-        private const val HANDLER_VIDE = fourcc("vide")
+        private val BOX_FTYP = fourcc("ftyp")
+        private val BOX_MOOV = fourcc("moov")
+        private val BOX_TRAK = fourcc("trak")
+        private val BOX_TKHD = fourcc("tkhd")
+        private val BOX_MDIA = fourcc("mdia")
+        private val BOX_MDHD = fourcc("mdhd")
+        private val BOX_HDLR = fourcc("hdlr")
+        private val BOX_MINF = fourcc("minf")
+        private val BOX_STBL = fourcc("stbl")
+        private val BOX_STSD = fourcc("stsd")
+        private val HANDLER_SOUN = fourcc("soun")
+        private val HANDLER_VIDE = fourcc("vide")
     }
 
     private class TopLevelBox(
