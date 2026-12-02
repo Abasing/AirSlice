@@ -88,7 +88,7 @@
     <string name="keep_screen_on_title">إبقاء الشاشة قيد التشغيل</string>
     <string name="keep_screen_on_desc">منع الشاشة من الإيقاف أثناء تشغيل الخادم</string>
 
-    <string name="developer_title">تصميم وتطوير</string>
+    <string name="developer_title">نسخة معدلة من</string>
     <string name="github_title">المستودع الرسمي (GitHub)</string>
 
     <string name="theme_dialog_title">اختر مظهر التطبيق</string>

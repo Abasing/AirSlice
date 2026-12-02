@@ -530,7 +530,7 @@ fun SettingsScreen(
                         .fillMaxWidth()
                         .clickable {
                             try {
-                                uriHandler.openUri("https://github.com/EngAnasMuhammad/AirSlice")
+                                uriHandler.openUri("https://github.com/Abasing/AirSlice")
                             } catch (_: Exception) {
                                 // Fallback
                             }

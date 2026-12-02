@@ -92,10 +92,10 @@
     <string name="keep_screen_on_title">Keep Screen On</string>
     <string name="keep_screen_on_desc">Prevent screen sleep while server is running</string>
 
-    <string name="developer_title">Designed &amp; Developed by</string>
-    <string name="developer_name" translatable="false">Anas Muhammad</string>
+    <string name="developer_title">Forked from</string>
+    <string name="developer_name" translatable="false">EngAnasMuhammad/AirSlice</string>
     <string name="github_title">GitHub Repository</string>
-    <string name="github_url_display" translatable="false">github.com/EngAnasMuhammad/AirSlice</string>
+    <string name="github_url_display" translatable="false">github.com/Abasing/AirSlice</string>
 
     <string name="theme_dialog_title">Choose App Theme</string>
     <string name="language_dialog_title">Choose App Language</string>
