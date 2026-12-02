@@ -7,6 +7,8 @@
             hotspotTurbo: '⚡ Hotspot Turbo',
             usbTethering: '🔌 USB Tethering',
             checking: '📶 Checking...',
+            subtitleTrackLabel: 'Subtitle Track',
+            audioTrackLabel: 'Audio Track',
             upload: '📤 Upload',
             downloadFolder: '📦 Download Folder',
             downloadFolderTooltip: 'Download current folder as a compressed ZIP file',
@@ -112,6 +114,8 @@
             hotspotTurbo: '⚡ نقطة اتصال سريعة',
             usbTethering: '🔌 مشاركة عبر USB',
             checking: '📶 جارٍ الفحص...',
+            subtitleTrackLabel: 'مسار الترجمة',
+            audioTrackLabel: 'مسار الصوت',
             upload: '📤 رفع',
             downloadFolder: '📦 تحميل المجلد',
             downloadFolderTooltip: 'تحميل المجلد الحالي كملف مضغوط ZIP',
@@ -896,17 +900,125 @@
         }
     }
 
+    // ==============================
+    // ArtPlayer (MX-style) video engine
+    // ==============================
+
+    let artPlayerInstance = null;
+
+    function destroyArtPlayer() {
+        if (artPlayerInstance) {
+            try {
+                artPlayerInstance.destroy(false);
+            } catch (err) {
+                console.log('ArtPlayer destroy failed:', err);
+            }
+            artPlayerInstance = null;
+        }
+    }
+
+    // Sidecar subtitles (SRT/VTT) sharing the video's base name in the same folder
+    function findSidecarSubtitles(videoItem) {
+        const baseName = videoItem.name.replace(/\.[^.]+$/, '');
+        if (!baseName) return [];
+        return currentFolderItems
+            .filter(f => !f.isDirectory && /\.(srt|vtt)$/i.test(f.name) && f.name.replace(/\.[^.]+$/, '') === baseName)
+            .map(f => ({
+                url: `/api/view?path=${encodeURIComponent(f.path)}`,
+                name: f.name,
+                type: f.name.toLowerCase().endsWith('.srt') ? 'srt' : 'vtt'
+            }));
+    }
+
+    function buildArtPlayer(container, streamUrl, videoItem) {
+        if (typeof Artplayer === 'undefined') {
+            console.log('ArtPlayer library unavailable, falling back to native player');
+            return null;
+        }
+
+        const subtitles = findSidecarSubtitles(videoItem);
+
+        const options = {
+            container: container,
+            url: streamUrl,
+            title: videoItem.name,
+            volume: 0.7,
+            autoplay: true,
+            pip: true,
+            screenshot: true,
+            setting: true,
+            flip: true,
+            playbackRate: true,
+            aspectRatio: true,
+            fullscreen: true,
+            fullscreenWeb: true,
+            miniProgressBar: true,
+            mutex: true,
+            backdrop: true,
+            hotkey: true,
+            moreVideoAttr: {
+                playsInline: true
+            },
+            settings: []
+        };
+
+        if (subtitles.length > 0) {
+            options.subtitle = {
+                url: subtitles[0].url,
+                type: subtitles[0].type
+            };
+            if (subtitles.length > 1) {
+                options.settings.push({
+                    html: t.subtitleTrackLabel,
+                    selector: subtitles.map((s, i) => ({
+                        html: s.name,
+                        url: s.url,
+                        type: s.type,
+                        default: i === 0
+                    })),
+                    onSelect(item) {
+                        artPlayerInstance.subtitle = item;
+                        return item.html;
+                    }
+                });
+            }
+        }
+
+        const player = new Artplayer(options);
+
+        // Audio track switching only when the browser actually exposes multiple tracks
+        player.on('ready', () => {
+            try {
+                const media = player.video;
+                const tracks = media.audioTracks ? Array.from(media.audioTracks) : [];
+                if (tracks.length > 1) {
+                    player.setting.add({
+                        html: t.audioTrackLabel,
+                        selector: tracks.map((track, i) => ({
+                            html: track.label || `${i + 1}`,
+                            trackIndex: i,
+                            default: track.enabled
+                        })),
+                        onSelect(item) {
+                            tracks.forEach((track, i) => { track.enabled = i === item.trackIndex; });
+                            return item.html;
+                        }
+                    });
+                }
+            } catch (err) {
+                console.log('Audio track detection unsupported:', err);
+            }
+        });
+
+        return player;
+    }
+
     function resetMediaPlayers() {
-        const videoPlayer = document.getElementById('lb-video-player');
         const audioPlayer = document.getElementById('lb-audio-player');
         const imagePlayer = document.getElementById('lb-image-player');
         const graphicThumb = document.getElementById('lb-graphic-thumb');
 
-        if (videoPlayer) {
-            videoPlayer.pause();
-            videoPlayer.removeAttribute('src');
-            videoPlayer.load();
-        }
+        destroyArtPlayer();
 
         if (audioPlayer) {
             audioPlayer.pause();
@@ -960,7 +1072,7 @@
         const theaterLayout = document.getElementById('lb-theater-layout');
         const splitLayout = document.getElementById('lb-split-layout');
 
-        const videoPlayer = document.getElementById('lb-video-player');
+        const artContainer = document.getElementById('lb-artplayer-container');
         const imagePlayer = document.getElementById('lb-image-player');
 
         const metaName = document.getElementById('lb-meta-name');
@@ -1022,17 +1134,19 @@
 
         // Layout Selection
         if (item.isMediaVideo) {
-            // Case A: Video Theater Layout
+            // Case A: Video Theater Layout with MX-style controls (ArtPlayer)
             theaterLayout.classList.remove('hidden');
             splitLayout.classList.add('hidden');
 
             if (lbBtnDownload) lbBtnDownload.classList.remove('hidden');
 
-            videoPlayer.classList.remove('hidden');
+            if (artContainer) artContainer.classList.remove('hidden');
             imagePlayer.classList.add('hidden');
 
-            videoPlayer.src = videoStreamUrl;
-            videoPlayer.play().catch(e => console.log('Autoplay deferred:', e));
+            artPlayerInstance = buildArtPlayer(artContainer, videoStreamUrl, item);
+            if (!artPlayerInstance) {
+                console.log('ArtPlayer unavailable; video cannot be played inline');
+            }
 
         } else if (item.isMediaImage) {
             // Case B: Image Theater Layout with Next / Previous Image Navigation
@@ -1042,7 +1156,7 @@
             if (lbBtnDownload) lbBtnDownload.classList.remove('hidden');
 
             imagePlayer.classList.remove('hidden');
-            videoPlayer.classList.add('hidden');
+            if (artContainer) artContainer.classList.add('hidden');
 
             imagePlayer.src = inlineViewUrl;
 

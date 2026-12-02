@@ -119,9 +119,7 @@
                         <!-- Next / Previous Image Navigation Overlay Buttons -->
                         <button id="lb-btn-prev-img" class="btn-img-nav btn-img-prev hidden" title="Previous Image (Left Arrow)">◀</button>
 
-                        <video id="lb-video-player" controls autoplay playsinline class="media-element hidden" preload="metadata">
-                            Your browser does not support HTML5 video streaming.
-                        </video>
+                        <div id="lb-artplayer-container" class="artplayer-container hidden"></div>
                         <img id="lb-image-player" src="" alt="Full preview" class="media-element hidden">
 
                         <button id="lb-btn-next-img" class="btn-img-nav btn-img-next hidden" title="Next Image (Right Arrow)">▶</button>
@@ -324,6 +322,7 @@
         </div>
     </div>
 
-    <script src="/app.js?v=960"></script>
+    <script src="/vendor/artplayer.js"></script>
+    <script src="/app.js?v=961"></script>
 </body>
 </html>

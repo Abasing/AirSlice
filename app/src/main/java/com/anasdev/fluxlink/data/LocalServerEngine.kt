@@ -249,6 +249,17 @@ class LocalServerEngine @Inject constructor(
                     return
                 }
 
+                // Vendored third-party web libraries (ArtPlayer, MIT)
+                "/vendor/artplayer.js" -> {
+                    val libBytes = readAssetFile("web/vendor/artplayer.js")
+                    if (libBytes != null) {
+                        sendCompressibleBytesResponse(outputStream, libBytes, "application/javascript", acceptEncoding, cacheControl = "public, max-age=604800")
+                    } else {
+                        send404Response(outputStream, "Asset artplayer.js missing")
+                    }
+                    return
+                }
+
                 // Public Server Info Endpoint (Active Connection Mode, Device Model, PIN Auth & Active App Language)
                 "/api/server-info" -> {
                     val netState = networkInfoProvider.getNetworkState()
