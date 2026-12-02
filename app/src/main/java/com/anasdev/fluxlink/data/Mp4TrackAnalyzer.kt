@@ -267,8 +267,10 @@ class Mp4TrackAnalyzer @Inject constructor() {
         val children = walkChildren(moovBytes, moov.payloadStart, moov.end)
 
         val audioTraks = children.filter { it.type == BOX_TRAK && trakHandler(moovBytes, it) == HANDLER_SOUN }
-        val target = audioTraks.firstOrNull { readTkhdTrackId(moovBytes, it) == targetTrackId }
-            ?: return null
+        val target = audioTraks.firstOrNull { trak ->
+            val tkhd = walkChildren(moovBytes, trak.payloadStart, trak.end).firstOrNull { it.type == BOX_TKHD }
+            tkhd != null && readTkhdTrackId(moovBytes, tkhd) == targetTrackId
+        } ?: return null
         if (target === audioTraks.firstOrNull()) return null // already the default track
 
         val reordered = mutableListOf<Box>()
