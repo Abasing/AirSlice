@@ -1,0 +1,104 @@
+name: AirSlice Development Build
+
+# Every push to develop cuts the next numbered development build:
+#
+#   1. compute N from the existing dev-N tag ledger;
+#   2. run the unit test suite (a failure stops everything);
+#   3. build a debug APK from the exact pushed tree;
+#   4. tag dev-N (lightweight) on that commit;
+#   5. publish AirSlice-v<versionName>-dev.N-debug.apk as a PRERELEASE with
+#      auto-generated notes covering the commits since the previous tag.
+#
+# Development builds are distinct from formal releases: they are debug
+# builds, always published as prereleases, and never cut from main. A
+# build or test failure pushes no tag and publishes no release, so the
+# next run reuses the same number. Pushes carrying [skip ci] postpone
+# their build to the next push.
+
+on:
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+concurrency:
+  group: dev-build-develop
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  dev-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout develop
+        uses: actions/checkout@v4
+        with:
+          ref: develop
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      - name: Setup Gradle & Build Cache
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: wrapper
+
+      - name: Compute next development build number
+        id: build-number
+        run: |
+          git fetch --tags --force
+          LAST_TAG=$(git tag --list 'dev-*' --sort=-v:refname | head -1)
+          LAST_N=${LAST_TAG#dev-}
+          NEXT_N=$(( ${LAST_N:-0} + 1 ))
+          VERSION=$(grep -oP 'versionName = "\K[0-9.]+' app/build.gradle.kts)
+          echo "next=dev-${NEXT_N}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "artifact=AirSlice-v${VERSION}-dev.${NEXT_N}-debug.apk" >> "$GITHUB_OUTPUT"
+          echo "Development build dev-${NEXT_N} for versionName ${VERSION}"
+
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Upload test results on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-results-dev-${{ steps.build-number.outputs.next }}
+          path: app/build/reports/tests/testDebugUnitTest/
+          retention-days: 14
+
+      - name: Build debug APK
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Rename APK artifact
+        run: |
+          mkdir -p dev_outputs
+          cp app/build/outputs/apk/debug/app-debug.apk "dev_outputs/${{ steps.build-number.outputs.artifact }}"
+
+      - name: Tag development build
+        run: |
+          git config user.name "Abasing"
+          git config user.email "zaminpro2.0@gmail.com"
+          git tag "${{ steps.build-number.outputs.next }}"
+          git push origin "${{ steps.build-number.outputs.next }}"
+
+      - name: Publish development build as prerelease
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.build-number.outputs.next }}
+          name: Development Build ${{ steps.build-number.outputs.next }} (v${{ steps.build-number.outputs.version }})
+          draft: false
+          prerelease: true
+          generate_release_notes: true
+          files: dev_outputs/${{ steps.build-number.outputs.artifact }}
+          body: |
+            Automated development build ${{ steps.build-number.outputs.next }} of commit ${{ github.sha }}.
+
+            This is an unsigned debug APK for testing the latest development state on develop. Development builds are not stable releases.
