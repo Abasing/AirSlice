@@ -23,7 +23,7 @@ fn main() {
     if let Err(err) = eframe::run_native(
         "AirSlice",
         options,
-        Box::new(|cc| Box::new(app::AirSliceApp::new(cc))),
+        Box::new(|cc| Ok(Box::new(app::AirSliceApp::new(cc)) as Box<dyn eframe::App>)),
     ) {
         eprintln!("AirSlice failed to start: {err}");
         std::process::exit(1);
