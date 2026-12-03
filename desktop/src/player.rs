@@ -85,9 +85,10 @@ impl MpvPlayer {
             let status_thread = Arc::clone(&status);
             let stop_writer = Arc::clone(&stop_flag);
             let stop_reader = Arc::clone(&stop_flag);
+            let pipe_path_writer = pipe_path.clone();
 
             let writer = std::thread::spawn(move || {
-                run_ipc_writer(&pipe_path, rx, stop_writer);
+                run_ipc_writer(&pipe_path_writer, rx, stop_writer);
             });
             let reader = std::thread::spawn(move || {
                 run_ipc_reader(&pipe_path, status_thread, stop_reader);

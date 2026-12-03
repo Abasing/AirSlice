@@ -5,6 +5,7 @@
 use crate::api::{parse_ndjson_line, AirSliceClient, FileItem, FolderHeader, NdjsonRecord, ServerInfo, StorageInfo};
 use crate::player::{resolve_mpv_exe, MpvPlayer, MpvStatus};
 use eframe::egui;
+use std::io::BufRead;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -147,10 +148,10 @@ impl AirSliceApp {
                 Ok(info)
             });
             if let Ok(mut state) = shared.lock() {
-                match outcome {
+                match &outcome {
                     Ok(info) => {
                         state.client = Some(client);
-                        state.server_info = Some(info);
+                        state.server_info = Some(info.clone());
                         state.screen = Screen::Browse;
                         state.connect_error = None;
                         state.current_path = None;
@@ -161,7 +162,7 @@ impl AirSliceApp {
                         state.storage = None;
                     }
                     Err(err) => {
-                        state.connect_error = Some(err);
+                        state.connect_error = Some(err.clone());
                     }
                 }
                 state.connecting = false;
@@ -447,8 +448,8 @@ fn configure_theme(ctx: &egui::Context) {
     style.visuals.extreme_bg_color = egui::Color32::from_rgb(10, 10, 13);
     style.visuals.faint_bg_color = egui::Color32::from_rgb(24, 24, 30);
     style.visuals.selection.bg_fill = ACCENT.linear_multiply(0.35);
-    style.visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, TEXT_MAIN);
-    style.visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.2, TEXT_MAIN);
+    style.visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0_f32, TEXT_MAIN);
+    style.visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.2_f32, TEXT_MAIN);
     for widget in [
         &mut style.visuals.widgets.inactive,
         &mut style.visuals.widgets.hovered,
@@ -737,10 +738,10 @@ impl AirSliceApp {
                             .strong(),
                     );
                     ui.label(
-                        egui::RichText::new(title)
-                            .size(13.0)
-                            .color(TEXT_MAIN)
-                            .truncate(),
+                        egui::Label::new(
+                            egui::RichText::new(title).size(13.0).color(TEXT_MAIN),
+                        )
+                        .truncate(),
                     );
                     if status.duration > 0.0 {
                         ui.add(

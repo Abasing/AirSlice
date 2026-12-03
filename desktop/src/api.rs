@@ -12,9 +12,12 @@
 // All authenticated routes require the session cookie when PIN auth is enabled.
 
 use serde::Deserialize;
-use std::io::BufRead;
+use std::io::{BufRead, BufReader, Read};
 use std::sync::Mutex;
 use std::time::Duration;
+
+/// Concrete reader type callers iterate for NDJSON lines.
+pub type NdjsonReader = BufReader<Box<dyn Read + Send + Sync>>;
 
 #[derive(Clone, Debug, Deserialize, Default)]
 #[serde(default)]
@@ -151,7 +154,7 @@ impl AirSliceClient {
     pub fn server_info(&self) -> Result<ServerInfo, String> {
         let res = self
             .agent
-            .get(format!("{}/api/server-info", self.base_url))
+            .get(&format!("{}/api/server-info", self.base_url))
             .timeout(Duration::from_secs(15))
             .call()
             .map_err(ureq_error_text)?;
@@ -163,7 +166,7 @@ impl AirSliceClient {
     pub fn login(&self, pin: &str) -> Result<(), String> {
         let res = self
             .agent
-            .post(format!("{}/api/login", self.base_url))
+            .post(&format!("{}/api/login", self.base_url))
             .set("Content-Type", "application/x-www-form-urlencoded")
             .timeout(Duration::from_secs(15))
             .send_string(&format!("pin={}", urlencoding_escape(pin)))
@@ -184,7 +187,7 @@ impl AirSliceClient {
     pub fn storage(&self) -> Result<StorageInfo, String> {
         let req = self.apply_cookie(
             self.agent
-                .get(format!("{}/api/storage", self.base_url))
+                .get(&format!("{}/api/storage", self.base_url))
                 .timeout(Duration::from_secs(15)),
         );
         let res = req.call().map_err(ureq_error_text)?;
@@ -192,14 +195,14 @@ impl AirSliceClient {
             .map_err(|e| format!("Bad storage response: {e}"))
     }
 
-    fn get_reader(&self, url: &str) -> Result<Box<dyn BufRead + Send>, String> {
+    fn get_reader(&self, url: &str) -> Result<NdjsonReader, String> {
         let req = self.apply_cookie(self.agent.get(url));
         let res = req.call().map_err(ureq_error_text)?;
-        Ok(res.into_reader())
+        Ok(BufReader::new(res.into_reader()))
     }
 
     /// Full folder listing; caller drains the NDJSON reader line by line.
-    pub fn files_reader(&self, path: Option<&str>) -> Result<Box<dyn BufRead + Send>, String> {
+    pub fn files_reader(&self, path: Option<&str>) -> Result<NdjsonReader, String> {
         let url = match path {
             Some(p) if !p.is_empty() => format!(
                 "{}/api/files?path={}",
@@ -217,7 +220,7 @@ impl AirSliceClient {
         query: Option<&str>,
         media_type: Option<&str>,
         from_path: Option<&str>,
-    ) -> Result<Box<dyn BufRead + Send>, String> {
+    ) -> Result<NdjsonReader, String> {
         let mut url = format!("{}/api/search?", self.base_url);
         if let Some(q) = query {
             if !q.trim().is_empty() {
