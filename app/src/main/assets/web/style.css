@@ -207,7 +207,53 @@ button {
     align-items: center;
     gap: 10px;
     min-width: 0;
+    flex: 1 1 auto;
+    max-width: 480px;
+    margin-left: auto;
 }
+
+/* Spotlight keyboard hint (desktop only, like the macOS capsule) */
+.search-kbd {
+    position: absolute;
+    inset-inline-end: 12px;
+    padding: 2px 6px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 0.5px solid rgba(255, 255, 255, 0.1);
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--text-2);
+    pointer-events: none;
+    font-family: inherit;
+}
+
+.search-input {
+    padding-inline-end: 44px;
+}
+
+@media (max-width: 767px) {
+    .search-kbd { display: none; }
+}
+
+/* Round pairing / lock button in the header (prototype top-right) */
+.btn-pairing {
+    width: 36px;
+    height: 36px;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    border: 0.5px solid var(--hairline);
+    background: var(--surface-1);
+    color: var(--text-2);
+    cursor: pointer;
+    transition: all 0.24s var(--ease-spring);
+}
+
+.btn-pairing svg { width: 16px; height: 16px; }
+.btn-pairing:hover { background: var(--surface-2); color: var(--text-1); }
+.btn-pairing:active { transform: scale(0.92); }
 
 /* ==========================================================================
    Buttons — iOS pill system (44px touch targets)
@@ -426,8 +472,10 @@ button {
 }
 
 .btn-nav-back {
-    width: 44px;
+    min-width: 44px;
     height: 36px;
+    padding: 0 14px 0 10px;
+    gap: 5px;
     flex-shrink: 0;
     display: inline-flex;
     align-items: center;
@@ -436,11 +484,13 @@ button {
     border: 0.5px solid var(--hairline);
     background: rgba(28, 28, 30, 0.85);
     color: var(--text-1);
+    font-size: 12.5px;
+    font-weight: 600;
     cursor: pointer;
     transition: all 0.24s var(--ease-spring);
 }
 
-.btn-nav-back svg { width: 15px; height: 15px; }
+.btn-nav-back svg { width: 14px; height: 14px; }
 .btn-nav-back:hover { background: var(--surface-2); }
 .btn-nav-back:active { transform: scale(0.92); }
 
@@ -587,8 +637,8 @@ button {
 .filter-pills::-webkit-scrollbar { display: none; }
 
 .filter-pill {
-    padding: 7px 15px;
-    min-height: 34px;
+    padding: 5px 14px;
+    min-height: 28px;
     border-radius: 999px;
     border: 0.5px solid var(--hairline);
     background: rgba(28, 28, 30, 0.85);
@@ -772,7 +822,7 @@ button {
     background: var(--surface-1);
     border: 0.5px solid var(--hairline);
     border-radius: var(--radius-card);
-    padding: 10px;
+    padding: 0;
     cursor: pointer;
     overflow: hidden;
     min-width: 0;
@@ -799,12 +849,14 @@ button {
     opacity: 0.55;
 }
 
-/* Thumbnail / icon stage — locked 16:9 */
+/* Thumbnail / icon stage — locked 16:9, flush to the card edges like the
+   Apple HIG prototype; icon tiles get the #252529 -> #161618 gradient. */
 .thumb-wrapper {
+    position: relative;
     width: 100%;
     aspect-ratio: 16 / 9;
-    background: #08080A;
-    border-radius: 11px;
+    background: linear-gradient(180deg, #26262A 0%, #151517 100%);
+    border-radius: calc(var(--radius-card) - 0.5px) calc(var(--radius-card) - 0.5px) 0 0;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -812,10 +864,19 @@ button {
     flex-shrink: 0;
 }
 
+/* Cinematic bottom gradient over real thumbnails */
+.thumb-wrapper:has(img.thumb-img)::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(to top, rgba(0, 0, 0, 0.72), rgba(0, 0, 0, 0) 45%, rgba(0, 0, 0, 0.18));
+    pointer-events: none;
+}
+
 .thumb-img {
     width: 100%;
     height: 100%;
-    object-fit: contain;
+    object-fit: cover;
     transition: transform 0.3s var(--ease-spring);
 }
 
@@ -825,24 +886,42 @@ button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    width: 64px;
+    height: 64px;
+    border-radius: 19px;
+    background: rgba(255, 255, 255, 0.07);
+    border: 0.5px solid rgba(255, 255, 255, 0.12);
 }
 
 .icon-large svg {
-    width: 44px;
-    height: 44px;
-    stroke-width: 1.4;
+    width: 30px;
+    height: 30px;
+    stroke-width: 1.7;
+    color: rgba(255, 255, 255, 0.92);
 }
 
-.icon-folder svg { color: var(--blue); }
-.icon-video svg { color: #BF5AF2; }
-.icon-image svg { color: var(--green); }
-.icon-audio svg { color: var(--red); }
-.icon-pdf svg { color: var(--red); }
-.icon-archive svg { color: var(--amber); }
-.icon-apk svg { color: var(--text-2); }
-.icon-text svg { color: var(--text-2); }
-.icon-code svg { color: var(--green); }
-.icon-file svg { color: var(--text-2); }
+/* Folders break the chip system: one big filled blue glyph, like the prototype */
+.icon-large.icon-folder {
+    width: auto;
+    height: auto;
+    background: none;
+    border: none;
+}
+
+.icon-folder svg {
+    width: 54px;
+    height: 54px;
+    fill: var(--blue);
+    stroke: none;
+    color: var(--blue);
+    filter: drop-shadow(0 6px 14px rgba(10, 132, 255, 0.28));
+}
+
+.icon-video { background: rgba(191, 90, 242, 0.16); border-color: rgba(191, 90, 242, 0.28); }
+.icon-image { background: rgba(48, 209, 88, 0.14); border-color: rgba(48, 209, 88, 0.26); }
+.icon-audio { background: rgba(10, 132, 255, 0.16); border-color: rgba(10, 132, 255, 0.3); }
+.icon-pdf { background: rgba(255, 69, 58, 0.15); border-color: rgba(255, 69, 58, 0.28); }
+.icon-archive { background: rgba(255, 159, 10, 0.14); border-color: rgba(255, 159, 10, 0.26); }
 
 .item-title {
     margin-top: 10px;
@@ -913,8 +992,8 @@ button {
     appearance: none;
     -webkit-appearance: none;
     position: absolute;
-    top: 16px;
-    inset-inline-end: 16px;
+    top: 12px;
+    inset-inline-end: 12px;
     width: 22px;
     height: 22px;
     margin: 0;
@@ -2172,12 +2251,12 @@ button {
     border: none;
     background: transparent;
     color: var(--text-2);
-    font-size: 11.5px;
-    font-weight: 600;
-    padding: 6px 12px;
+    font-size: 11px;
+    font-weight: 500;
+    padding: 5px 11px;
     border-radius: 999px;
     cursor: pointer;
-    min-height: 32px;
+    min-height: 28px;
     transition: background 0.2s ease, color 0.2s ease;
 }
 
@@ -2186,6 +2265,7 @@ button {
 .sort-seg.active {
     background: var(--surface-3);
     color: var(--text-1);
+    font-weight: 600;
 }
 
 .sort-dir {

@@ -19,6 +19,8 @@
             permLimitedTitle: 'Phone storage access is limited',
             permLimitedBody: 'Open AirSlice on the phone and allow All Files Access — until then only media files the phone has indexed appear here. This view recovers by itself once access is granted, just tap Refresh.',
             parentFolder: 'Parent Folder',
+            todayLabel: 'Today',
+            yesterdayLabel: 'Yesterday',
             directory: 'Directory',
             folder: 'Folder',
             emptyFolder: 'This folder is empty',
@@ -155,6 +157,8 @@
             permLimitedTitle: 'وصول التخزين محدود',
             permLimitedBody: 'افتح AirSlice على الهاتف واسمح بالوصول إلى جميع الملفات — حتى ذلك الحين تظهر هنا الملفات الوسائطية المفهرسة فقط. تستعيد هذه الشاشة نفسها تلقائيًا بعد منح الإذن، فقط اضغط تحديث.',
             parentFolder: 'المجلد السابق',
+            todayLabel: 'اليوم',
+            yesterdayLabel: 'أمس',
             directory: 'مجلد',
             folder: 'مجلد',
             emptyFolder: 'هذا المجلد فارغ',
@@ -443,6 +447,24 @@
         const pinInput = document.getElementById('pin-input');
         const btnZipCurrent = document.getElementById('btn-zip-current');
         const btnUploadFile = document.getElementById('btn-upload-file');
+
+        // Header lock button: opens the pairing sheet (prototype top-right button)
+        const btnPairing = document.getElementById('btn-pairing');
+        if (btnPairing) {
+            btnPairing.addEventListener('click', () => {
+                const loginModal = document.getElementById('login-modal');
+                if (loginModal) loginModal.classList.remove('hidden');
+            });
+        }
+
+        // Spotlight shortcut: Ctrl/Cmd+K focuses the filter capsule
+        document.addEventListener('keydown', (e) => {
+            if ((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K')) {
+                e.preventDefault();
+                const searchEl = document.getElementById('search-input');
+                if (searchEl) searchEl.focus();
+            }
+        });
         const filePicker = document.getElementById('file-picker');
         const searchInput = document.getElementById('search-input');
         const btnToggleSelectAll = document.getElementById('btn-toggle-select-all');
@@ -2869,6 +2891,21 @@
         return ext ? ext.slice(0, 5) : '';
     }
 
+    /** Relative date like the HIG prototype: Today, HH:MM / Yesterday / Nov 28, 2026 */
+    function friendlyDate(lastModified, fallback) {
+        const ms = Number(lastModified);
+        if (!ms || !isFinite(ms)) return fallback || '';
+        const d = new Date(ms);
+        const now = new Date();
+        const startOf = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+        const days = Math.round((startOf(now) - startOf(d)) / 86400000);
+        if (days === 0) {
+            return `${t.todayLabel}, ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+        }
+        if (days === 1) return t.yesterdayLabel;
+        return d.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
+    }
+
     function buildItemCard(item, context) {
         const card = document.createElement('div');
         const isSelected = selectedItemsMap.has(item.path);
@@ -2909,14 +2946,15 @@
             }
         }
 
-        // Dynamic Subtitle Based on Sort Selection
+        // Dynamic Subtitle Based on Sort Selection (relative dates like the HIG mock)
+        const whenText = friendlyDate(item.lastModified, item.formattedDate);
         let subtitleText = '';
-        if (currentSortBy === 'modified') {
-            subtitleText = item.isDirectory ? t.modifiedOn(item.formattedDate) : `${item.formattedSize} • ${t.modifiedOn(item.formattedDate)}`;
-        } else if (currentSortBy === 'size') {
-            subtitleText = item.isDirectory ? t.folder : `${item.formattedSize} • ${t.modifiedOn(item.formattedDate)}`;
+        if (item.isDirectory) {
+            subtitleText = currentSortBy === 'modified' ? t.modifiedOn(whenText) : t.folder;
+        } else if (currentSortBy === 'modified') {
+            subtitleText = `${item.formattedSize} • ${t.modifiedOn(whenText)}`;
         } else {
-            subtitleText = item.isDirectory ? t.folder : `${item.formattedSize} • ${t.modifiedOn(item.formattedDate)}`;
+            subtitleText = `${item.formattedSize} • ${whenText}`;
         }
 
         const downloadTitle = item.isDirectory ? t.downloadFolderTooltip : t.downloadFile;
@@ -3105,7 +3143,7 @@
 
     // Inline SVG icon set — stroke-based, inherits currentColor
     const ICON_SVGS = {
-        folder: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>',
+        folder: '<svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg>',
         video: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>',
         image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>',
         audio: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>',
