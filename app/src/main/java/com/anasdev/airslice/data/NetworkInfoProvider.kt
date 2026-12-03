@@ -245,24 +245,31 @@ class NetworkInfoProvider @Inject constructor(
         )
     }
 
-    fun observeNetworkState(): Flow<NetworkState> = callbackFlow {
+    /**
+     * Network observation for the running server. [activePort] is the port the
+     * server socket is actually bound to: reporting it verbatim keeps the server
+     * URL stable. Without it, findAvailablePort() sees our own listener on 8080
+     * and reports a phantom 8081 URL, which used to trigger bogus handovers that
+     * rotated pairing tokens and killed guest sockets mid-transfer.
+     */
+    fun observeNetworkState(activePort: Int? = null): Flow<NetworkState> = callbackFlow {
         // Send initial state
-        trySend(getNetworkState())
+        trySend(getNetworkState(activePort))
 
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                trySend(getNetworkState())
+                trySend(getNetworkState(activePort))
             }
 
             override fun onLost(network: Network) {
-                trySend(getNetworkState())
+                trySend(getNetworkState(activePort))
             }
 
             override fun onCapabilitiesChanged(
                 network: Network,
                 networkCapabilities: NetworkCapabilities
             ) {
-                trySend(getNetworkState())
+                trySend(getNetworkState(activePort))
             }
         }
 
@@ -271,7 +278,7 @@ class NetworkInfoProvider @Inject constructor(
         // Event-driven reactive response to client activity (immediate topbar mode update)
         val clientActivityJob = CoroutineScope(Dispatchers.IO).launch {
             hotspotClientTracker.clientActivityFlow.collect {
-                trySend(getNetworkState())
+                trySend(getNetworkState(activePort))
             }
         }
 
@@ -288,7 +295,7 @@ class NetworkInfoProvider @Inject constructor(
                 }
 
                 if (!hasActiveTransfer) {
-                    trySend(getNetworkState())
+                    trySend(getNetworkState(activePort))
                 }
             }
         }

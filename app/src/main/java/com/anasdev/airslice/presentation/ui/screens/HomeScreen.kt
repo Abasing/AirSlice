@@ -88,6 +88,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -134,6 +135,8 @@ import com.anasdev.airslice.presentation.ui.theme.Surface2
 import com.anasdev.airslice.presentation.ui.theme.Surface3
 import com.anasdev.airslice.presentation.ui.theme.TextSecondary
 import com.anasdev.airslice.presentation.ui.theme.TextTertiary
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 fun String.toAsciiDigits(): String = buildString(length) {
     for (ch in this@toAsciiDigits) {
@@ -178,6 +181,15 @@ fun HomeScreen(
 
     val isServerRunning = uiState.serverStatus == ServerStatus.RUNNING || uiState.serverStatus == ServerStatus.RECONNECTING
     val isNetworkAvailable = uiState.networkState.isConnected && (uiState.networkState.selectedIpAddress != null)
+    val scope = rememberCoroutineScope()
+
+    fun restartServer() {
+        viewModel.stopServer(context)
+        scope.launch {
+            delay(700)
+            viewModel.startServer(context)
+        }
+    }
 
     BackHandler(enabled = isServerRunning) {
         showExitConfirmDialog = true
@@ -523,6 +535,10 @@ fun HomeScreen(
                                     .verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
+                                if (!uiState.storageScanHealthy) {
+                                    StorageHealthBanner(onRestart = { restartServer() })
+                                }
+
                                 StreamHeroCard(
                                     uiState = uiState,
                                     onEndStream = { onToggleServer() },
@@ -565,6 +581,10 @@ fun HomeScreen(
                                 .verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
+                            if (!uiState.storageScanHealthy) {
+                                StorageHealthBanner(onRestart = { restartServer() })
+                            }
+
                             StreamHeroCard(
                                 uiState = uiState,
                                 onEndStream = { onToggleServer() },
@@ -593,6 +613,56 @@ fun HomeScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Amber warning shown while the server runs and the storage root probe still
+ * comes back empty: the All-Files-Access toggle is ON, but Android has not bound
+ * the grant to this process session. Guests would see empty folders until the
+ * server (or the whole app) restarts — this banner makes that failure state
+ * visible on the host instead of leaving the guest side silent.
+ */
+@Composable
+private fun StorageHealthBanner(onRestart: () -> Unit) {
+    val title = stringResource(id = R.string.storage_scan_unhealthy_title)
+    val body = stringResource(id = R.string.storage_scan_unhealthy_body)
+    val action = stringResource(id = R.string.restart_server_action)
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = Surface2,
+        border = androidx.compose.foundation.BorderStroke(1.dp, IosAmber.copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Filled.Warning,
+                    contentDescription = null,
+                    tint = IosAmber,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = title,
+                    color = IosAmber,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = body,
+                color = TextSecondary,
+                fontSize = 12.sp,
+                lineHeight = 17.sp
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            TextButton(onClick = onRestart) {
+                Text(text = action, color = IosAmber, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }

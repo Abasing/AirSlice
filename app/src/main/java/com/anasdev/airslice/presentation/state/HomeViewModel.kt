@@ -2,9 +2,11 @@ package com.anasdev.airslice.presentation.state
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.net.toUri
@@ -13,6 +15,7 @@ import androidx.lifecycle.viewModelScope
 import com.anasdev.airslice.data.AndroidClipboardBridge
 import com.anasdev.airslice.data.ClipboardReadResult
 import com.anasdev.airslice.data.ClipboardSessionStore
+import com.anasdev.airslice.data.FileManager
 import com.anasdev.airslice.data.LockManager
 import com.anasdev.airslice.data.QrCodeGenerator
 import com.anasdev.airslice.data.ThumbnailGenerator
@@ -27,6 +30,7 @@ import com.anasdev.airslice.domain.repository.ServerRepository
 import com.anasdev.airslice.domain.repository.SessionRepository
 import com.anasdev.airslice.domain.repository.SettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -52,6 +56,11 @@ data class HomeUiState(
     val isCpuLockHeld: Boolean = false,
     val isWifiLockHeld: Boolean = false,
     val hasStorageAccess: Boolean = false,
+    /** False when the OS reports the storage grant but an actual probe scan of the
+     *  storage root still comes back empty — the classic "permission not bound to
+     *  the running process" OEM quirk. The host then tells the user to restart
+     *  the server instead of letting guests stare at an empty folder. */
+    val storageScanHealthy: Boolean = true,
     val pinCode: String = "",
     val qrTargetUrl: String? = null,
     val qrCodeBitmap: android.graphics.Bitmap? = null,
@@ -68,6 +77,7 @@ data class HomeUiState(
 
 @HiltViewModel
 class HomeViewModel @Inject constructor(
+    @param:ApplicationContext private val appContext: Context,
     private val serverRepository: ServerRepository,
     private val networkRepository: NetworkRepository,
     private val sessionRepository: SessionRepository,
@@ -76,7 +86,8 @@ class HomeViewModel @Inject constructor(
     private val qrCodeGenerator: QrCodeGenerator,
     private val thumbnailGenerator: ThumbnailGenerator,
     private val clipboardSessionStore: ClipboardSessionStore,
-    private val clipboardBridge: AndroidClipboardBridge
+    private val clipboardBridge: AndroidClipboardBridge,
+    private val fileManager: FileManager
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HomeUiState())
@@ -260,7 +271,18 @@ class HomeViewModel @Inject constructor(
     }
 
     fun checkStoragePermission(): Boolean {
-        return Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            // Android 10 and below: scoped storage still applies to apps targeting
+            // API 29+, so the legacy runtime read permission is mandatory. Claiming
+            // "granted" here made the server start with zero read access, which is
+            // exactly the empty-folder trap.
+            ContextCompat.checkSelfPermission(
+                appContext,
+                android.Manifest.permission.READ_EXTERNAL_STORAGE
+            ) == PackageManager.PERMISSION_GRANTED
+        }
     }
 
     fun requestStorageAccess(context: Context) {
@@ -274,6 +296,12 @@ class HomeViewModel @Inject constructor(
                 val intent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
                 context.startActivity(intent)
             }
+        } else if (context is android.app.Activity) {
+            androidx.core.app.ActivityCompat.requestPermissions(
+                context,
+                arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE),
+                STORAGE_PERMISSION_REQUEST_CODE
+            )
         }
     }
 
@@ -286,6 +314,29 @@ class HomeViewModel @Inject constructor(
             hasStorageAccess = checkStoragePermission()
         )
         refreshCacheSize()
+        probeStorageScanHealth()
+    }
+
+    /**
+     * Live probe: the OS can report All-Files-Access while the actual FUSE scan
+     * of the storage root still returns nothing (the grant not being bound to the
+     * already-running process — a documented OEM quirk). Guests would then see an
+     * empty folder for hours. The host detects that state itself and tells the
+     * user to restart the server. Runs off the main thread: the probe performs a
+     * real directory scan.
+     */
+    private fun probeStorageScanHealthy() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val healthy = try {
+                // Anything listable (raw scan, MediaStore fallback or shared
+                // folders) means guests will see content. Zero items = the
+                // broken-permission state the banner must warn about.
+                fileManager.getDirectoryContent(null).totalItems > 0
+            } catch (_: Exception) {
+                false
+            }
+            _uiState.value = _uiState.value.copy(storageScanHealthy = healthy)
+        }
     }
 
     fun setPort(port: Int) {
@@ -318,5 +369,9 @@ class HomeViewModel @Inject constructor(
 
     fun stopServer(context: Context) {
         serverRepository.stopServer(context)
+    }
+
+    private companion object {
+        const val STORAGE_PERMISSION_REQUEST_CODE = 4201
     }
 }

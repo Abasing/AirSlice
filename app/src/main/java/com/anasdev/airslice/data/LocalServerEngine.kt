@@ -358,7 +358,17 @@ class LocalServerEngine @Inject constructor(
                     securityManager.isCookieAuthenticated(cookieHeader) &&
                     connectedSessionManager.isSessionValid(extractedToken, clientIp)
 
-            if (isAuthenticated) {
+            // Session registration only happens for REAL guest traffic: a valid
+            // session cookie, or the initial page load / server-info probe when
+            // the PIN is disabled (guest has no cookie yet at that point). Random
+            // LAN noise — SSDP/WS-Discovery/port scans against the open port —
+            // never completes a handshake and must not appear as phantom
+            // "rapidly connecting devices" in the host UI.
+            val hasValidCookie = extractedToken != null && securityManager.isCookieAuthenticated(cookieHeader)
+            val isPinlessBootTraffic = !isPinRequired &&
+                (rawPath == "/" || rawPath == "/index.html" || rawPath == "/api/server-info" ||
+                 rawPath == "/auth/check-approval")
+            if (isAuthenticated && (hasValidCookie || isPinlessBootTraffic)) {
                 val activeToken = if (!extractedToken.isNullOrBlank()) extractedToken else securityManager.sessionToken
                 connectedSessionManager.registerSession(activeToken, clientIp, userAgent)
             }

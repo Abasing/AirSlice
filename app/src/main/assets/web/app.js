@@ -18,6 +18,16 @@
             internalStorage: 'Internal Storage',
             permLimitedTitle: 'Phone storage access is limited',
             permLimitedBody: 'Open AirSlice on the phone and allow All Files Access — until then only media files the phone has indexed appear here. This view recovers by itself once access is granted, just tap Refresh.',
+            storageLockedTitle: 'Phone storage is locked',
+            storageLockedBody: 'AirSlice on the phone does not have All Files Access, so no folders can be listed. On the phone: open AirSlice → allow the storage permission (All Files Access) → stop the server and start it again, then refresh this page.',
+            scanBlockedTitle: 'The phone refused the folder scan',
+            scanBlockedBody: 'Storage permission is granted, but Android denied the actual scan (an OEM storage quirk that appears on some devices). On the phone: stop the AirSlice server and start it again, then refresh this page. If it persists, restart the phone once — the permission then binds properly.',
+            scopeInvalidTitle: 'Shared folders are gone',
+            scopeInvalidBody: 'The phone is sharing selected folders, but none of them can be read anymore (renamed, moved, or storage was remounted). Open AirSlice on the phone → Settings → Shared folders and re-pick them, then refresh this page.',
+            serverErrorTitle: 'The phone could not open this folder',
+            serverErrorBody: (status, detail) => `The phone answered with an error${detail ? `: ${detail}` : ` (HTTP ${status})`}. This is not a connection problem — tap Retry to try again.`,
+            retryNow: 'Retry',
+            streamTruncated: 'The folder listing was cut off mid-transfer — refreshing automatically…',
             parentFolder: 'Parent Folder',
             todayLabel: 'Today',
             yesterdayLabel: 'Yesterday',
@@ -156,6 +166,16 @@
             internalStorage: 'وحدة التخزين الداخلية',
             permLimitedTitle: 'وصول التخزين محدود',
             permLimitedBody: 'افتح AirSlice على الهاتف واسمح بالوصول إلى جميع الملفات — حتى ذلك الحين تظهر هنا الملفات الوسائطية المفهرسة فقط. تستعيد هذه الشاشة نفسها تلقائيًا بعد منح الإذن، فقط اضغط تحديث.',
+            storageLockedTitle: 'ذاكرة الهاتف مقفلة',
+            storageLockedBody: 'لا يملك تطبيق AirSlice على الهاتف إذن الوصول إلى جميع الملفات، لذلك لا يمكن عرض أي مجلدات. على الهاتف: افتح AirSlice → اسمح بإذن التخزين (الوصول إلى جميع الملفات) → أوقف الخادم وشغّله من جديد، ثم حدّث هذه الصفحة.',
+            scanBlockedTitle: 'رفض الهاتف قراءة المجلدات',
+            scanBlockedBody: 'إذن التخزين ممنوح، لكن أندرويد رفض عملية المسح الفعلية (مشكلة معروفة في بعض هواتف الشركات المصنّعة). على الهاتف: أوقف خادم AirSlice وشغّله من جديد، ثم حدّث هذه الصفحة. إذا استمرت المشكلة أعد تشغيل الهاتف مرة واحدة حتى يثبت الإذن بشكل صحيح.',
+            scopeInvalidTitle: 'المجلدات المشتركة لم تعد متوفرة',
+            scopeInvalidBody: 'الهاتف يشارك مجلدات محددة، لكن لم يعد بإمكانه قراءة أيٍّ منها (أعيدت تسميتها أو نُقلت أو أعيد تحميل الذاكرة). افتح AirSlice على الهاتف → الإعدادات → المجلدات المشتركة وأعد اختيارها، ثم حدّث هذه الصفحة.',
+            serverErrorTitle: 'لم يتمكن الهاتف من فتح هذا المجلد',
+            serverErrorBody: (status, detail) => `أجاب الهاتف بخطأ${detail ? `: ${detail}` : ` (HTTP ${status})`}. هذه ليست مشكلة اتصال — اضغط إعادة المحاولة للمحاول مجددًا.`,
+            retryNow: 'إعادة المحاولة',
+            streamTruncated: 'انقطع عرض المجلدات أثناء النقل — سيتم التحديث تلقائيًا…',
             parentFolder: 'المجلد السابق',
             todayLabel: 'اليوم',
             yesterdayLabel: 'أمس',
@@ -898,6 +918,8 @@
         });
     }
 
+    let serverRequirePin = true;
+
     async function loadServerInfo() {
         const connBadge = document.getElementById('conn-badge');
 
@@ -905,6 +927,7 @@
             const res = await fetch('/api/server-info');
             if (res.ok) {
                 const data = await res.json();
+                serverRequirePin = !!data.requirePin;
 
                 // Apply language and text direction from server/app preference
                 if (data.language) {
@@ -1894,8 +1917,28 @@
         });
     }
 
+    /**
+     * PIN-less pairing handshake: when the host disabled the PIN requirement the
+     * server still expects every guest to carry the session cookie, so we grab
+     * one once at boot. This keeps the host's connected-device list accurate
+     * (one stable session per browser instead of an entry per request) and lets
+     * the server ignore random LAN probes that never complete the handshake.
+     * With the PIN enabled the endpoint answers without a cookie and we simply
+     * fall through to the normal pairing sheet.
+     */
+    async function ensureGuestSession() {
+        if (!serverRequirePin) {
+            try {
+                await fetch('/auth/check-approval', { cache: 'no-store' });
+            } catch (err) {
+                console.log('Guest handshake skipped:', err);
+            }
+        }
+    }
+
     async function loadInitialData() {
         await loadServerInfo();
+        await ensureGuestSession();
         await loadStorageStats();
         // Check if browser was loaded or refreshed with a specific ?dir= URL
         const urlParams = new URLSearchParams(window.location.search);
@@ -1941,11 +1984,16 @@
         }
     }
 
-    /** Reads a newline-delimited JSON body, invoking handlers as records arrive. */
+    /** Reads a newline-delimited JSON body, invoking handlers as records arrive.
+     *  A stream that ends without its final {done:true} record — the classic
+     *  USB-tether truncation — now throws instead of silently looking empty. */
     async function consumeNdjsonStream(response, handlers) {
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
+        let sawHeader = false;
+        let sawDone = false;
+        let parseErrors = 0;
 
         while (true) {
             const { done, value } = await reader.read();
@@ -1962,13 +2010,31 @@
                 try {
                     record = JSON.parse(line);
                 } catch (err) {
+                    parseErrors++;
+                    console.warn('Dropping malformed stream line:', line.slice(0, 120));
                     continue;
                 }
 
-                if (record.header) handlers.onHeader(record);
-                else if (record.done) handlers.onDone(record);
+                if (record.header) {
+                    sawHeader = true;
+                    handlers.onHeader(record);
+                }
+                else if (record.done) {
+                    sawDone = true;
+                    handlers.onDone(record);
+                }
                 else handlers.onItem(record);
             }
+        }
+
+        if (!sawHeader || !sawDone) {
+            const err = new Error(sawHeader ? t.streamTruncated : 'Listing stream never started');
+            err.truncated = true;
+            err.parseErrors = parseErrors;
+            throw err;
+        }
+        if (parseErrors > 0) {
+            console.warn(`Folder stream carried ${parseErrors} malformed line(s)`);
         }
     }
 
@@ -2015,7 +2081,21 @@
                 if (modal) modal.classList.remove('hidden');
                 return;
             }
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            if (!res.ok) {
+                // Surface the server's actual error text — a boundary rejection or
+                // internal failure must never masquerade as an empty folder.
+                let detail = '';
+                try {
+                    const body = await res.json();
+                    detail = body && body.error ? body.error : '';
+                } catch (_) { /* body was not JSON */ }
+                if (grid) {
+                    grid.innerHTML = folderProblemCardHtml(res.status, detail);
+                    wireRetryButton(targetPath, pushHistory);
+                }
+                if (itemCount) itemCount.innerText = t.itemsBadge(0);
+                return;
+            }
 
             if (modal) modal.classList.add('hidden');
             folderRetryAttempt = 0;
@@ -2060,6 +2140,19 @@
 
         } catch (err) {
             if (err.name === 'AbortError') return;
+
+            if (err.truncated) {
+                // The phone IS reachable but the listing stream died halfway — a
+                // transfer glitch, not an outage. Retry quietly without tripping
+                // the offline banner machinery, keeping whatever is on screen
+                // (cached paint or the truncation notice) until the retry lands.
+                if (grid && !cached) {
+                    grid.innerHTML = `<div class="loading-spinner">${t.streamTruncated}</div>`;
+                }
+                scheduleFolderRetry(targetPath, pushHistory, !!grid);
+                return;
+            }
+
             noteFetchFailure();
             if (!cached) {
                 // Offline fallback: paint the last known content of this folder
@@ -2071,6 +2164,28 @@
                 }
             }
             scheduleFolderRetry(targetPath, pushHistory, !!cached);
+        }
+    }
+
+    /** Honest problem card: the phone answered with an error for this folder. */
+    function folderProblemCardHtml(status, detail) {
+        const safeDetail = detail ? escapeHtml(String(detail)) : '';
+        return `<div class="perm-warning-card perm-warning-solo">
+            <div class="perm-warning-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+            </div>
+            <div class="perm-warning-text">
+                <div class="perm-warning-title">${escapeHtml(t.serverErrorTitle)}</div>
+                <div class="perm-warning-body">${escapeHtml(t.serverErrorBody(status, safeDetail))}</div>
+            </div>
+            <button id="btn-folder-retry" class="perm-retry-btn">${escapeHtml(t.retryNow)}</button>
+        </div>`;
+    }
+
+    function wireRetryButton(targetPath, pushHistory) {
+        const btn = document.getElementById('btn-folder-retry');
+        if (btn) {
+            btn.addEventListener('click', () => loadFolder(targetPath, pushHistory, true));
         }
     }
 
@@ -2801,16 +2916,34 @@
         grid.appendChild(buildItemCard(item, context));
     }
 
+    /** Picks the honest explainer for a permission-limited listing. */
+    function storageProblemCopy(header) {
+        const diagnostic = (header && header.diagnostic) || '';
+        const granted = !header || header.storageAccessGranted !== false;
+        if (!granted) {
+            return { title: t.storageLockedTitle, body: t.storageLockedBody };
+        }
+        if (diagnostic === 'scope_invalid') {
+            return { title: t.scopeInvalidTitle, body: t.scopeInvalidBody };
+        }
+        if (diagnostic === 'scan_denied' || diagnostic === 'root_fallback' || diagnostic === 'unreachable') {
+            return { title: t.scanBlockedTitle, body: t.scanBlockedBody };
+        }
+        return { title: t.permLimitedTitle, body: t.permLimitedBody };
+    }
+
     /** Explains a permission-limited listing instead of a bare "empty folder" wall. */
     function permissionLimitedCardHtml() {
+        const copy = storageProblemCopy(currentFolderData);
         return `<div class="perm-warning-card perm-warning-solo">
             <div class="perm-warning-icon">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
             </div>
             <div class="perm-warning-text">
-                <div class="perm-warning-title">${escapeHtml(t.permLimitedTitle)}</div>
-                <div class="perm-warning-body">${escapeHtml(t.permLimitedBody)}</div>
+                <div class="perm-warning-title">${escapeHtml(copy.title)}</div>
+                <div class="perm-warning-body">${escapeHtml(copy.body)}</div>
             </div>
+            <button id="btn-folder-retry" class="perm-retry-btn">${escapeHtml(t.retryNow)}</button>
         </div>`;
     }
 
@@ -2855,6 +2988,7 @@
                 grid.innerHTML = `<div class="loading-spinner">${t.noMatchQuery(escapeHtml(searchQuery))}</div>`;
             } else if (permissionLimitedFlag) {
                 grid.innerHTML = permissionLimitedCardHtml();
+                wireRetryButton(currentPath, false);
             } else {
                 grid.innerHTML = `<div class="loading-spinner">${t.emptyFolder}</div>`;
             }
@@ -2863,6 +2997,7 @@
 
         // Partial-listing notice: scoped storage hides non-media files from us.
         if (permissionLimitedFlag && currentMediaFilter === 'all' && !searchQuery) {
+            const copy = storageProblemCopy(currentFolderData);
             const notice = document.createElement('div');
             notice.className = 'perm-warning-card';
             notice.innerHTML = `
@@ -2870,8 +3005,8 @@
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
                 </div>
                 <div class="perm-warning-text">
-                    <div class="perm-warning-title">${escapeHtml(t.permLimitedTitle)}</div>
-                    <div class="perm-warning-body">${escapeHtml(t.permLimitedBody)}</div>
+                    <div class="perm-warning-title">${escapeHtml(copy.title)}</div>
+                    <div class="perm-warning-body">${escapeHtml(copy.body)}</div>
                 </div>`;
             grid.appendChild(notice);
         }

@@ -30,6 +30,19 @@ class ConnectedSessionManager @Inject constructor() {
         val now = System.currentTimeMillis()
 
         val existing = sessionsMap[normalizedIp]
+        // Emit-dedupe: heartbeats, thumbnails and streams re-register the SAME
+        // client every few seconds. When nothing observable changed, skip the
+        // StateFlow emission entirely — otherwise the host UI recomposes on every
+        // single request and the connected list looks like connection churn.
+        if (existing != null &&
+            existing.sessionId == token &&
+            existing.deviceAndBrowser == summary &&
+            now - existing.lastActiveMillis < 2_000L
+        ) {
+            // Same client, same token, activity within the 2 s window: nothing
+            // observable changed, so skip the write and the StateFlow emission.
+            return
+        }
         val updatedClient = if (existing == null) {
             ConnectedClient(
                 sessionId = token,
@@ -51,6 +64,9 @@ class ConnectedSessionManager @Inject constructor() {
     fun isSessionValid(token: String, clientIp: String): Boolean {
         val normalizedIp = normalizeIp(clientIp)
         val client = sessionsMap[normalizedIp] ?: return false
+        // The cookie token must belong to the session registered for this IP —
+        // a stale token after a handover must not ride on another device's entry.
+        if (client.sessionId != token) return false
         val updated = client.copy(lastActiveMillis = System.currentTimeMillis())
         sessionsMap[normalizedIp] = updated
         emitStateFlow()

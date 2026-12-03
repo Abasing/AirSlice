@@ -1,6 +1,9 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="notification_permission_required">Notification permission is required to run the background server service.</string>
     <string name="storage_permission_required">All Files Access permission is required to serve local files.</string>
+    <string name="storage_scan_unhealthy_title">Storage grant is not taking effect</string>
+    <string name="storage_scan_unhealthy_body">All Files Access is on, but Android is still refusing folder scans for this session — guests would see empty folders. Stop the server and start it again (restart the phone once if it persists).</string>
+    <string name="restart_server_action">Restart Server</string>
     <string name="connect_wifi_or_hotspot_prompt">Please connect to Wi-Fi or turn on Mobile Hotspot to start the server.</string>
     <string name="copied_toast_format">Copied %1$s to clipboard!</string>
     <string name="server_url_label">Server URL</string>

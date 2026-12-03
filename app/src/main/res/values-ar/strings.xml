@@ -1,6 +1,9 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="notification_permission_required">يلزم الحصول على إذن الإشعارات لتشغيل خدمة الخادم في الخلفية.</string>
     <string name="storage_permission_required">يلزم الحصول على إذن الوصول إلى جميع الملفات لمشاركة الملفات المحلية.</string>
+    <string name="storage_scan_unhealthy_title">إذن التخزين لا يسري مفعوله</string>
+    <string name="storage_scan_unhealthy_body">الوصول إلى جميع الملفات مفعّل، لكن أندرويد ما زال يرفض مسح المجلدات في هذه الجلسة — سيشاهد الضيوف مجلدات فارغة. أوقف الخادم ثم شغّله من جديد (وإذا استمرت المشكلة أعد تشغيل الهاتف مرة واحدة).</string>
+    <string name="restart_server_action">إعادة تشغيل الخادم</string>
     <string name="connect_wifi_or_hotspot_prompt">يرجى الاتصال بشبكة Wi-Fi أو تشغيل نقطة الاتصال المحمولة لبدء تشغيل الخادم.</string>
     <string name="copied_toast_format">تم نسخ %1$s إلى الحافظة!</string>
     <string name="server_url_label">رابط الخادم</string>

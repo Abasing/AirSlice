@@ -57,15 +57,6 @@ class FileManager @Inject constructor(
         "Ringtones", "Android",
     )
 
-    /** True when [targetDir] is the shared storage root itself. */
-    private fun isRootCandidate(targetDir: File): Boolean {
-        return try {
-            targetDir.canonicalFile.path == File(getDefaultStoragePath()).canonicalFile.path
-        } catch (_: Exception) {
-            false
-        }
-    }
-
 
     init {
         settingsRepository.getShowHiddenFiles().onEach { showHidden ->
@@ -115,79 +106,104 @@ class FileManager @Inject constructor(
         val targetPath = if (requestedPath.isNullOrBlank()) rootPath else requestedPath
 
         val targetDir = File(targetPath)
-        if (!targetDir.exists() || !targetDir.isDirectory || !targetDir.canRead()) {
-            // The directory itself is not reachable; still attempt a MediaStore
-            // reconstruction so the guest sees something meaningful instead of a
-            // bare "empty folder" wall.
-            val fallbackItems = listViaMediaStore(targetDir)
-            return DirectoryContent(
-                currentPath = rootPath,
-                parentPath = null,
-                folderName = "Storage",
-                totalItems = fallbackItems.size,
-                items = fallbackItems,
-                permissionLimited = fallbackItems.isNotEmpty() || !hasFullStorageAccess(),
-            )
-        }
+        val storageGranted = hasFullStorageAccess()
+
+        // File.canRead() lies on several OEM builds (FUSE reports unreadable for
+        // directories the app can actually list), so reachability is recorded for
+        // diagnostics but NEVER used to skip the actual scan attempt.
+        val dirExists = try { targetDir.exists() && targetDir.isDirectory } catch (_: Exception) { false }
 
         val canonicalRoot = File(rootPath).canonicalFile
-        val canonicalTarget = targetDir.canonicalFile
+        val canonicalTarget = try { targetDir.canonicalFile } catch (_: Exception) { targetDir }
+        val isRoot = canonicalTarget.path == canonicalRoot.path
 
-        val parentPath = if (canonicalTarget.path != canonicalRoot.path && canonicalTarget.parentFile != null) {
+        val itemsList = mutableListOf<FileMetadata>()
+
+        // 1. Direct filesystem scan — attempted unconditionally, because a failed
+        //    canRead()/exists() check is a known liar while listFiles() succeeds.
+        val rawListing = try { targetDir.listFiles() } catch (_: Exception) { null }
+        if (rawListing != null) {
+            val files = if (showHiddenFiles) rawListing else rawListing.filter { !it.name.startsWith(".") }
+            itemsList.addAll(files.map { buildFileMetadata(it) })
+        }
+        val scanDenied = rawListing == null
+
+        // 2. MediaStore reconstruction when the direct scan was denied outright or
+        //    scanned as empty.
+        var usedMediaStore = false
+        if (itemsList.isEmpty()) {
+            val mediaItems = listViaMediaStore(targetDir)
+            usedMediaStore = mediaItems.isNotEmpty()
+            itemsList.addAll(mediaItems)
+        }
+
+        // 3. Last-resort root fallback: a real phone's storage root is NEVER empty.
+        //    If the direct scan, MediaStore and everything else came back empty
+        //    (scoped-storage denials, OEM FUSE quirks, USB-tethering profiles),
+        //    probe the standard public top-level directories so the guest always
+        //    lands on a browsable home instead of a dead "This folder is empty" wall.
+        var usedRootFallback = false
+        if (itemsList.isEmpty() && isRoot) {
+            for (name in STANDARD_PUBLIC_ROOT_DIRS) {
+                val dir = File(targetDir, name)
+                if (dir.exists()) itemsList.add(buildFileMetadata(dir))
+            }
+            usedRootFallback = itemsList.isNotEmpty()
+        }
+
+        // 4. Diagnostic before scope filtering: what produced (or failed to
+        //    produce) the raw listing.
+        val diagnostic = when {
+            !dirExists -> "unreachable"
+            usedMediaStore -> "media_backed"
+            usedRootFallback -> "root_fallback"
+            scanDenied && itemsList.isEmpty() -> "scan_denied"
+            itemsList.isEmpty() -> "empty"
+            else -> "ok"
+        }
+        // A root listing that is still empty after every fallback is always a
+        // permission/scan failure, never a genuinely empty phone — a real device
+        // always has DCIM/Download/Android. Flag it so the guest sees the
+        // self-healing explainer instead of a bare dead end.
+        var limited = scanDenied ||
+            (isRoot && itemsList.isEmpty()) ||
+            (!storageGranted && itemsList.isNotEmpty() && diagnostic != "ok")
+
+        // 5. Restricted sharing: at the storage root guests see ONLY the folders
+        //    the host picked; deeper paths are already guarded by resolveSharedFile.
+        if (isRoot && isShareScopeActive()) {
+            val scopedItems = mutableListOf<FileMetadata>()
+            for (path in sharedFolders) {
+                val dir = try { File(path) } catch (_: Exception) { continue }
+                if (dir.isDirectory && dir.exists()) scopedItems.add(buildFileMetadata(dir))
+            }
+            itemsList.clear()
+            itemsList.addAll(scopedItems)
+            limited = if (scopedItems.isEmpty()) {
+                // Every configured shared folder is gone/unreadable — the honest
+                // answer is the explainer, never a bare "empty" wall.
+                true
+            } else {
+                false
+            }
+        }
+
+        // Final diagnostic after scope filtering.
+        val finalDiagnostic = when {
+            isRoot && isShareScopeActive() && itemsList.isEmpty() -> "scope_invalid"
+            isRoot && isShareScopeActive() -> "scope_ok"
+            else -> diagnostic
+        }
+
+        val parentPath = if (!isRoot && canonicalTarget.parentFile != null) {
             canonicalTarget.parentFile?.absolutePath
         } else {
             null
         }
 
-        val rawListing = targetDir.listFiles()
-        // A null listing means the OS denied the directory scan outright
-        // (scoped storage without All-Files-Access). Empty can also mean the
-        // same thing on several OEM builds, so both paths fall back to
-        // MediaStore-backed reconstruction.
-        val permissionLimited = rawListing == null
-        val rawFiles = rawListing ?: emptyArray()
-        val files = if (showHiddenFiles) rawFiles else rawFiles.filter { !it.name.startsWith(".") }.toTypedArray()
-        val itemsList = files.map { buildFileMetadata(it) }.toMutableList()
-
-        if (itemsList.isEmpty()) {
-            val mediaItems = listViaMediaStore(targetDir)
-            if (mediaItems.isNotEmpty()) {
-                itemsList.addAll(mediaItems)
-            }
-        }
-
-        // Last-resort root fallback: a real phone's storage root is NEVER empty.
-        // If both the raw scan and the MediaStore reconstruction came back empty
-        // (scoped storage denials, OEM FUSE quirks, USB-tethering profiles), probe
-        // the standard public top-level directories so the guest always lands on
-        // a browsable home instead of a dead "This folder is empty" wall.
-        if (itemsList.isEmpty() && isRootCandidate(targetDir)) {
-            for (name in STANDARD_PUBLIC_ROOT_DIRS) {
-                val dir = File(targetDir, name)
-                if (dir.exists()) itemsList.add(buildFileMetadata(dir))
-            }
-        }
-
-        // Restricted sharing: at the storage root guests see ONLY the folders the
-        // host picked; deeper paths are already guarded by resolveSharedFile.
-        if (isRootCandidate(targetDir) && isShareScopeActive()) {
-            itemsList.clear()
-            for (path in sharedFolders) {
-                val dir = File(path)
-                if (dir.isDirectory && dir.exists()) itemsList.add(buildFileMetadata(dir))
-            }
-        }
         // Default Sort: Directories first, then files alphabetically
         itemsList.sortWith(compareBy({ !it.isDirectory }, { it.name.lowercase(Locale.ROOT) }))
 
-        val isRoot = canonicalTarget.path == canonicalRoot.path
-        // A root listing that is STILL empty even though the scan ran (listFiles
-        // returned an empty array, MediaStore found nothing, no standard dir
-        // exists) is always a scope quirk — flag it so the guest sees the
-        // self-healing explainer instead of a bare dead end.
-        val limited = permissionLimited ||
-            (!hasFullStorageAccess() && itemsList.isNotEmpty()) ||
-            (isRoot && itemsList.isEmpty() && rawListing != null)
         return DirectoryContent(
             currentPath = targetDir.absolutePath,
             parentPath = parentPath,
@@ -195,6 +211,9 @@ class FileManager @Inject constructor(
             totalItems = itemsList.size,
             items = itemsList,
             permissionLimited = limited,
+            diagnostic = finalDiagnostic,
+            storageAccessGranted = storageGranted,
+            sharedFolderCount = sharedFolders.size,
         )
     }
 
@@ -318,7 +337,10 @@ class FileManager @Inject constructor(
         sb.append("\"parentPath\":").append(if (directoryContent.parentPath != null) "\"${escapeJson(directoryContent.parentPath)}\"" else "null").append(",")
         sb.append("\"folderName\":\"").append(escapeJson(directoryContent.folderName)).append("\",")
         sb.append("\"totalItems\":").append(directoryContent.totalItems).append(",")
-        sb.append("\"permissionLimited\":").append(directoryContent.permissionLimited)
+        sb.append("\"permissionLimited\":").append(directoryContent.permissionLimited).append(",")
+        sb.append("\"diagnostic\":\"").append(directoryContent.diagnostic).append("\",")
+        sb.append("\"storageAccessGranted\":").append(directoryContent.storageAccessGranted).append(",")
+        sb.append("\"sharedFolderCount\":").append(directoryContent.sharedFolderCount)
         sb.append("}")
         return sb.toString()
     }
@@ -484,13 +506,23 @@ class FileManager @Inject constructor(
     }
 
     /**
-     * Resolves a guest-requested path against the shared storage root.
-     * A null or blank request resolves to the storage root itself; anything
-     * outside the shared root, unreadable, or unresolvable returns null.
+     * Resolves a guest-requested path for LISTING endpoints (folder browse, search).
+     * A null or blank request resolves to the storage root itself, and the root
+     * always resolves even when a share scope is active — its listing then only
+     * exposes the shared folders. Without this, clicking the "Internal Storage"
+     * breadcrumb while scoped sharing is on would 403 and strand the guest.
+     * File-serving endpoints use [resolveSharedFile], which stays strict.
      */
     fun resolveWithinStorageRoot(requestedPath: String?): File? {
-        if (requestedPath.isNullOrBlank()) return File(getDefaultStoragePath()).canonicalFile
-        return resolveSharedFile(requestedPath)
+        return try {
+            val rootDir = File(getDefaultStoragePath()).canonicalFile
+            if (requestedPath.isNullOrBlank()) return rootDir
+            val target = File(requestedPath).canonicalFile
+            if (target.path == rootDir.path) return target
+            resolveSharedFile(requestedPath)
+        } catch (_: Exception) {
+            null
+        }
     }
 
     /**

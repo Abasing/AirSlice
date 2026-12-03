@@ -154,7 +154,10 @@ class ServerForegroundService : Service() {
     private fun startNetworkMonitoring(activePort: Int) {
         networkMonitorJob?.cancel()
         networkMonitorJob = serviceScope.launch {
-            networkInfoProvider.observeNetworkState().collectLatest { state ->
+            // The flow always reports the port the server is actually bound to, so
+            // the URL can never flap to a phantom alternate port and trigger a
+            // bogus session teardown.
+            networkInfoProvider.observeNetworkState(activePort).collectLatest { state ->
                 if (state.isConnected && state.selectedIpAddress != null) {
                     // Network is healthy / recovered!
                     reconnectJob?.cancel()
@@ -171,10 +174,13 @@ class ServerForegroundService : Service() {
                         currentActiveServerUrl = newUrl
                     } else if (currentActiveServerUrl != newUrl) {
                         // Candidate handover: only tear sessions down once the new URL is still
-                        // reported after a short settle delay. A transient mode flicker (e.g. a
-                        // hotspot client briefly leaving the detection window) must not kill
-                        // guest streams or rotate pairing tokens.
-                        if (urlChangeConfirmJob?.isActive != true) {
+                        // reported after a short settle delay AND the host IP truly changed.
+                        // A cosmetic URL difference (same IP, port or label churn) or a
+                        // transient mode flicker must never rotate pairing tokens or rip
+                        // guest sockets away mid-transfer.
+                        val currentIp = currentActiveServerUrl.substringAfter("://").substringBefore(":")
+                        val ipActuallyChanged = state.selectedIpAddress != currentIp
+                        if (ipActuallyChanged && urlChangeConfirmJob?.isActive != true) {
                             urlChangeConfirmJob = serviceScope.launch {
                                 delay(URL_CHANGE_SETTLE_MS)
                                 if (isUserStopping) return@launch
@@ -182,6 +188,7 @@ class ServerForegroundService : Service() {
                                 val confirmedUrl = confirmed.serverUrl
                                     ?: "http://${confirmed.selectedIpAddress}:$activePort"
                                 if (confirmed.selectedIpAddress != null &&
+                                    confirmed.selectedIpAddress != currentIp &&
                                     confirmedUrl == newUrl &&
                                     confirmedUrl != currentActiveServerUrl
                                 ) {
@@ -200,7 +207,12 @@ class ServerForegroundService : Service() {
                     val notificationManager = getSystemService(NOTIFICATION_SERVICE) as? NotificationManager
                     notificationManager?.notify(NOTIFICATION_ID, activeNotification)
                 } else if (!isUserStopping && reconnectJob == null) {
-                    // Connection lost: initiate exponential backoff reconnection
+                    // Connection lost: keep listening (the server socket is bound to
+                    // 0.0.0.0 and does not depend on any interface), notify the user
+                    // with a reconnecting badge, and flip back to RUNNING as soon as
+                    // any interface returns. The server is never auto-stopped here —
+                    // killing a healthy listener because USB/Wi-Fi blipped used to
+                    // drop every guest session.
                     startReconnectionBackoff(activePort)
                 }
             }
@@ -213,11 +225,10 @@ class ServerForegroundService : Service() {
             localServerEngine.setReconnectingStatus(true)
 
             val backoffDelays = listOf(2_000L, 4_000L, 8_000L, 16_000L)
-            var reconnected = false
+            val totalAttempts = backoffDelays.size
 
             for ((index, delayMs) in backoffDelays.withIndex()) {
                 val attempt = index + 1
-                val totalAttempts = backoffDelays.size
 
                 val reconnectNotification = buildReconnectingNotification(attempt, totalAttempts)
                 val notificationManager = getSystemService(NOTIFICATION_SERVICE) as? NotificationManager
@@ -229,19 +240,23 @@ class ServerForegroundService : Service() {
 
                 val currentState = networkInfoProvider.getNetworkState(overridePort = activePort)
                 if (currentState.isConnected && currentState.selectedIpAddress != null) {
-                    reconnected = true
                     localServerEngine.setReconnectingStatus(false)
 
                     currentActiveServerUrl = currentState.serverUrl ?: "http://${currentState.selectedIpAddress}:$activePort"
                     val activeNotification = buildServerNotification(currentActiveServerUrl)
                     notificationManager?.notify(NOTIFICATION_ID, activeNotification)
-                    break
+                    return@launch
                 }
             }
 
-            if (!reconnected && !isUserStopping) {
-                // All backoff attempts exhausted (total 30 seconds): shut down server safely
-                handleStopServer()
+            // All backoff attempts exhausted: keep the server RUNNING and keep the
+            // reconnecting badge up. The HTTP listener is bound to the wildcard
+            // address and stays fully functional; the moment an interface comes
+            // back the network observer flips the status automatically.
+            if (!isUserStopping) {
+                val stillWaiting = buildReconnectingNotification(totalAttempts, totalAttempts)
+                val notificationManager = getSystemService(NOTIFICATION_SERVICE) as? NotificationManager
+                notificationManager?.notify(NOTIFICATION_ID, stillWaiting)
             }
 
             reconnectJob = null
