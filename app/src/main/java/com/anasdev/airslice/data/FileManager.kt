@@ -45,6 +45,24 @@ class FileManager @Inject constructor(
     var showHiddenFiles: Boolean = false
         private set
 
+    /** Public top-level directories every Android device defines, used as the
+     *  guaranteed root fallback when scoped storage blocks raw directory scans. */
+    private val STANDARD_PUBLIC_ROOT_DIRS = arrayOf(
+        "DCIM", "Download", "Documents", "Movies", "Music", "Pictures",
+        "Recordings", "Alarms", "Audiobooks", "Notifications", "Podcasts",
+        "Ringtones", "Android",
+    )
+
+    /** True when [targetDir] is the shared storage root itself. */
+    private fun isRootCandidate(targetDir: File): Boolean {
+        return try {
+            targetDir.canonicalFile.path == File(getDefaultStoragePath()).canonicalFile.path
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+
     init {
         settingsRepository.getShowHiddenFiles().onEach { showHidden ->
             showHiddenFiles = showHidden
@@ -100,17 +118,28 @@ class FileManager @Inject constructor(
                 itemsList.addAll(mediaItems)
             }
         }
-        val limited = permissionLimited || (!hasFullStorageAccess() && itemsList.isNotEmpty())
 
+        // Last-resort root fallback: a real phone's storage root is NEVER empty.
+        // If both the raw scan and the MediaStore reconstruction came back empty
+        // (scoped storage denials, OEM FUSE quirks, USB-tethering profiles), probe
+        // the standard public top-level directories so the guest always lands on
+        // a browsable home instead of a dead "This folder is empty" wall.
+        if (itemsList.isEmpty() && isRootCandidate(targetDir)) {
+            for (name in STANDARD_PUBLIC_ROOT_DIRS) {
+                val dir = File(targetDir, name)
+                if (dir.exists()) itemsList.add(buildFileMetadata(dir))
+            }
+        }
         // Default Sort: Directories first, then files alphabetically
         itemsList.sortWith(compareBy({ !it.isDirectory }, { it.name.lowercase(Locale.ROOT) }))
 
         val isRoot = canonicalTarget.path == canonicalRoot.path
-        // A root listing that is empty even though the scan ran (listFiles returned
-        // an empty array, MediaStore found nothing) is always a scope quirk on real
-        // devices — the storage root is never genuinely empty. Flag it so the guest
-        // sees the self-healing explainer instead of a bare dead end.
-        val limited = limited ||
+        // A root listing that is STILL empty even though the scan ran (listFiles
+        // returned an empty array, MediaStore found nothing, no standard dir
+        // exists) is always a scope quirk — flag it so the guest sees the
+        // self-healing explainer instead of a bare dead end.
+        val limited = permissionLimited ||
+            (!hasFullStorageAccess() && itemsList.isNotEmpty()) ||
             (isRoot && itemsList.isEmpty() && rawListing != null)
         return DirectoryContent(
             currentPath = targetDir.absolutePath,
@@ -132,7 +161,7 @@ class FileManager @Inject constructor(
         return try {
             val rootPath = getDefaultStoragePath()
             val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+                MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
             } else {
                 MediaStore.Files.getContentUri("external")
             }
@@ -141,7 +170,8 @@ class FileManager @Inject constructor(
             val targetPrefix = targetDir.absolutePath.trimEnd('/')
 
             context.contentResolver.query(collection, projection, null, null, null)?.use { cursor ->
-                val dataIdx = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DATA)
+                val dataIdx = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATA)
+                if (dataIdx < 0) return emptyList()
                 val seenTopDirs = mutableSetOf<String>()
                 while (cursor.moveToNext()) {
                     val dataPath = cursor.getString(dataIdx) ?: continue
