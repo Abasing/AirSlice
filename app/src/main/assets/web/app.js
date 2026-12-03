@@ -2186,6 +2186,8 @@
         if (document.getElementById('reconnect-banner')) return;
         const banner = document.createElement('div');
         banner.id = 'reconnect-banner';
+        // The chrome styling hangs off the class, not the id.
+        banner.className = 'reconnect-banner';
         banner.innerHTML = `<span class="reconnect-dot"></span><span>${t.reconnectingNow}</span>`;
         document.body.appendChild(banner);
     }
