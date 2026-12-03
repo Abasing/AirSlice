@@ -106,6 +106,12 @@ class FileManager @Inject constructor(
         itemsList.sortWith(compareBy({ !it.isDirectory }, { it.name.lowercase(Locale.ROOT) }))
 
         val isRoot = canonicalTarget.path == canonicalRoot.path
+        // A root listing that is empty even though the scan ran (listFiles returned
+        // an empty array, MediaStore found nothing) is always a scope quirk on real
+        // devices — the storage root is never genuinely empty. Flag it so the guest
+        // sees the self-healing explainer instead of a bare dead end.
+        val limited = limited ||
+            (isRoot && itemsList.isEmpty() && rawListing != null)
         return DirectoryContent(
             currentPath = targetDir.absolutePath,
             parentPath = parentPath,
