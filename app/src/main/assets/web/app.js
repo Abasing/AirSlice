@@ -1052,12 +1052,30 @@
 
     function destroyArtPlayer() {
         if (artPlayerInstance) {
+            // Pause the underlying element first: ArtPlayer.destroy() can throw
+            // mid-teardown (e.g. while the decoder is still warming up), which
+            // would otherwise leave a hidden element playing audio after close.
+            try {
+                if (artPlayerInstance.video) artPlayerInstance.video.pause();
+            } catch (err) {
+                console.log('Video pause before destroy failed:', err);
+            }
             try {
                 artPlayerInstance.destroy(false);
             } catch (err) {
                 console.log('ArtPlayer destroy failed:', err);
             }
             artPlayerInstance = null;
+        }
+
+        // Last line of defense: no media element survives a close, ever.
+        const artContainer = document.getElementById('lb-artplayer-container');
+        if (artContainer) {
+            artContainer.querySelectorAll('video, audio').forEach((el) => {
+                try { el.pause(); } catch (err) { /* already stopped */ }
+                try { el.removeAttribute('src'); el.load(); } catch (err) { /* already cleared */ }
+            });
+            artContainer.innerHTML = '';
         }
     }
 
@@ -1414,6 +1432,15 @@
 
         if (graphicThumb) {
             graphicThumb.src = '';
+        }
+
+        // Belt-and-braces sweep: any stray media element inside the lightbox
+        // stops immediately, so audio can never outlive a closed modal.
+        const lightboxModal = document.getElementById('lightbox-modal');
+        if (lightboxModal) {
+            lightboxModal.querySelectorAll('video, audio').forEach((el) => {
+                try { el.pause(); } catch (err) { /* already stopped */ }
+            });
         }
     }
 
@@ -1987,6 +2014,409 @@
     }
 
     // ==============================
+    // Right-click / long-press context menu
+    // ==============================
+
+    const CTX_TEXTS = {
+        en: {
+            open: 'Open', play: 'Play', pause: 'Pause', copyLink: 'Copy direct link',
+            copyPath: 'Copy path', download: 'Download', downloadZip: 'Download as ZIP',
+            refreshView: 'Refresh this view', selectAll: 'Select all', clearSelection: 'Clear selection',
+            back10: 'Back 10 seconds', fwd10: 'Forward 10 seconds', speed: 'Playback speed',
+            speedNormal: 'Normal', loop: 'Loop playback', loopOn: 'Loop on', loopOff: 'Loop off',
+            pip: 'Picture-in-picture', screenshot: 'Save screenshot', copyStream: 'Copy stream link',
+            speedSet: 'Speed set to', loopSetOn: 'Loop enabled', loopSetOff: 'Loop disabled',
+            pipUnavailable: 'Picture-in-picture is unavailable here',
+            copied: 'Copied to clipboard', copyFailed: 'Could not copy'
+        },
+        ar: {
+            open: 'فتح', play: 'تشغيل', pause: 'إيقاف مؤقت', copyLink: 'نسخ الرابط المباشر',
+            copyPath: 'نسخ المسار', download: 'تنزيل', downloadZip: 'تنزيل كملف مضغوط',
+            refreshView: 'تحديث هذا العرض', selectAll: 'تحديد الكل', clearSelection: 'إلغاء التحديد',
+            back10: 'الرجوع 10 ثوانٍ', fwd10: 'التقدم 10 ثوانٍ', speed: 'سرعة التشغيل',
+            speedNormal: 'عادي', loop: 'تكرار التشغيل', loopOn: 'تشغيل التكرار', loopOff: 'إيقاف التكرار',
+            pip: 'صورة داخل صورة', screenshot: 'حفظ لقطة شاشة', copyStream: 'نسخ رابط البث',
+            speedSet: 'تم ضبط السرعة إلى', loopSetOn: 'تم تشغيل التكرار', loopSetOff: 'تم إيقاف التكرار',
+            pipUnavailable: 'الصورة داخل الصورة غير متاحة هنا',
+            copied: 'تم النسخ إلى الحافظة', copyFailed: 'تعذّر النسخ'
+        }
+    };
+
+    function ctxT(key) {
+        const pack = CTX_TEXTS[currentLang === 'ar' ? 'ar' : 'en'];
+        return pack[key] || CTX_TEXTS.en[key] || key;
+    }
+
+    const CTX_ICONS = {
+        open: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M20 4l-8 8"/><path d="M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5"/></svg>',
+        play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v14l11-7-11-7z"/></svg>',
+        pause: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>',
+        link: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.07 0l3-3a5 5 0 0 0-7.07-7.07L11.5 4.5"/><path d="M14 11a5 5 0 0 0-7.07 0l-3 3a5 5 0 0 0 7.07 7.07l1.5-1.5"/></svg>',
+        download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11"/><path d="M7 11l5 5 5-5"/><path d="M4 20h16"/></svg>',
+        refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.34 6.06"/><path d="M20 4v7h-7"/></svg>',
+        select: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.5 12.2l2.4 2.4 4.6-5"/></svg>',
+        clear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9l6 6M15 9l-6 6"/></svg>',
+        back10: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M11 12l9-7v14l-9-7z"/><path d="M2 12l8-6v12l-8-6z"/></svg>',
+        fwd10: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 12L4 5v14l9-7z"/><path d="M22 12l-8-6v12l8-6z"/></svg>',
+        speed: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a8 8 0 1 1 16 0"/><path d="M12 14l4-4"/></svg>',
+        loop: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>',
+        pip: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="12" width="7" height="5" rx="1" fill="currentColor" stroke="none"/></svg>',
+        camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/></svg>',
+        check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></svg>',
+        caret: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>'
+    };
+
+    let ctxRoot = null;
+    let ctxSubmenu = null;
+    let ctxSuppressClickUntil = 0;
+    let ctxLongPressTimer = null;
+    let ctxLongPressStart = null;
+
+    function ensureCtxRoot() {
+        if (!ctxRoot) {
+            ctxRoot = document.createElement('div');
+            ctxRoot.id = 'ctx-menu';
+            ctxRoot.className = 'ctx-menu hidden';
+            ctxRoot.setAttribute('role', 'menu');
+            document.body.appendChild(ctxRoot);
+        }
+        return ctxRoot;
+    }
+
+    function closeCtxSubmenu() {
+        if (ctxSubmenu && ctxSubmenu.parentNode) ctxSubmenu.parentNode.removeChild(ctxSubmenu);
+        ctxSubmenu = null;
+    }
+
+    function closeCtxMenu() {
+        if (!ctxRoot || ctxRoot.classList.contains('hidden')) return;
+        closeCtxSubmenu();
+        ctxRoot.classList.add('hidden');
+        ctxRoot.innerHTML = '';
+    }
+
+    function buildCtxButton(def) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'ctx-item' + (def.danger ? ' ctx-danger' : '') + (def.disabled ? ' ctx-disabled' : '');
+        btn.setAttribute('role', 'menuitem');
+        btn.innerHTML =
+            '<span class="ctx-icon">' + (def.icon || '') + '</span>' +
+            '<span class="ctx-label">' + escapeHtml(def.label) + '</span>' +
+            (def.checked ? '<span class="ctx-check">' + CTX_ICONS.check + '</span>' : '') +
+            (def.children ? '<span class="ctx-caret">' + CTX_ICONS.caret + '</span>' : '');
+        if (def.disabled) return btn;
+        if (def.children) {
+            btn.addEventListener('mouseenter', () => openCtxSubmenu(btn, def.children));
+            btn.addEventListener('focus', () => openCtxSubmenu(btn, def.children));
+            btn.addEventListener('click', (e) => { e.stopPropagation(); openCtxSubmenu(btn, def.children); });
+        } else {
+            btn.addEventListener('mouseenter', closeCtxSubmenu);
+            btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                closeCtxMenu();
+                if (def.action) def.action();
+            });
+        }
+        return btn;
+    }
+
+    function openCtxSubmenu(anchor, children) {
+        closeCtxSubmenu();
+        const root = ensureCtxRoot();
+        if (root.classList.contains('hidden')) return;
+        const sub = document.createElement('div');
+        sub.className = 'ctx-menu ctx-submenu';
+        sub.setAttribute('role', 'menu');
+        children.forEach((def) => sub.appendChild(buildCtxButton(def)));
+        root.appendChild(sub);
+        ctxSubmenu = sub;
+
+        sub.style.visibility = 'hidden';
+        requestAnimationFrame(() => {
+            if (ctxSubmenu !== sub || !sub.parentNode) return;
+            const rootRect = root.getBoundingClientRect();
+            const anchorRect = anchor.getBoundingClientRect();
+            const subRect = sub.getBoundingClientRect();
+            let left = anchorRect.right - rootRect.left + 6;
+            if (rootRect.left + left + subRect.width > window.innerWidth - 12) {
+                left = anchorRect.left - rootRect.left - subRect.width - 6;
+            }
+            let top = anchorRect.top - rootRect.top - 8;
+            const maxTop = window.innerHeight - 12 - rootRect.top - subRect.height;
+            if (top > maxTop) top = maxTop;
+            if (top < 8) top = 8;
+            sub.style.left = left + 'px';
+            sub.style.top = top + 'px';
+            sub.style.visibility = 'visible';
+        });
+    }
+
+    function openCtxMenu(x, y, groups) {
+        const root = ensureCtxRoot();
+        closeCtxSubmenu();
+        root.innerHTML = '';
+        groups.forEach((group) => {
+            const defs = (group.items || []).filter((def) => !def.hidden);
+            if (defs.length === 0) return;
+            if (root.childNodes.length > 0) {
+                const sep = document.createElement('div');
+                sep.className = 'ctx-sep';
+                root.appendChild(sep);
+            }
+            defs.forEach((def) => root.appendChild(buildCtxButton(def)));
+        });
+        root.classList.remove('hidden');
+        root.style.animation = 'none';
+        void root.offsetWidth;
+        root.style.animation = '';
+        root.style.visibility = 'hidden';
+        const rect = root.getBoundingClientRect();
+        let left = Math.min(x, window.innerWidth - rect.width - 12);
+        let top = Math.min(y, window.innerHeight - rect.height - 12);
+        root.style.left = Math.max(12, left) + 'px';
+        root.style.top = Math.max(12, top) + 'px';
+        root.style.visibility = 'visible';
+    }
+
+    function fallbackCopyCtxText(text) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        let ok = false;
+        try { ok = document.execCommand('copy'); } catch (err) { ok = false; }
+        document.body.removeChild(ta);
+        showInfoToast(ok ? ctxT('copied') : ctxT('copyFailed'));
+    }
+
+    function copyCtxText(text) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text)
+                .then(() => showInfoToast(ctxT('copied')))
+                .catch(() => fallbackCopyCtxText(text));
+        } else {
+            fallbackCopyCtxText(text);
+        }
+    }
+
+    function absoluteCtxUrl(path) {
+        return window.location.origin + path;
+    }
+
+    function syncCtxCheckboxes() {
+        document.querySelectorAll('#grid .item-card').forEach((card) => {
+            const it = card.__ctxItem;
+            const selected = !!(it && selectedItemsMap.has(it.path));
+            card.classList.toggle('selected-card', selected);
+            const cb = card.querySelector('.card-checkbox');
+            if (cb) cb.checked = selected;
+        });
+    }
+
+    function selectAllCtx() {
+        (currentFolderItems || []).forEach((it) => selectedItemsMap.set(it.path, it));
+        syncCtxCheckboxes();
+        updateBatchBar();
+    }
+
+    function clearSelectionCtx() {
+        selectedItemsMap.clear();
+        syncCtxCheckboxes();
+        updateBatchBar();
+    }
+
+    function openItemCtxMenu(x, y, item) {
+        if (item.isDirectory) {
+            openCtxMenu(x, y, [
+                { items: [{ label: ctxT('open'), icon: CTX_ICONS.open, action: () => loadFolder(item.path) }] },
+                { items: [
+                    { label: ctxT('copyPath'), icon: CTX_ICONS.link, action: () => copyCtxText(item.path) },
+                    { label: ctxT('copyLink'), icon: CTX_ICONS.link, action: () => copyCtxText(absoluteCtxUrl('/?dir=' + encodeURIComponent(item.path))) },
+                    { label: ctxT('downloadZip'), icon: CTX_ICONS.download, action: () => { window.location.href = '/download-zip?paths=' + encodeURIComponent(item.path); } },
+                    { label: ctxT('refreshView'), icon: CTX_ICONS.refresh, action: () => refreshCurrentView() }
+                ]}
+            ]);
+        } else {
+            openCtxMenu(x, y, [
+                { items: [{ label: ctxT('open'), icon: CTX_ICONS.open, action: () => openFilePreviewModal(item) }] },
+                { items: [
+                    { label: ctxT('copyLink'), icon: CTX_ICONS.link, action: () => copyCtxText(absoluteCtxUrl('/api/view?path=' + encodeURIComponent(item.path))) },
+                    { label: ctxT('copyPath'), icon: CTX_ICONS.link, action: () => copyCtxText(item.path) },
+                    { label: ctxT('download'), icon: CTX_ICONS.download, action: () => window.open('/api/download?path=' + encodeURIComponent(item.path), '_blank') }
+                ]}
+            ]);
+        }
+    }
+
+    function openViewCtxMenu(x, y) {
+        const canSelectAll = (currentFolderItems || []).length > 0 && !activeSearch;
+        openCtxMenu(x, y, [
+            { items: [
+                { label: ctxT('refreshView'), icon: CTX_ICONS.refresh, action: () => refreshCurrentView() },
+                { label: ctxT('selectAll'), icon: CTX_ICONS.select, disabled: !canSelectAll, action: selectAllCtx },
+                { label: ctxT('clearSelection'), icon: CTX_ICONS.clear, disabled: selectedItemsMap.size === 0, action: clearSelectionCtx }
+            ]}
+        ]);
+    }
+
+    function openPlayerCtxMenu(x, y) {
+        const art = artPlayerInstance;
+        if (!art) return;
+        const safe = (fn) => () => { try { fn(); } catch (err) { console.log('Context action failed:', err); } };
+        let isPlaying = true;
+        try { isPlaying = !!(art.video && !art.video.paused); } catch (err) { isPlaying = true; }
+        const seekBy = (delta) => safe(() => {
+            const media = art.video;
+            if (!media) return;
+            const max = media.duration || 0;
+            const next = Math.min(Math.max(0, (art.currentTime || 0) + delta), max || 1e9);
+            art.currentTime = next;
+        });
+        const currentRate = (() => { try { return art.playbackRate || 1; } catch (err) { return 1; } })();
+        const speedChildren = [0.5, 0.75, 1, 1.25, 1.5, 2].map((rate) => ({
+            label: rate === 1 ? ctxT('speedNormal') + ' (1\u00d7)' : rate + '\u00d7',
+            checked: Math.abs(currentRate - rate) < 0.01,
+            action: safe(() => {
+                art.playbackRate = rate;
+                showInfoToast(ctxT('speedSet') + ' ' + rate + '\u00d7');
+            })
+        }));
+        openCtxMenu(x, y, [
+            { items: [
+                { label: isPlaying ? ctxT('pause') : ctxT('play'), icon: isPlaying ? CTX_ICONS.pause : CTX_ICONS.play, action: safe(() => {
+                    const media = art.video;
+                    if (!media) return;
+                    if (media.paused) art.play(); else art.pause();
+                }) },
+                { label: ctxT('back10'), icon: CTX_ICONS.back10, action: seekBy(-10) },
+                { label: ctxT('fwd10'), icon: CTX_ICONS.fwd10, action: seekBy(10) }
+            ]},
+            { items: [
+                { label: ctxT('speed'), icon: CTX_ICONS.speed, children: speedChildren },
+                { label: ctxT('loop'), icon: CTX_ICONS.loop, children: [
+                    { label: ctxT('loopOn'), action: safe(() => { art.video.loop = true; showInfoToast(ctxT('loopSetOn')); }) },
+                    { label: ctxT('loopOff'), action: safe(() => { art.video.loop = false; showInfoToast(ctxT('loopSetOff')); }) }
+                ]},
+                { label: ctxT('pip'), icon: CTX_ICONS.pip, action: safe(() => {
+                    const media = art.video;
+                    if (!media || !media.requestPictureInPicture) { showInfoToast(ctxT('pipUnavailable')); return; }
+                    if (document.pictureInPictureElement) {
+                        document.exitPictureInPicture();
+                    } else {
+                        media.requestPictureInPicture().catch(() => {});
+                    }
+                })},
+                { label: ctxT('screenshot'), icon: CTX_ICONS.camera, action: safe(() => { art.screenshot(); }) }
+            ]},
+            { items: [
+                { label: ctxT('copyStream'), icon: CTX_ICONS.link, action: safe(() => {
+                    copyCtxText(new URL(art.option.url, window.location.href).href);
+                }) },
+                { label: ctxT('download'), icon: CTX_ICONS.download, action: safe(() => {
+                    window.open(art.option.url, '_blank');
+                }) }
+            ]}
+        ]);
+    }
+
+    function initCtxMenu() {
+        document.addEventListener('contextmenu', (e) => {
+            const target = e.target;
+            if (ctxRoot && !ctxRoot.classList.contains('hidden')) {
+                if (ctxRoot.contains(target)) { e.preventDefault(); return; }
+                closeCtxMenu();
+            }
+            if (target.closest('input, textarea, [contenteditable="true"]')) return;
+            if (Date.now() < ctxSuppressClickUntil) { e.preventDefault(); return; }
+
+            const playerZone = target.closest('#lb-artplayer-container');
+            if (playerZone && artPlayerInstance) {
+                e.preventDefault();
+                openPlayerCtxMenu(e.clientX, e.clientY);
+                return;
+            }
+
+            const card = target.closest('.item-card');
+            if (card && card.__ctxItem) {
+                e.preventDefault();
+                openItemCtxMenu(e.clientX, e.clientY, card.__ctxItem);
+                return;
+            }
+
+            if (target.closest('#grid')) {
+                e.preventDefault();
+                openViewCtxMenu(e.clientX, e.clientY);
+            }
+        });
+
+        document.addEventListener('click', (e) => {
+            if (Date.now() < ctxSuppressClickUntil && ctxRoot && !ctxRoot.contains(e.target)) {
+                e.stopPropagation();
+                e.preventDefault();
+                return;
+            }
+            closeCtxMenu();
+        }, true);
+
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && ctxRoot && !ctxRoot.classList.contains('hidden')) {
+                e.preventDefault();
+                e.stopPropagation();
+                closeCtxMenu();
+            }
+        }, true);
+
+        window.addEventListener('scroll', () => closeCtxMenu(), true);
+        window.addEventListener('resize', closeCtxMenu);
+        window.addEventListener('blur', closeCtxMenu);
+
+        // Mobile parity: long-press opens the same menu as right-click
+        document.addEventListener('touchstart', (e) => {
+            const touch = e.touches && e.touches[0];
+            if (!touch) return;
+            const target = touch.target;
+            if (target.closest('input, textarea, [contenteditable="true"]')) return;
+            const playerZone = target.closest('#lb-artplayer-container');
+            const card = target.closest('.item-card');
+            const eligible = (playerZone && artPlayerInstance) || (card && card.__ctxItem);
+            if (!eligible) return;
+            ctxLongPressStart = { x: touch.clientX, y: touch.clientY };
+            clearTimeout(ctxLongPressTimer);
+            ctxLongPressTimer = setTimeout(() => {
+                ctxLongPressTimer = null;
+                ctxSuppressClickUntil = Date.now() + 900;
+                if (navigator.vibrate) { try { navigator.vibrate(12); } catch (err) { /* no haptics */ } }
+                if (playerZone && artPlayerInstance) {
+                    openPlayerCtxMenu(ctxLongPressStart.x, ctxLongPressStart.y);
+                } else if (card && card.__ctxItem) {
+                    openItemCtxMenu(ctxLongPressStart.x, ctxLongPressStart.y, card.__ctxItem);
+                }
+            }, 550);
+        }, { passive: true });
+
+        const cancelCtxLongPress = () => {
+            clearTimeout(ctxLongPressTimer);
+            ctxLongPressTimer = null;
+        };
+        document.addEventListener('touchmove', (e) => {
+            if (!ctxLongPressTimer || !ctxLongPressStart) return;
+            const touch = e.touches && e.touches[0];
+            if (!touch) { cancelCtxLongPress(); return; }
+            const dx = touch.clientX - ctxLongPressStart.x;
+            const dy = touch.clientY - ctxLongPressStart.y;
+            if ((dx * dx) + (dy * dy) > 144) cancelCtxLongPress();
+        }, { passive: true });
+        document.addEventListener('touchend', cancelCtxLongPress, { passive: true });
+        document.addEventListener('touchcancel', cancelCtxLongPress, { passive: true });
+    }
+
+    initCtxMenu();
+
+    // ==============================
     // Recursive streamed search (Windows-style live results)
     // ==============================
 
@@ -2183,6 +2613,8 @@
         const card = document.createElement('div');
         const isSelected = selectedItemsMap.has(item.path);
         card.className = isSelected ? 'item-card selected-card' : 'item-card';
+        // Exposed for the right-click / long-press context menu
+        card.__ctxItem = item;
 
         const iconKind = getFileIconKind(item);
         const isMedia = item.isMediaImage || item.isMediaVideo || isMediaFileName(item.name, item.mimeType);
