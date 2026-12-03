@@ -22,5 +22,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "FluxLink"
+rootProject.name = "AirSlice"
 include(":app")

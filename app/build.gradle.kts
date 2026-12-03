@@ -9,11 +9,11 @@ plugins {
 }
 
 android {
-    namespace = "com.anasdev.fluxlink"
+    namespace = "com.anasdev.airslice"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.anasdev.fluxlink"
+        applicationId = "com.anasdev.airslice"
         minSdk = 26
         targetSdk = 37
         versionCode = 7

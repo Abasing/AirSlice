@@ -22,7 +22,7 @@
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="AllFilesAccessPolicy,ScopedStorage" />
 
     <application
-        android:name=".di.FluxLinkApplication"
+        android:name=".di.AirSliceApplication"
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
@@ -31,13 +31,13 @@
         android:localeConfig="@xml/locales_config"
         android:roundIcon="@mipmap/ic_launcher_final_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.FluxLink"
+        android:theme="@style/Theme.AirSlice"
         android:usesCleartextTraffic="true">
 
         <activity
             android:name=".presentation.MainActivity"
             android:exported="true"
-            android:theme="@style/Theme.FluxLink"
+            android:theme="@style/Theme.AirSlice"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -55,12 +55,12 @@
         <activity
             android:name=".presentation.ClipboardPushActivity"
             android:exported="false"
-            android:theme="@style/Theme.FluxLink.Transparent"
+            android:theme="@style/Theme.AirSlice.Transparent"
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:launchMode="singleInstance" />
 
-        <!-- Guest Mode: browse and stream from another FluxLink device on the network -->
+        <!-- Guest Mode: browse and stream from another AirSlice device on the network -->
         <activity
             android:name=".presentation.ui.screens.GuestActivity"
             android:exported="false" />
