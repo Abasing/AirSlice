@@ -22,6 +22,9 @@
             directory: 'Directory',
             folder: 'Folder',
             emptyFolder: 'This folder is empty',
+            offlineBadge: 'Offline',
+            reconnectingNow: 'Connection lost — reconnecting automatically. Your library stays right where it is.',
+            offlineCached: 'Offline — showing the folder you already loaded',
             noMatchQuery: (q) => `No files matching "${q}"`,
             scanningFolder: 'Scanning folder content…',
             sortName: 'Sort by Name',
@@ -155,6 +158,9 @@
             directory: 'مجلد',
             folder: 'مجلد',
             emptyFolder: 'هذا المجلد فارغ',
+            offlineBadge: 'غير متصل',
+            reconnectingNow: 'انقطع الاتصال — إعادة اتصال تلقائية. تبقى مكتبتك كما هي تمامًا.',
+            offlineCached: 'غير متصل — عرض المجلد الذي تم تحميله مسبقًا',
             noMatchQuery: (q) => `لا توجد ملفات تطابق "${q}"`,
             scanningFolder: 'جارٍ قراءة محتوى المجلد…',
             sortName: 'الترتيب بالاسم',
@@ -276,6 +282,7 @@
     let currentFolderData = null;
     let currentFolderItems = [];
     let permissionLimitedFlag = false;
+    let folderCacheReady = false;
     let currentImagesList = [];
     let currentImageIndex = -1;
     let selectedItemsMap = new Map(); // path -> item
@@ -426,6 +433,7 @@
         initDragAndDrop();
         initConfirmZipModal();
         initClipboardModal();
+        startHeartbeat();
         loadInitialData();
     });
 
@@ -1158,6 +1166,20 @@
 
         const player = new Artplayer(options);
 
+        // Resume where this file was last watched — same tab, after a refresh,
+        // or automatically after a reconnect. No prompts, no clicks.
+        player.on('ready', () => {
+            const saved = getResumePosition(videoItem.path);
+            if (saved > 20 && (!player.duration || saved < player.duration - 15)) {
+                try { player.currentTime = saved; } catch (err) { /* seek raced metadata */ }
+            }
+        });
+        player.on('video:timeupdate', () => {
+            if (!artPlayerInstance || artPlayerInstance !== player) return;
+            saveResumePosition(videoItem.path, player.currentTime, player.duration);
+        });
+        player.on('video:ended', () => clearResumePosition(videoItem.path));
+
         // Truthful playback failure: when the browser cannot decode the video track it
         // often still decodes audio, which looks like a black screen with sound
         player.on('error', () => {
@@ -1410,6 +1432,12 @@
     }
 
     function resetMediaPlayers() {
+        // Remember where this video was before teardown so the same file —
+        // and a reconnect resume — picks up exactly here.
+        if (artPlayerInstance && activeVideoPreview) {
+            saveResumePosition(activeVideoPreview.path, artPlayerInstance.currentTime, artPlayerInstance.duration);
+        }
+
         const audioPlayer = document.getElementById('lb-audio-player');
         const imagePlayer = document.getElementById('lb-image-player');
         const graphicThumb = document.getElementById('lb-graphic-thumb');
@@ -1938,17 +1966,25 @@
         const modal = document.getElementById('login-modal');
         const btnNavBack = document.getElementById('btn-nav-back');
 
-        if (grid) {
+        // Cache-first: a previously browsed folder paints instantly from the
+        // session cache and stays on screen while the network revalidates it.
+        const cached = !isRetry ? getCachedFolder(targetPath) : null;
+        if (cached && grid) {
+            renderCachedFolder(cached, pushHistory, btnNavBack);
+        }
+
+        if (grid && !cached) {
             grid.innerHTML = `<div class="loading-spinner">${t.scanningFolder}</div>`;
         }
-        if (itemCount) itemCount.innerText = t.itemsBadge(0);
-        setLiveStatus(null);
+        if (itemCount && !cached) itemCount.innerText = t.itemsBadge(0);
+        if (!cached) setLiveStatus(null);
 
         const url = targetPath
             ? `/api/files?path=${encodeURIComponent(targetPath)}`
             : '/api/files';
 
         const streamedItems = [];
+        const seenPaths = cached ? new Set(cached.items.map(i => i.path)) : null;
 
         try {
             const res = await fetch(url, { signal });
@@ -1961,6 +1997,7 @@
 
             if (modal) modal.classList.add('hidden');
             folderRetryAttempt = 0;
+            setOnline(true);
 
             await consumeNdjsonStream(res, {
                 onHeader(header) {
@@ -1982,22 +2019,36 @@
                     }
 
                     updateBreadcrumbs(header.currentPath);
-                    if (grid) grid.innerHTML = '';
+                    // While revalidating over an already-painted cache the grid
+                    // is left untouched — no flash, no reset.
+                    if (grid && !cached) grid.innerHTML = '';
                 },
                 onItem(item) {
                     streamedItems.push(item);
+                    if (seenPaths && seenPaths.has(item.path)) return;
                     appendItemCard(item, {});
                     if (itemCount) itemCount.innerText = t.itemsBadge(streamedItems.length);
                 },
                 onDone() {
                     currentFolderItems = streamedItems;
+                    storeFolderCache(targetPath, currentFolderData, streamedItems);
                     renderGrid();
                 }
             });
 
         } catch (err) {
             if (err.name === 'AbortError') return;
-            scheduleFolderRetry(targetPath, pushHistory);
+            noteFetchFailure();
+            if (!cached) {
+                // Offline fallback: paint the last known content of this folder
+                // from the session cache while the retry loop reconnects.
+                const stale = getCachedFolder(targetPath);
+                if (stale && grid) {
+                    renderCachedFolder(stale, false, btnNavBack);
+                    setLiveStatus(t.offlineCached);
+                }
+            }
+            scheduleFolderRetry(targetPath, pushHistory, !!cached);
         }
     }
 
@@ -2006,17 +2057,186 @@
      * never asks the user to click anything — the view recovers on its own as soon
      * as the phone is reachable again.
      */
-    function scheduleFolderRetry(targetPath, pushHistory) {
+    function scheduleFolderRetry(targetPath, pushHistory, keepGrid = false) {
         folderRetryAttempt++;
         const grid = document.getElementById('grid');
-        if (grid) {
+        if (grid && !keepGrid) {
             grid.innerHTML = `<div class="loading-spinner">${t.reconnectingAttempt(folderRetryAttempt)}</div>`;
+        } else {
+            setLiveStatus(t.reconnectingAttempt(folderRetryAttempt));
         }
         const delay = Math.min(6000, 700 * folderRetryAttempt);
         folderRetryTimer = setTimeout(() => {
             folderRetryTimer = null;
             loadFolder(targetPath, pushHistory, true);
         }, delay);
+    }
+
+    // ==============================
+    // Session resilience: folder cache + heartbeat + resume
+    // ==============================
+
+    // LRU folder cache: browsed folders survive interruptions so the guest can
+    // keep working with what was already loaded — nothing resets, nothing reloads.
+    const FOLDER_CACHE_LIMIT = 30;
+    const ROOT_CACHE_KEY = '@root';
+    const folderCache = new Map();
+
+    function folderCacheKey(path) {
+        return path || ROOT_CACHE_KEY;
+    }
+
+    function storeFolderCache(path, header, items) {
+        try {
+            const key = folderCacheKey(path);
+            folderCache.delete(key);
+            folderCache.set(key, { header, items, at: Date.now() });
+            while (folderCache.size > FOLDER_CACHE_LIMIT) {
+                const oldest = folderCache.keys().next().value;
+                folderCache.delete(oldest);
+            }
+        } catch (err) { /* cache is best-effort */ }
+    }
+
+    function getCachedFolder(path) {
+        return folderCache.get(folderCacheKey(path)) || null;
+    }
+
+    function renderCachedFolder(cached, pushHistory, btnNavBack) {
+        currentPath = cached.header.currentPath;
+        currentFolderData = cached.header;
+        permissionLimitedFlag = !!cached.header.permissionLimited;
+        currentFolderItems = cached.items;
+        if (btnNavBack) btnNavBack.classList.toggle('hidden', !cached.header.parentPath);
+        if (pushHistory) {
+            const stateObj = { folderPath: cached.header.currentPath, isRoot: !cached.header.parentPath };
+            const displayUrl = cached.header.currentPath ? `?dir=${encodeURIComponent(cached.header.currentPath)}` : window.location.pathname;
+            window.history.pushState(stateObj, '', displayUrl);
+        }
+        updateBreadcrumbs(cached.header.currentPath);
+        renderGrid();
+    }
+
+    // Heartbeat: a tiny probe every few seconds notices interruptions long
+    // before the user does. Recovery is automatic — cached folders stay,
+    // the open player resumes, and nothing reloads.
+    let heartbeatTimer = null;
+    let heartbeatFailures = 0;
+    let offlineMode = false;
+
+    function startHeartbeat() {
+        ensureReconnectBanner();
+        if (heartbeatTimer) clearInterval(heartbeatTimer);
+        heartbeatTimer = setInterval(heartbeatTick, 4000);
+        window.addEventListener('online', () => heartbeatTick());
+        window.addEventListener('offline', () => {
+            heartbeatFailures = 99;
+            setOnline(false);
+        });
+        heartbeatTick();
+    }
+
+    async function heartbeatTick() {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 5000);
+        try {
+            const res = await fetch('/api/server-info', { signal: controller.signal, cache: 'no-store' });
+            clearTimeout(timeout);
+            if (!res.ok) throw new Error('status ' + res.status);
+            heartbeatFailures = 0;
+            if (offlineMode) {
+                setOnline(true);
+                // Seamlessly restore what the user had open — the current folder
+                // revalidates over its cached paint and the player keeps rolling.
+                loadFolder(currentPath || null, false, false);
+                if (artPlayerInstance && !artPlayerInstance.paused) {
+                    try { artPlayerInstance.play(); } catch (err) { /* autoplay policy */ }
+                }
+            }
+        } catch (err) {
+            clearTimeout(timeout);
+            heartbeatFailures++;
+            if (heartbeatFailures >= 2 && !offlineMode) setOnline(false);
+        }
+    }
+
+    function noteFetchFailure() {
+        heartbeatFailures++;
+        if (heartbeatFailures >= 2 && !offlineMode) setOnline(false);
+    }
+
+    function setOnline(online) {
+        const nextOffline = !online;
+        if (nextOffline === offlineMode) return;
+        offlineMode = nextOffline;
+        const banner = document.getElementById('reconnect-banner');
+        const connBadge = document.getElementById('conn-badge');
+        if (banner) banner.classList.toggle('visible', offlineMode);
+        if (connBadge && offlineMode) {
+            connBadge.className = 'connection-badge connection-offline';
+            const text = connBadge.querySelector('.conn-text') || connBadge;
+            text.textContent = t.offlineBadge;
+        }
+        if (!offlineMode && connBadge) {
+            loadServerInfo(); // restores the real connection-mode label
+        }
+    }
+
+    function ensureReconnectBanner() {
+        if (document.getElementById('reconnect-banner')) return;
+        const banner = document.createElement('div');
+        banner.id = 'reconnect-banner';
+        banner.innerHTML = `<span class="reconnect-dot"></span><span>${t.reconnectingNow}</span>`;
+        document.body.appendChild(banner);
+    }
+
+    // Playback resume memory: per-file position kept in localStorage, restored
+    // silently when the same video opens again (new tab, refresh or reconnect).
+    const RESUME_KEY = 'airslice_resume_v1';
+    let resumeSaveAt = 0;
+
+    function readResumeMap() {
+        try {
+            return JSON.parse(localStorage.getItem(RESUME_KEY) || '{}');
+        } catch (err) {
+            return {};
+        }
+    }
+
+    function saveResumePosition(path, seconds, duration) {
+        if (!path || !seconds || seconds < 5) return;
+        if (duration && seconds > duration - 15) {
+            clearResumePosition(path);
+            return;
+        }
+        const now = Date.now();
+        if (now - resumeSaveAt < 4000) return;
+        resumeSaveAt = now;
+        try {
+            const map = readResumeMap();
+            map[path] = { t: Math.floor(seconds), d: duration ? Math.floor(duration) : 0, at: now };
+            const entries = Object.entries(map);
+            if (entries.length > 60) {
+                entries.sort((a, b) => a[1].at - b[1].at)
+                    .slice(0, entries.length - 40)
+                    .forEach(([k]) => delete map[k]);
+            }
+            localStorage.setItem(RESUME_KEY, JSON.stringify(map));
+        } catch (err) { /* storage full */ }
+    }
+
+    function getResumePosition(path) {
+        if (!path) return 0;
+        const entry = readResumeMap()[path];
+        return entry && entry.t ? entry.t : 0;
+    }
+
+    function clearResumePosition(path) {
+        try {
+            const map = readResumeMap();
+            delete map[path];
+            localStorage.setItem(RESUME_KEY, JSON.stringify(map));
+        } catch (err) { /* storage full */ }
     }
 
     // ==============================
