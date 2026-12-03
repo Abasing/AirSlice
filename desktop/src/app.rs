@@ -700,8 +700,10 @@ impl AirSliceApp {
                             .size(13.0),
                         );
                         ui.add(
-                            egui::ProgressBar::new((storage.used_percentage / 100.0).clamp(0.0, 1.0))
-                                .text(format!("{:.0}% used", storage.used_percentage)),
+                            egui::ProgressBar::new(
+                                ((storage.used_percentage / 100.0).clamp(0.0, 1.0)) as f32,
+                            )
+                            .text(format!("{:.0}% used", storage.used_percentage)),
                         );
                         ui.add_space(10.0);
                     }
@@ -737,7 +739,7 @@ impl AirSliceApp {
                             .color(TEXT_DIM)
                             .strong(),
                     );
-                    ui.label(
+                    ui.add(
                         egui::Label::new(
                             egui::RichText::new(title).size(13.0).color(TEXT_MAIN),
                         )
@@ -746,7 +748,7 @@ impl AirSliceApp {
                     if status.duration > 0.0 {
                         ui.add(
                             egui::ProgressBar::new(
-                                (status.time_pos / status.duration).clamp(0.0, 1.0),
+                                ((status.time_pos / status.duration).clamp(0.0, 1.0)) as f32,
                             )
                             .text(format!(
                                 "{} / {}",
