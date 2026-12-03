@@ -1,0 +1,19 @@
+[package]
+name = "airslice-desktop"
+version = "0.1.0"
+edition = "2021"
+description = "AirSlice native desktop client - streams from the phone with full codec support via mpv"
+license = "MIT"
+
+[dependencies]
+eframe = "0.28"
+ureq = { version = "2.10", features = ["json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
