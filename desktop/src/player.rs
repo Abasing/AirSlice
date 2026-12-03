@@ -7,8 +7,14 @@
 // software, which is exactly what browsers refuse to do for HEVC/x265.
 
 use serde_json::json;
+// Windows-only IPC plumbing imports these; keep them intact on non-Windows
+// dev hosts (cfg'd functions disappear there, so the linter sees no use).
+#[cfg_attr(not(windows), allow(unused_imports))]
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+#[cfg_attr(not(windows), allow(unused_imports))]
+use std::time::Duration;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};

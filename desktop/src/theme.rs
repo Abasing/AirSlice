@@ -77,7 +77,10 @@ pub fn configure_theme(ctx: &egui::Context) {
 // Segoe UI when running on Windows (file read is non-const, so this lives in
 // a function); bundled defaults everywhere else.
 fn build_fonts() -> egui::FontDefinitions {
-    let fonts = egui::FontDefinitions::default();
+    // Windows-only mutation below (font injection); cargo fix on other hosts
+    // must not strip the `mut`.
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut fonts = egui::FontDefinitions::default();
     #[cfg(windows)]
     {
         let font_dir = r"C:\Windows\Fonts";
