@@ -7,12 +7,26 @@ Chrome guests cannot decode.
 
 - Built with Rust + egui (no Electron, no Chromium, no webview). Idle RAM stays in
   the tens of megabytes; mpv only wakes up when you play something.
+- Fluent-2 / OLED interface: seamless title bar with live pills, a nav rail
+  (Stream & Media / File Relay / This PC Host / Shared Clipboard / Settings),
+  and a 16:9 media grid with phone-generated thumbnails.
 - Browse the phone's shared storage, stream instantly over Wi-Fi / hotspot / USB.
 - Recursive search streams matches while the phone is still scanning.
-- Video plays in an mpv window with its full on-screen controls; the app sidebar
-  mirrors pause / seek / speed / volume over mpv's IPC pipe.
-- Phones on the same LAN announce themselves (LocalSend-style UDP discovery), so
-  connecting is a tap, not an IP-typing exercise.
+- Video plays in an mpv window with its full on-screen controls; the app mirrors
+  pause / seek / speed / volume over mpv's IPC pipe, with hardware decoding
+  (D3D11VA / NVDEC) on by default.
+- Zero-bloat resume: a single capped `playback_state.json` remembers timestamps,
+  draws 2px progress hairlines on partially watched cards and shows a
+  "Continue watching" pill plus a non-blocking "Resumed at … • Start Over" toast.
+- **Share from This PC**: pin folders (drag-and-drop works), and the app hosts
+  them back to every AirSlice peer — phones see the PC in discovery, any browser
+  can browse `http://<pc-ip>:8080`, and other AirSlice clients can pair with it
+  directly. Only pinned folders are reachable; private mode goes fully unlisted
+  behind a passphrase.
+- Phones and PCs on the same LAN announce themselves (LocalSend-style UDP
+  discovery), so connecting is a tap, not an IP-typing exercise.
+- The app docks into a dynamic-island pill (top island or right edge, your
+  choice) that keeps playback state visible while out of the way.
 - The app updates itself in one click straight from the official GitHub releases.
 
 ## Build
@@ -32,17 +46,19 @@ CI publishes a GitHub release tagged `desktop-vX.Y.Z` (version read from
 
 ## Themed installer
 
-`desktop/installer/` builds `airslice-installer`, a small egui app that reuses the
-client's dark Apple-style theme and swaps the native Windows chrome for a seamless
-custom title bar (drag surface plus painted vector minimize / maximize / close
-buttons). CI hands it the packaged zip via `AIRSLICE_PAYLOAD` and `build.rs` embeds
-it with `include_bytes!`, so the setup exe never depends on files sitting next to
-it. It installs into a folder of your choice (default `%LOCALAPPDATA%\AirSlice`),
-optionally creates desktop and Start menu shortcuts, and registers an HKCU
-uninstall entry that runs a generated `uninstall.ps1` — no admin rights needed,
-and uninstalling from Windows Settings removes everything it touched. Dev builds
-without `AIRSLICE_PAYLOAD` embed a placeholder and instead copy payload files
-found next to the installer exe, so `cargo run` keeps working.
+`desktop/installer/` builds `airslice-installer`, a compact obsidian setup window
+(430px, prototype-matched): hardware-card option rows with painted switches
+(Start with Windows, Explorer context menu, shortcuts), an inline destination
+drawer, a single white progress bar, and the same dynamic-island dock pill
+(top or right). CI hands it the packaged zip via `AIRSLICE_PAYLOAD` and
+`build.rs` embeds it with `include_bytes!`, so the setup exe never depends on
+files sitting next to it. It installs into a folder of your choice (default
+`%LOCALAPPDATA%\AirSlice`), registers an HKCU uninstall entry that runs a
+generated `uninstall.ps1` — no admin rights needed, and uninstalling from
+Windows Settings removes everything it touched, including the Run key and the
+context-menu entries. Dev builds without `AIRSLICE_PAYLOAD` embed a placeholder
+and instead copy payload files found next to the installer exe, so `cargo run`
+keeps working.
 
 ## Self-updates
 
@@ -60,5 +76,4 @@ mpv or drop `mpv.exe` beside the app.
 ## Roadmap
 
 - Embed mpv inside the app window (child HWND) for a single-window player.
-- Share PC folders back to the phone / other guests (PC as a host).
 - Per-request audio track picker for multi-audio files.
