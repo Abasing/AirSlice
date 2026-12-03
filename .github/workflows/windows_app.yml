@@ -41,16 +41,18 @@ jobs:
           $headers = @{ 'User-Agent' = 'airslice-ci' }
           try {
             $rel = Invoke-RestMethod -Headers $headers 'https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest'
-            $asset = $rel.assets | Where-Object { $_.name -like 'mpv-x86_64-*.tar.gz' } | Select-Object -First 1
+            $asset = $rel.assets | Where-Object { $_.name -match '^mpv-x86_64-[0-9].*\.7z$' } | Select-Object -First 1
             if ($asset) {
               Write-Host "Downloading $($asset.name)"
-              Invoke-WebRequest -Headers $headers -Uri $asset.browser_download_url -OutFile mpv.tar.gz
-              tar -xf mpv.tar.gz
-              $exe = Get-ChildItem -Recurse -Filter mpv.exe | Select-Object -First 1
+              Invoke-WebRequest -Headers $headers -Uri $asset.browser_download_url -OutFile mpv.7z
+              & "C:\Program Files\7-Zip\7z.exe" x mpv.7z -y -ompv_extract | Out-Null
+              $exe = Get-ChildItem -Recurse -Path mpv_extract -Filter mpv.exe | Select-Object -First 1
               if ($exe) {
                 New-Item -ItemType Directory -Force -Path package | Out-Null
                 Copy-Item $exe.FullName package/mpv.exe
                 Write-Host "Bundled mpv.exe ($([math]::Round($exe.Length/1MB,1)) MB)"
+              } else {
+                Write-Warning 'mpv.exe not found inside the archive'
               }
             } else {
               Write-Warning 'No mpv asset found in the latest release'
