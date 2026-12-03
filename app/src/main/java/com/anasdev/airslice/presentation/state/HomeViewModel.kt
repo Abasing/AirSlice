@@ -314,7 +314,7 @@ class HomeViewModel @Inject constructor(
             hasStorageAccess = checkStoragePermission()
         )
         refreshCacheSize()
-        probeStorageScanHealth()
+        probeStorageScanHealthy()
     }
 
     /**

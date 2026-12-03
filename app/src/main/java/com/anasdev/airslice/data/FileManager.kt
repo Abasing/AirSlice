@@ -123,7 +123,11 @@ class FileManager @Inject constructor(
         //    canRead()/exists() check is a known liar while listFiles() succeeds.
         val rawListing = try { targetDir.listFiles() } catch (_: Exception) { null }
         if (rawListing != null) {
-            val files = if (showHiddenFiles) rawListing else rawListing.filter { !it.name.startsWith(".") }
+            val files: List<File> = if (showHiddenFiles) {
+                rawListing.toList()
+            } else {
+                rawListing.filter { !it.name.startsWith(".") }
+            }
             itemsList.addAll(files.map { buildFileMetadata(it) })
         }
         val scanDenied = rawListing == null
