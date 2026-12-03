@@ -1,6 +1,6 @@
 [package]
 name = "airslice-installer"
-version = "0.1.2"
+version = "0.2.0"
 edition = "2021"
 description = "AirSlice themed self-contained Windows installer"
 license = "MIT"
@@ -21,6 +21,11 @@ egui_extras = { version = "0.28", features = ["image"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 rfd = "0.15"
 zip = { version = "2.2", default-features = false, features = ["deflate"] }
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+# Only for GetSystemMetrics (island-pill placement); zero runtime bloat.
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]
 winresource = "0.1"

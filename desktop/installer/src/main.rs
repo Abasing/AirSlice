@@ -1,17 +1,14 @@
-// AirSlice installer: a small themed egui app that installs the desktop client
-// plus its bundled mpv.exe into a folder of the user's choice, creates optional
-// shortcuts, and registers an HKCU uninstall entry.
+// AirSlice installer — the compact obsidian setup from the approved
+// prototype: a fixed 430px window, hardware-card option rows with painted
+// switches (Start with Windows, Explorer context menu, shortcuts), an inline
+// destination drawer, a single white progress bar, and a dynamic-island dock
+// pill (top or right edge, user selectable) that survives a minimize during
+// the install.
 //
 // The setup exe is FULLY SELF-CONTAINED: build.rs embeds the payload zip
 // (AirSlice.exe + mpv.exe + README) via include_bytes!, so a single
-// AirSlice-Setup.exe download installs everything with no sidecar files and
-// never shows a "file not found" wall. Dev builds embed a placeholder instead
-// and fall back to payload files next to the exe, so `cargo run` still works.
-//
-// The native Windows chrome is replaced by a seamless custom title bar, and
-// the theme constants are mirrored from desktop/src/app.rs so installer and
-// app feel like one product — same OLED fills, same accent, same vector
-// window controls, same fonts.
+// AirSlice-Setup.exe installs everything with no sidecar files. Dev builds
+// embed a placeholder and fall back to payload files next to the exe.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -21,27 +18,27 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-// Theme constants mirrored from desktop/src/app.rs.
-const ACCENT: egui::Color32 = egui::Color32::from_rgb(10, 132, 255);
-const TEXT_MAIN: egui::Color32 = egui::Color32::from_rgb(245, 245, 247);
-const TEXT_DIM: egui::Color32 = egui::Color32::from_rgb(152, 152, 157);
+// ---- Theme (mirrors desktop/src/theme.rs) ----
+const BG_WINDOW: egui::Color32 = egui::Color32::from_rgb(18, 18, 21);
+const BG_CANVAS: egui::Color32 = egui::Color32::from_rgb(9, 9, 11);
+const CARD: egui::Color32 = egui::Color32::from_rgb(24, 24, 28);
+const CARD_HOVER: egui::Color32 = egui::Color32::from_rgb(32, 32, 38);
+const WHITE: egui::Color32 = egui::Color32::from_rgb(250, 250, 250);
+const INK: egui::Color32 = egui::Color32::from_rgb(9, 9, 11);
+const TEXT_MAIN: egui::Color32 = egui::Color32::from_rgb(250, 250, 250);
+const TEXT_SECONDARY: egui::Color32 = egui::Color32::from_rgb(161, 161, 170);
+const TEXT_MUTED: egui::Color32 = egui::Color32::from_rgb(113, 113, 122);
+const HAIRLINE: egui::Color32 = egui::Color32::from_rgba_premultiplied(20, 20, 20, 20);
+const HAIRLINE_STRONG: egui::Color32 = egui::Color32::from_rgba_premultiplied(41, 41, 41, 41);
+const DONE_GREEN: egui::Color32 = egui::Color32::from_rgb(34, 197, 94);
 const TEXT_ERROR: egui::Color32 = egui::Color32::from_rgb(255, 105, 97);
-const DONE_GREEN: egui::Color32 = egui::Color32::from_rgb(48, 209, 88);
-const PANEL_FILL: egui::Color32 = egui::Color32::from_rgb(16, 16, 20);
-const WINDOW_FILL: egui::Color32 = egui::Color32::from_rgb(22, 22, 27);
-const EXTREME_BG: egui::Color32 = egui::Color32::from_rgb(10, 10, 13);
-const FAINT_BG: egui::Color32 = egui::Color32::from_rgb(24, 24, 30);
-// Hover tints for the painted window buttons; close uses the app's red.
 const CHROME_HOVER: egui::Color32 = egui::Color32::from_rgb(58, 58, 64);
 const CLOSE_HOVER: egui::Color32 = egui::Color32::from_rgb(196, 43, 28);
-// Kind colors from app.rs, reused for the payload list bullets.
-const DOT_VIDEO: egui::Color32 = egui::Color32::from_rgb(10, 132, 255);
-const DOT_IMAGE: egui::Color32 = egui::Color32::from_rgb(48, 209, 88);
-const DOT_AUDIO: egui::Color32 = egui::Color32::from_rgb(191, 90, 242);
-const DOT_OTHER: egui::Color32 = egui::Color32::from_rgb(120, 120, 128);
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const REG_KEY: &str = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\AirSlice";
+const REG_UNINSTALL: &str = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\AirSlice";
+const REG_RUN: &str = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+const REG_CONTEXT_DIR: &str = "HKCU\\Software\\Classes\\Directory\\shell\\AirSlice";
 const MARKER: &str = "dev-build-no-payload.txt";
 
 /// The payload zip embedded at compile time (real payload in CI builds,
@@ -51,12 +48,12 @@ const EMBEDDED_PAYLOAD: &[u8] = include_bytes!(env!("AIRSLICE_STAGED_PAYLOAD"));
 fn main() {
     let viewport = egui::ViewportBuilder::default()
         .with_title("AirSlice Setup")
-        .with_inner_size([820.0, 640.0])
-        .with_min_inner_size([720.0, 580.0])
+        .with_inner_size([430.0, 470.0])
+        .with_min_inner_size([430.0, 470.0])
+        .with_max_inner_size([560.0, 800.0])
         // Seamless chrome: the title bar is drawn by us, not by Windows.
         .with_decorations(false)
-        .with_resizable(true)
-        .with_transparent(false);
+        .with_resizable(true);
     let viewport = match app_icon() {
         Some(icon) => viewport.with_icon(std::sync::Arc::new(icon)),
         None => viewport,
@@ -87,8 +84,8 @@ fn app_icon() -> Option<egui::IconData> {
     })
 }
 
-/// The two-step installer flow. `Installing` mirrors worker progress into the
-/// enum so each screen can be rendered without extra indirection.
+/// The install flow. `Installing` mirrors worker progress into the enum so
+/// each screen renders without extra indirection.
 #[derive(Clone)]
 enum Step {
     Welcome,
@@ -104,10 +101,12 @@ struct InstallShared {
     progress: f32,
     status: String,
     result: Option<Result<(), String>>,
-    // Welcome form fields, kept here so UI closures only need `&self`.
+    // Setup form fields, kept here so UI closures only need `&self`.
     dest: String,
-    desktop_shortcut: bool,
-    start_menu: bool,
+    dest_drawer_open: bool,
+    opt_startup: bool,
+    opt_context: bool,
+    opt_shortcuts: bool,
     launch_now: bool,
 }
 
@@ -118,8 +117,10 @@ impl InstallShared {
             status: String::new(),
             result: None,
             dest: default_install_dir(),
-            desktop_shortcut: true,
-            start_menu: true,
+            dest_drawer_open: false,
+            opt_startup: true,
+            opt_context: true,
+            opt_shortcuts: true,
             launch_now: true,
         }
     }
@@ -129,9 +130,10 @@ struct InstallerApp {
     ctx: egui::Context,
     step: Step,
     shared: Arc<Mutex<InstallShared>>,
-    // Our own maximize bookkeeping; the OS may disagree only if the user snaps
-    // the window with the keyboard, which an installer can safely ignore.
-    maximized: bool,
+    // Dock pill ("dynamic island"): top-center island or right edge.
+    dock_right: bool,
+    docked: bool,
+    dock_saved: Option<(egui::Pos2, egui::Vec2)>,
     // Auto-drive bookkeeping for ui-test screenshot runs (release builds
     // never enable the feature).
     #[cfg(feature = "ui-test")]
@@ -150,7 +152,9 @@ impl InstallerApp {
             ctx: cc.egui_ctx.clone(),
             step: Step::Welcome,
             shared: Arc::new(Mutex::new(InstallShared::new())),
-            maximized: false,
+            dock_right: read_saved_dock_is_right(),
+            docked: false,
+            dock_saved: None,
             #[cfg(feature = "ui-test")]
             pilot_step: None,
             #[cfg(feature = "ui-test")]
@@ -158,23 +162,20 @@ impl InstallerApp {
         }
     }
 
-    fn toggle_maximized(&mut self, ctx: &egui::Context) {
-        self.maximized = !self.maximized;
-        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(self.maximized));
-    }
-
     fn install_clicked(&mut self) {
         // Flip to Installing first, then hand the blocking work to a thread so
         // the window never freezes mid-copy (worker talks back via the mutex).
-        let (dest, want_desktop_shortcut, want_start_menu_shortcut) = match self.shared.lock() {
+        let (dest, opt_startup, opt_context, opt_shortcuts, dock_right) = match self.shared.lock() {
             Ok(mut state) => {
                 state.progress = 0.0;
                 state.status = "Preparing…".to_string();
                 state.result = None;
                 (
                     state.dest.trim().to_string(),
-                    state.desktop_shortcut,
-                    state.start_menu,
+                    state.opt_startup,
+                    state.opt_context,
+                    state.opt_shortcuts,
+                    self.dock_right,
                 )
             }
             Err(_) => return,
@@ -187,8 +188,10 @@ impl InstallerApp {
                 &shared,
                 &ctx,
                 &dest,
-                want_desktop_shortcut,
-                want_start_menu_shortcut,
+                opt_startup,
+                opt_context,
+                opt_shortcuts,
+                dock_right,
             );
         });
     }
@@ -254,7 +257,7 @@ impl InstallerApp {
         match self.step {
             Step::Welcome => {
                 if elapsed > Duration::from_secs(2) {
-                    if let Ok(dest) = std::env::var("FLUX_TEST_DEST") {
+                    if let Ok(dest) = std::env::var("AIRSLICE_TEST_DEST") {
                         if let Ok(mut state) = self.shared.lock() {
                             state.dest = dest;
                         }
@@ -274,334 +277,123 @@ impl InstallerApp {
         ctx.request_repaint_after(Duration::from_millis(50));
     }
 
-    fn ui_titlebar(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::top("titlebar")
-            .exact_height(42.0)
-            .frame(egui::Frame::none().fill(PANEL_FILL))
-            .show(ctx, |ui| {
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add_space(12.0);
-                    // Brand mark: a tiny accent chip, identical to app.rs chrome.
-                    let (rect, _) =
-                        ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
-                    ui.painter().rect_filled(rect, 4.0, ACCENT);
-                    ui.add_space(8.0);
-                    ui.label(
-                        egui::RichText::new("AirSlice Setup")
-                            .strong()
-                            .size(13.5)
-                            .color(TEXT_MAIN),
-                    );
+    // ---- Dock pill ("dynamic island", top or right) ----
 
-                    // The rest of the bar is a drag surface; 120px stays reserved
-                    // for the three 30px chrome buttons so they remain clickable.
-                    let drag_width = (ui.available_width() - 120.0).max(0.0);
-                    let drag = ui.allocate_response(
-                        egui::vec2(drag_width, ui.available_height()),
-                        egui::Sense::click_and_drag(),
-                    );
-                    if drag.dragged() {
-                        ui.ctx()
-                            .send_viewport_cmd(egui::ViewportCommand::StartDrag);
-                    }
-                    if drag.double_clicked() {
-                        self.toggle_maximized(ui.ctx());
-                    }
-
-                    // Vector window controls, drawn exactly like app.rs —
-                    // no font glyphs, no coverage surprises.
-                    if window_button(ui, "minimize") {
-                        ui.ctx()
-                            .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-                    }
-                    if window_button(ui, "maximize") {
-                        self.toggle_maximized(ui.ctx());
-                    }
-                    if window_button(ui, "close") {
-                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
-                });
-            });
-    }
-
-    fn ui_welcome(&mut self, ctx: &egui::Context) {
-        let mut install_pressed = false;
-        egui::CentralPanel::default().show(ctx, |ui| {
-            // The welcome card is taller than the minimum window, so it scrolls
-            // gracefully instead of clipping at small sizes.
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                egui::Frame::default()
-                    .fill(WINDOW_FILL)
-                    .rounding(egui::Rounding::same(18.0))
-                    .inner_margin(egui::Margin::same(26.0))
-                    .show(ui, |ui| {
-                        ui.vertical_centered(|ui| {
-                            ui.add_space(2.0);
-                            // Launcher art as a rounded app tile, echoing the
-                            // phone's home-screen icon.
-                            ui.add(
-                                egui::Image::new(egui::include_image!("../../assets/app-512.png"))
-                                    .max_size(egui::vec2(72.0, 72.0))
-                                    .rounding(egui::Rounding::same(18.0)),
-                            );
-                            ui.add_space(10.0);
-                            ui.label(
-                                egui::RichText::new("AirSlice for Windows")
-                                    .size(24.0)
-                                    .strong()
-                                    .color(TEXT_MAIN),
-                            );
-                            ui.add_space(2.0);
-                            ui.label(
-                                egui::RichText::new(
-                                    "Watch your phone's library on this PC — every codec, including HEVC and x265.",
-                                )
-                                .size(12.5)
-                                .color(TEXT_DIM),
-                            );
-                            ui.label(
-                                egui::RichText::new(format!("Version {VERSION}"))
-                                    .size(11.0)
-                                    .color(TEXT_DIM),
-                            );
-                            ui.add_space(12.0);
-                        });
-
-                        // What this setup installs — the same payload as the
-                        // portable zip, embedded right inside this exe.
-                        egui::Frame::default()
-                            .fill(FAINT_BG)
-                            .rounding(egui::Rounding::same(12.0))
-                            .inner_margin(egui::Margin::same(14.0))
-                            .show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
-                                ui.label(
-                                    egui::RichText::new("INCLUDED IN THIS SETUP")
-                                        .size(10.5)
-                                        .strong()
-                                        .color(TEXT_DIM),
-                                );
-                                ui.add_space(4.0);
-                                payload_row(ui, DOT_VIDEO, "AirSlice.exe", "the streaming client, painted to match this theme");
-                                payload_row(ui, DOT_IMAGE, "mpv.exe", "hardware decoding for HEVC, x265, DTS and 10-bit");
-                                payload_row(ui, DOT_AUDIO, "Shortcuts", "desktop and Start menu, optional, per-user");
-                                payload_row(ui, DOT_OTHER, "Uninstaller", "registered in Windows Settings, leaves nothing behind");
-                                ui.add_space(2.0);
-                                ui.label(
-                                    egui::RichText::new(
-                                        "Installs into the folder you pick — no admin rights, nothing else is touched.",
-                                    )
-                                    .size(11.0)
-                                    .color(TEXT_DIM),
-                                );
-                            });
-
-                        ui.add_space(10.0);
-                        if let Ok(mut state) = self.shared.lock() {
-                            ui.label(
-                                egui::RichText::new("Install to")
-                                    .size(12.0)
-                                    .strong()
-                                    .color(TEXT_MAIN),
-                            );
-                            ui.add_space(2.0);
-                            ui.horizontal(|ui| {
-                                let edit_width = (ui.available_width() - 110.0).max(160.0);
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut state.dest)
-                                        .font(egui::TextStyle::Small)
-                                        .desired_width(edit_width),
-                                );
-                                if ui.button("Browse…").clicked() {
-                                    if let Some(folder) =
-                                        rfd::FileDialog::new().pick_folder()
-                                    {
-                                        state.dest =
-                                            folder.to_string_lossy().to_string();
-                                    }
-                                }
-                            });
-                            ui.add_space(4.0);
-                            ui.horizontal(|ui| {
-                                ui.checkbox(
-                                    &mut state.desktop_shortcut,
-                                    "Desktop shortcut",
-                                );
-                                ui.checkbox(&mut state.start_menu, "Start menu");
-                                ui.checkbox(&mut state.launch_now, "Launch when done");
-                            });
-                        }
-
-                        ui.add_space(10.0);
-                        // Primary action painted by hand so the label sits
-                        // dead-center at any width.
-                        if primary_button(ui, "Install AirSlice", 40.0) {
-                            install_pressed = true;
-                        }
-                    });
-            });
-        });
-        if install_pressed {
-            self.install_clicked();
+    fn dock(&mut self) {
+        if self.docked {
+            return;
         }
-    }
-
-    fn ui_installing(&mut self, ctx: &egui::Context, progress: f32) {
-        // `progress` arrives via the Step enum (synced from the worker each
-        // frame by poll_install); only the status text is read live.
-        let status = match self.shared.lock() {
-            Ok(state) => state.status.clone(),
-            Err(_) => String::new(),
+        let (outer_rect, native_ppp) = self
+            .ctx
+            .input(|i| (i.viewport().outer_rect, i.viewport().native_pixels_per_point));
+        let Some(rect) = outer_rect else {
+            self.ctx
+                .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            return;
         };
-        egui::CentralPanel::default().show(ctx, |ui| {
-            // Vertically balance the card in the panel so the window does not
-            // look top-heavy mid-install.
-            ui.add_space(((ui.available_height() - 320.0) / 2.0).max(16.0));
-            egui::Frame::default()
-                .fill(WINDOW_FILL)
-                .rounding(egui::Rounding::same(18.0))
-                .inner_margin(egui::Margin::same(32.0))
-                .show(ui, |ui| {
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(72.0);
-                        ui.label(
-                            egui::RichText::new("Installing AirSlice")
-                                .size(21.0)
-                                .strong()
-                                .color(TEXT_MAIN),
-                        );
-                        ui.add_space(6.0);
-                        ui.label(
-                            egui::RichText::new(&status)
-                                .size(12.5)
-                                .color(TEXT_DIM),
-                        );
-                    });
-                    ui.add_space(30.0);
-                    // Hand-painted bar: accent fill on the darkest track, without
-                    // the default ProgressBar look.
-                    let (track, _) = ui.allocate_exact_size(
-                        egui::vec2(ui.available_width(), 10.0),
-                        egui::Sense::hover(),
-                    );
-                    ui.painter().rect_filled(track, 5.0, EXTREME_BG);
-                    let fill_width = track.width() * progress.clamp(0.0, 1.0);
-                    if fill_width > 1.0 {
-                        ui.painter().rect_filled(
-                            egui::Rect::from_min_size(
-                                track.min,
-                                egui::vec2(fill_width, track.height()),
-                            ),
-                            5.0,
-                            ACCENT,
-                        );
-                    }
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(10.0);
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "{}%",
-                                (progress * 100.0).round() as i32
-                            ))
-                            .size(11.5)
-                            .color(TEXT_DIM),
-                        );
-                    });
-                });
-        });
+        let ppp = native_ppp.unwrap_or_else(|| self.ctx.pixels_per_point());
+        self.dock_saved = Some((rect.min, rect.size()));
+        let (pill_pos, pill_size) = dock_pill_placement(ppp, !self.dock_right);
+        self.docked = true;
+        self.ctx
+            .send_viewport_cmd(egui::ViewportCommand::Resizable(false));
+        self.ctx
+            .send_viewport_cmd(egui::ViewportCommand::InnerSize(pill_size));
+        self.ctx
+            .send_viewport_cmd(egui::ViewportCommand::OuterPosition(pill_pos));
+        self.ctx
+            .send_viewport_cmd(egui::ViewportCommand::Minimized(false));
     }
 
-    fn ui_done(&mut self, ctx: &egui::Context) {
-        let dest = match self.shared.lock() {
-            Ok(state) => state.dest.clone(),
-            Err(_) => String::new(),
-        };
-        let mut finish_pressed = false;
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.add_space(((ui.available_height() - 320.0) / 2.0).max(16.0));
-            egui::Frame::default()
-                .fill(WINDOW_FILL)
-                .rounding(egui::Rounding::same(18.0))
-                .inner_margin(egui::Margin::same(32.0))
-                .show(ui, |ui| {
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(64.0);
-                        status_dot(ui, 11.0, DONE_GREEN);
-                        ui.add_space(14.0);
-                        ui.label(
-                            egui::RichText::new("AirSlice is installed.")
-                                .size(21.0)
-                                .strong()
-                                .color(TEXT_MAIN),
-                        );
-                        ui.add_space(6.0);
-                        ui.label(egui::RichText::new(&dest).size(12.5).color(TEXT_DIM));
-                        ui.add_space(18.0);
-                        ui.label(
-                            egui::RichText::new("Connect your phone, tap its screen name in AirSlice and press play.")
-                                .size(12.5)
-                                .color(TEXT_DIM),
-                        );
-                    });
-                    ui.add_space(20.0);
-                    if primary_button(ui, "Finish", 40.0) {
-                        finish_pressed = true;
-                    }
-                });
-        });
-        if finish_pressed {
-            self.finish_clicked(ctx);
+    fn undock(&mut self) {
+        if !self.docked {
+            return;
         }
+        if let Some((pos, size)) = self.dock_saved.take() {
+            let ppp = self.ctx.pixels_per_point();
+            self.ctx
+                .send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos / ppp));
+            self.ctx
+                .send_viewport_cmd(egui::ViewportCommand::InnerSize(size / ppp));
+        } else {
+            self.ctx
+                .send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(430.0, 470.0)));
+        }
+        self.docked = false;
+        self.ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
     }
+}
 
-    fn ui_failed(&mut self, ctx: &egui::Context, message: &str) {
-        let mut back_pressed = false;
-        let mut close_pressed = false;
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.add_space(((ui.available_height() - 300.0) / 2.0).max(16.0));
-            egui::Frame::default()
-                .fill(WINDOW_FILL)
-                .rounding(egui::Rounding::same(18.0))
-                .inner_margin(egui::Margin::same(32.0))
-                .show(ui, |ui| {
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(64.0);
-                        status_dot(ui, 11.0, TEXT_ERROR);
-                        ui.add_space(14.0);
-                        ui.label(
-                            egui::RichText::new("Installation failed")
-                                .size(21.0)
-                                .strong()
-                                .color(TEXT_MAIN),
-                        );
-                        ui.add_space(6.0);
-                        ui.label(egui::RichText::new(message).size(13.0).color(TEXT_ERROR));
-                        ui.add_space(18.0);
-                    });
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        let back = egui::Button::new("Back")
-                            .min_size(egui::vec2(120.0, 36.0))
-                            .rounding(egui::Rounding::same(10.0));
-                        if ui.add(back).clicked() {
-                            back_pressed = true;
-                        }
-                        let close = egui::Button::new("Close")
-                            .min_size(egui::vec2(120.0, 36.0))
-                            .rounding(egui::Rounding::same(10.0));
-                        if ui.add(close).clicked() {
-                            close_pressed = true;
-                        }
-                    });
-                });
-        });
-        if back_pressed {
-            self.back_to_welcome();
-        }
-        if close_pressed {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        }
+fn dock_pill_placement(ppp: f32, top: bool) -> (egui::Pos2, egui::Vec2) {
+    #[cfg(windows)]
+    let (screen_w, screen_h) = {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+        let w = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(800);
+        let h = unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(600);
+        (w as f32, h as f32)
+    };
+    #[cfg(not(windows))]
+    let (screen_w, screen_h) = (1280.0_f32, 800.0_f32);
+
+    if top {
+        let pill = egui::vec2(340.0, 40.0);
+        let pos = egui::pos2((screen_w - pill.x) / 2.0, 6.0);
+        (pos / ppp, pill / ppp)
+    } else {
+        let pill = egui::vec2(44.0, 280.0);
+        let pos = egui::pos2(screen_w - pill.x - 6.0, (screen_h - pill.y) / 2.0);
+        (pos / ppp, pill / ppp)
     }
+}
+
+/// Reads the desktop app's saved dock preference so installer and app agree
+/// on where the island lives. Missing file = top (the prototype default).
+fn read_saved_dock_is_right() -> bool {
+    let path = config_dir().join("settings.json");
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|value| {
+            value
+                .get("dock")
+                .and_then(|dock| dock.as_str())
+                .map(|dock| dock == "right")
+        })
+        .unwrap_or(false)
+}
+
+/// Writes the chosen dock position back into the desktop app's settings
+/// without clobbering anything the app already stored.
+fn persist_dock_preference(dock_right: bool) {
+    let path = config_dir().join("settings.json");
+    let mut settings = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    if let Some(map) = settings.as_object_mut() {
+        map.insert(
+            "dock".to_string(),
+            serde_json::Value::String(if dock_right { "right".into() } else { "top".into() }),
+        );
+    }
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(text) = serde_json::to_string_pretty(&settings) {
+        let _ = std::fs::write(&path, text);
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn config_dir() -> PathBuf {
+    let base = std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string());
+    PathBuf::from(base).join("AirSlice")
+}
+
+#[cfg(not(target_os = "windows"))]
+fn config_dir() -> PathBuf {
+    let base = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+    PathBuf::from(base).join(".config").join("AirSlice")
 }
 
 impl eframe::App for InstallerApp {
@@ -609,8 +401,14 @@ impl eframe::App for InstallerApp {
         self.poll_install(ctx);
         #[cfg(feature = "ui-test")]
         self.autodrive(ctx);
+
+        if self.docked {
+            self.ui_dock_pill(ctx);
+            ctx.request_repaint_after(Duration::from_millis(200));
+            return;
+        }
+
         self.ui_titlebar(ctx);
-        ui_footer(ctx);
         match self.step.clone() {
             Step::Welcome => self.ui_welcome(ctx),
             Step::Installing { progress } => self.ui_installing(ctx, progress),
@@ -620,60 +418,690 @@ impl eframe::App for InstallerApp {
     }
 }
 
-/// One bullet row of the "included in this setup" card.
-fn payload_row(ui: &mut egui::Ui, dot: egui::Color32, title: &str, detail: &str) {
-    ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(9.0, 9.0), egui::Sense::hover());
-        ui.painter().circle_filled(rect.center(), 4.0, dot);
-        ui.label(egui::RichText::new(title).size(12.5).strong().color(TEXT_MAIN));
-        ui.label(egui::RichText::new(detail).size(12.0).color(TEXT_DIM));
-    });
+// ---------------------------------------------------------------------------
+// Views
+// ---------------------------------------------------------------------------
+
+impl InstallerApp {
+    /// Seamless in-theme chrome: brand, drag region and the two window
+    /// buttons (minimize docks to the island; close exits).
+    fn ui_titlebar(&mut self, ctx: &egui::Context) {
+        let mut dock_pressed = false;
+        egui::TopBottomPanel::top("titlebar")
+            .exact_height(40.0)
+            .frame(egui::Frame::none().fill(BG_WINDOW).stroke(egui::Stroke::new(1.0_f32, HAIRLINE)))
+            .show(ctx, |ui| {
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add_space(12.0);
+                    // Monochrome brand mark.
+                    brand_mark(ui, 14.0, TEXT_MAIN);
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new("AirSlice Setup")
+                            .strong()
+                            .size(12.0)
+                            .color(TEXT_MAIN),
+                    );
+                    ui.label(
+                        egui::RichText::new(VERSION)
+                            .size(11.0)
+                            .color(TEXT_MUTED),
+                    );
+
+                    // Drag surface; 76px stays reserved for the two buttons.
+                    let drag_width = (ui.available_width() - 76.0).max(0.0);
+                    let drag = ui.allocate_response(
+                        egui::vec2(drag_width, ui.available_height()),
+                        egui::Sense::click_and_drag(),
+                    );
+                    if drag.dragged() {
+                        ui.ctx()
+                            .send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                    }
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if window_button(ui, "close") {
+                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                        if window_button(ui, "minimize") {
+                            dock_pressed = true;
+                        }
+                    });
+                });
+            });
+        if dock_pressed {
+            self.dock();
+        }
+    }
+
+    /// VIEW 1 — compact setup: header block, options card, white Install CTA.
+    fn ui_welcome(&mut self, ctx: &egui::Context) {
+        let mut install_pressed = false;
+        egui::CentralPanel::default()
+            .frame(egui::Frame::none().fill(BG_CANVAS).inner_margin(egui::Margin::same(20.0)))
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    // Header block: 44px rounded squircle + title + subtitle.
+                    ui.horizontal(|ui| {
+                        let (tile, _) = ui.allocate_exact_size(egui::vec2(44.0, 44.0), egui::Sense::hover());
+                        ui.painter().rect_filled(tile, 12.0, CARD);
+                        ui.painter().rect_stroke(tile, 12.0, egui::Stroke::new(1.0_f32, HAIRLINE_STRONG));
+                        ui.add(
+                            egui::Image::new(egui::include_image!("../../assets/app-512.png"))
+                                .max_size(egui::vec2(28.0, 28.0))
+                                .rounding(egui::Rounding::same(7.0)),
+                        );
+                        ui.add_space(6.0);
+                        ui.vertical(|ui| {
+                            ui.label(
+                                egui::RichText::new("Install AirSlice")
+                                    .size(17.0)
+                                    .strong()
+                                    .color(TEXT_MAIN),
+                            );
+                            ui.label(
+                                egui::RichText::new("Fast, local-first media streaming and file relay.")
+                                    .size(12.0)
+                                    .color(TEXT_SECONDARY),
+                            );
+                        });
+                    });
+                    ui.add_space(16.0);
+
+                    if let Ok(mut state) = self.shared.lock() {
+                        // Options card with painted switches.
+                        egui::Frame::default()
+                            .fill(CARD)
+                            .stroke(egui::Stroke::new(1.0_f32, HAIRLINE))
+                            .rounding(egui::Rounding::same(12.0))
+                            .inner_margin(egui::Margin::symmetric(0.0, 0.0))
+                            .show(ui, |ui| {
+                                option_row(ui, "Start with Windows", "Runs silently in background", &mut state.opt_startup, true);
+                                ui.separator();
+                                option_row(ui, "Add to Explorer context menu", "\"Share with AirSlice\" on folders", &mut state.opt_context, true);
+                                ui.separator();
+                                option_row(ui, "Desktop & Start menu shortcuts", "Per-user, no admin rights", &mut state.opt_shortcuts, true);
+
+                                // Destination row + inline drawer.
+                                ui.separator();
+                                ui.horizontal(|ui| {
+                                    ui.add_space(14.0);
+                                    let display_width = (ui.available_width() - 74.0).max(120.0);
+                                    ui.add_sized(
+                                        [display_width, 22.0],
+                                        egui::Label::new(
+                                            egui::RichText::new(&state.dest).size(11.5).color(TEXT_SECONDARY),
+                                        )
+                                        .truncate(),
+                                    );
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        ui.add_space(10.0);
+                                        let open = state.dest_drawer_open;
+                                        let label = if open { "Done" } else { "Change" };
+                                        let btn = ui.add(
+                                            egui::Button::new(
+                                                egui::RichText::new(label).size(11.5).strong().color(TEXT_MAIN),
+                                            )
+                                            .fill(egui::Color32::TRANSPARENT)
+                                            .stroke(egui::Stroke::NONE),
+                                        );
+                                        if btn.clicked() {
+                                            state.dest_drawer_open = !open;
+                                        }
+                                        if btn.hovered() {
+                                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                        }
+                                    });
+                                });
+                                if state.dest_drawer_open {
+                                    ui.horizontal(|ui| {
+                                        ui.add_space(14.0);
+                                        let edit_width = (ui.available_width() - 110.0).max(140.0);
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut state.dest)
+                                                .font(egui::TextStyle::Small)
+                                                .desired_width(edit_width),
+                                        );
+                                        if ui.button("Browse…").clicked() {
+                                            if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                                                state.dest = folder.to_string_lossy().to_string();
+                                            }
+                                        }
+                                    });
+                                    ui.add_space(8.0);
+                                }
+                            });
+                    }
+
+                    ui.add_space(14.0);
+                    if primary_white_button(ui, "Install", 42.0) {
+                        install_pressed = true;
+                    }
+                    ui.add_space(4.0);
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            egui::RichText::new(format!("AirSlice for Windows v{VERSION} — installs for the current user only"))
+                                .size(10.5)
+                                .color(TEXT_MUTED),
+                        );
+                    });
+                });
+            });
+        if install_pressed {
+            self.install_clicked();
+        }
+    }
+
+    /// VIEW 2 — choreographed single-bar progress with live step label.
+    fn ui_installing(&mut self, ctx: &egui::Context, progress: f32) {
+        let status = match self.shared.lock() {
+            Ok(state) => state.status.clone(),
+            Err(_) => String::new(),
+        };
+        let mut dock_pressed = false;
+        egui::CentralPanel::default()
+            .frame(egui::Frame::none().fill(BG_CANVAS).inner_margin(egui::Margin::same(20.0)))
+            .show(ctx, |ui| {
+                // Top row: step label + sub-line, big percentage on the right.
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new(if status.is_empty() { "Installing…" } else { &status })
+                                .size(13.5)
+                                .color(TEXT_MAIN),
+                        );
+                        ui.label(
+                            egui::RichText::new("airslice payload · embedded zip")
+                                .size(11.0)
+                                .color(TEXT_MUTED),
+                        );
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new(format!("{}%", (progress * 100.0).round() as i32))
+                                .size(17.0)
+                                .strong()
+                                .color(TEXT_MAIN),
+                        );
+                    });
+                });
+                ui.add_space(12.0);
+
+                // Single precision progress track — white fill, hairline border.
+                let (track, _) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 6.0),
+                    egui::Sense::hover(),
+                );
+                ui.painter().rect_filled(track, 3.0, CARD);
+                ui.painter().rect_stroke(track, 3.0, egui::Stroke::new(1.0_f32, HAIRLINE));
+                let fill_width = track.width() * progress.clamp(0.0, 1.0);
+                if fill_width > 1.0 {
+                    ui.painter().rect_filled(
+                        egui::Rect::from_min_size(track.min, egui::vec2(fill_width, track.height())),
+                        3.0,
+                        WHITE,
+                    );
+                }
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("Per-user install · no admin rights")
+                            .size(10.5)
+                            .color(TEXT_MUTED),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new("Local NVMe")
+                                .size(10.5)
+                                .color(TEXT_MUTED),
+                        );
+                    });
+                });
+
+                ui.add_space(18.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if secondary_button(ui, "Minimize to Notch") {
+                        dock_pressed = true;
+                    }
+                    // Dock side selector (the "notch thing" is top OR right).
+                    let selected = if self.dock_right { 1 } else { 0 };
+                    if let Some(picked) = segmented(ui, &["Top", "Right"], selected) {
+                        self.dock_right = picked == 1;
+                    }
+                });
+            });
+        if dock_pressed {
+            self.dock();
+        }
+    }
+
+    /// VIEW 3 — completion with the drawn check, launch checkbox and buttons.
+    fn ui_done(&mut self, ctx: &egui::Context) {
+        let dest = match self.shared.lock() {
+            Ok(state) => state.dest.clone(),
+            Err(_) => String::new(),
+        };
+        let mut finish_pressed = false;
+        let mut close_pressed = false;
+        egui::CentralPanel::default()
+            .frame(egui::Frame::none().fill(BG_CANVAS).inner_margin(egui::Margin::same(20.0)))
+            .show(ctx, |ui| {
+                // Header block with drawn checkmark.
+                ui.horizontal(|ui| {
+                    let (tile, _) = ui.allocate_exact_size(egui::vec2(44.0, 44.0), egui::Sense::hover());
+                    ui.painter().rect_filled(tile, 12.0, CARD);
+                    ui.painter().rect_stroke(tile, 12.0, egui::Stroke::new(1.0_f32, HAIRLINE_STRONG));
+                    draw_check(ui.painter(), tile.center(), DONE_GREEN);
+                    ui.add_space(6.0);
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new("AirSlice is ready")
+                                .size(17.0)
+                                .strong()
+                                .color(TEXT_MAIN),
+                        );
+                        ui.label(
+                            egui::RichText::new(format!("Installed to {dest}"))
+                                .size(11.0)
+                                .color(TEXT_MUTED),
+                        );
+                    });
+                });
+                ui.add_space(14.0);
+
+                if let Ok(mut state) = self.shared.lock() {
+                    ui.add(
+                        egui::Checkbox::new(&mut state.launch_now, egui::RichText::new("Launch AirSlice now").size(12.0).color(TEXT_SECONDARY)),
+                    );
+                }
+                ui.add_space(14.0);
+
+                // Two buttons: Dock/secondary + primary white Open.
+                ui.horizontal(|ui| {
+                    let width = (ui.available_width() - 8.0) / 2.0;
+                    if ui
+                        .add_sized(
+                            [width, 42.0],
+                            egui::Button::new(egui::RichText::new("Close").size(13.0).color(TEXT_MAIN))
+                                .fill(CARD)
+                                .stroke(egui::Stroke::new(1.0_f32, HAIRLINE))
+                                .rounding(egui::Rounding::same(12.0)),
+                        )
+                        .clicked()
+                    {
+                        close_pressed = true;
+                    }
+                    let clicked = ui
+                        .add_sized(
+                            [width, 42.0],
+                            egui::Button::new(
+                                egui::RichText::new("Open AirSlice")
+                                    .size(13.0)
+                                    .strong()
+                                    .color(INK),
+                            )
+                            .fill(WHITE)
+                            .stroke(egui::Stroke::new(1.0_f32, HAIRLINE_STRONG))
+                            .rounding(egui::Rounding::same(12.0)),
+                        )
+                        .clicked();
+                    if clicked {
+                        finish_pressed = true;
+                    }
+                });
+            });
+        if finish_pressed {
+            self.finish_clicked(ctx);
+        }
+        if close_pressed {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    fn ui_failed(&mut self, ctx: &egui::Context, message: &str) {
+        let mut back_pressed = false;
+        let mut close_pressed = false;
+        egui::CentralPanel::default()
+            .frame(egui::Frame::none().fill(BG_CANVAS).inner_margin(egui::Margin::same(20.0)))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let (tile, _) = ui.allocate_exact_size(egui::vec2(44.0, 44.0), egui::Sense::hover());
+                    ui.painter().rect_filled(tile, 12.0, CARD);
+                    ui.painter().rect_stroke(tile, 12.0, egui::Stroke::new(1.0_f32, HAIRLINE_STRONG));
+                    draw_glyph(ui.painter(), tile.center(), IconGlyph::Close, TEXT_ERROR);
+                    ui.add_space(6.0);
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new("Installation failed")
+                                .size(17.0)
+                                .strong()
+                                .color(TEXT_MAIN),
+                        );
+                        ui.label(egui::RichText::new(message).size(11.5).color(TEXT_ERROR));
+                    });
+                });
+                ui.add_space(16.0);
+                ui.horizontal(|ui| {
+                    let width = (ui.available_width() - 8.0) / 2.0;
+                    if ui
+                        .add_sized(
+                            [width, 40.0],
+                            egui::Button::new(egui::RichText::new("Back").size(13.0).color(TEXT_MAIN))
+                                .fill(CARD)
+                                .stroke(egui::Stroke::new(1.0_f32, HAIRLINE))
+                                .rounding(egui::Rounding::same(12.0)),
+                        )
+                        .clicked()
+                    {
+                        back_pressed = true;
+                    }
+                    if ui
+                        .add_sized(
+                            [width, 40.0],
+                            egui::Button::new(egui::RichText::new("Close").size(13.0).color(TEXT_MAIN))
+                                .fill(CARD)
+                                .stroke(egui::Stroke::new(1.0_f32, HAIRLINE))
+                                .rounding(egui::Rounding::same(12.0)),
+                        )
+                        .clicked()
+                    {
+                        close_pressed = true;
+                    }
+                });
+            });
+        if back_pressed {
+            self.back_to_welcome();
+        }
+        if close_pressed {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    /// Docked island pill: progress ring while installing, status afterwards.
+    fn ui_dock_pill(&mut self, ctx: &egui::Context) {
+        let vertical = self.dock_right;
+        let (progress, installing) = match &self.step {
+            Step::Installing { progress } => (*progress, true),
+            Step::Done => (1.0, false),
+            Step::Failed(_) => (0.0, false),
+            _ => (0.0, false),
+        };
+        let label = match &self.step {
+            Step::Installing { .. } => {
+                format!("Installing • {}%", (progress * 100.0).round() as i32)
+            }
+            Step::Done => "AirSlice • Ready".to_string(),
+            Step::Failed(_) => "Setup failed".to_string(),
+            _ => "AirSlice Setup".to_string(),
+        };
+
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::default()
+                    .fill(egui::Color32::from_rgb(2, 2, 3))
+                    .stroke(egui::Stroke::new(1.0_f32, HAIRLINE_STRONG))
+                    .rounding(egui::Rounding::same(999.0))
+                    .inner_margin(egui::Margin::same(6.0)),
+            )
+            .show(ctx, |ui| {
+                let response = ui.allocate_response(ui.available_size(), egui::Sense::click());
+                if response.clicked() {
+                    self.undock();
+                }
+                if response.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                let p = ui.painter();
+                let rect = response.rect;
+                let center = rect.center();
+                if vertical {
+                    paint_ring(p, egui::pos2(center.x, rect.top() + 24.0), 9.0, progress, WHITE);
+                    ui.painter().text(
+                        egui::pos2(center.x, center.y),
+                        egui::Align2::CENTER_CENTER,
+                        "AirSlice",
+                        egui::FontId::proportional(11.0),
+                        TEXT_MAIN,
+                    );
+                    ui.painter().text(
+                        egui::pos2(center.x, rect.bottom() - 24.0),
+                        egui::Align2::CENTER_CENTER,
+                        &label,
+                        egui::FontId::proportional(9.5),
+                        TEXT_SECONDARY,
+                    );
+                } else {
+                    if installing {
+                        paint_ring(p, egui::pos2(rect.left() + 20.0, center.y), 9.0, progress, WHITE);
+                    } else {
+                        ui.painter().circle_filled(
+                            egui::pos2(rect.left() + 18.0, center.y),
+                            4.0,
+                            if matches!(self.step, Step::Done) { DONE_GREEN } else { TEXT_MUTED },
+                        );
+                    }
+                    ui.painter().text(
+                        egui::pos2(rect.left() + 34.0, center.y),
+                        egui::Align2::LEFT_CENTER,
+                        &label,
+                        egui::FontId::proportional(11.5),
+                        TEXT_MAIN,
+                    );
+                }
+            });
+    }
 }
 
-/// Full-width accent button with a hand-centered label and a soft hover lift.
-fn primary_button(ui: &mut egui::Ui, label: &str, height: f32) -> bool {
+// ---------------------------------------------------------------------------
+// Painted widgets (no font-coverage risk)
+// ---------------------------------------------------------------------------
+
+/// One hardware-style option row: title + subtitle on the left, painted
+/// switch on the right. `bold` keeps the prototype's hierarchy.
+fn option_row(ui: &mut egui::Ui, title: &str, subtitle: &str, value: &mut bool, bold: bool) {
     let width = ui.available_width();
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 44.0), egui::Sense::click());
+    if response.hovered() {
+        ui.painter().rect_filled(rect, 0.0, egui::Color32::from_rgba_premultiplied(255, 255, 255, 5));
+    }
+    let text_color = if bold { TEXT_MAIN } else { TEXT_SECONDARY };
+    ui.painter().text(
+        egui::pos2(rect.left() + 14.0, rect.center().y - 8.0),
+        egui::Align2::LEFT_CENTER,
+        title,
+        egui::FontId::proportional(12.5),
+        text_color,
+    );
+    ui.painter().text(
+        egui::pos2(rect.left() + 14.0, rect.center().y + 9.0),
+        egui::Align2::LEFT_CENTER,
+        subtitle,
+        egui::FontId::proportional(10.5),
+        TEXT_MUTED,
+    );
+    // Painted switch (38x22, white when on — matches the prototype).
+    let switch = egui::Rect::from_center_size(
+        egui::pos2(rect.right() - 34.0, rect.center().y),
+        egui::vec2(38.0, 22.0),
+    );
+    let on = *value;
+    ui.painter().rect_filled(switch, 11.0, if on { WHITE } else { egui::Color32::from_rgb(39, 39, 42) });
+    ui.painter().rect_stroke(switch, 11.0, egui::Stroke::new(1.0_f32, HAIRLINE));
+    let thumb_x = if on { switch.right() - 10.0 } else { switch.left() + 10.0 };
+    ui.painter().circle_filled(
+        egui::pos2(thumb_x, switch.center().y),
+        8.0,
+        if on { INK } else { TEXT_SECONDARY },
+    );
+    if response.clicked() {
+        *value = !*value;
+    }
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+}
+
+/// Full-width pure-white CTA, hand-centered label.
+fn primary_white_button(ui: &mut egui::Ui, label: &str, height: f32) -> bool {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
     let fill = if response.hovered() {
-        ACCENT.linear_multiply(1.25)
+        egui::Color32::WHITE
     } else if response.is_pointer_button_down_on() {
-        ACCENT.linear_multiply(0.8)
+        egui::Color32::from_rgb(224, 224, 226)
     } else {
-        ACCENT
+        WHITE
     };
-    ui.painter().rect_filled(rect, 10.0, fill);
+    ui.painter().rect_filled(rect, 12.0, fill);
+    ui.painter().rect_stroke(rect, 12.0, egui::Stroke::new(1.0_f32, HAIRLINE_STRONG));
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
         label,
-        egui::FontId::proportional(15.0),
-        TEXT_MAIN,
+        egui::FontId::proportional(13.5),
+        INK,
     );
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
     response.clicked()
 }
 
-fn ui_footer(ctx: &egui::Context) {
-    egui::TopBottomPanel::bottom("footer")
-        .exact_height(30.0)
-        .frame(egui::Frame::none().fill(PANEL_FILL))
-        .show(ctx, |ui| {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(14.0);
-                ui.label(
-                    egui::RichText::new(format!(
-                        "AirSlice v{VERSION} — local streaming, reimagined"
-                    ))
-                    .size(11.0)
-                    .color(TEXT_DIM),
-                );
-            });
-        });
+/// Hairline secondary button (Minimize to Notch, etc.).
+fn secondary_button(ui: &mut egui::Ui, label: &str) -> bool {
+    ui.add(
+        egui::Button::new(egui::RichText::new(label).size(11.5).strong().color(TEXT_MAIN))
+            .fill(CARD)
+            .stroke(egui::Stroke::new(1.0_f32, HAIRLINE))
+            .rounding(egui::Rounding::same(10.0))
+            .min_size(egui::vec2(0.0, 28.0)),
+    )
+    .clicked()
 }
 
-/// Seamless window button drawn with vectors only (no font-coverage risk):
-/// a dash, an outline square, and a cross — with a soft hover highlight.
-/// Mirrors desktop/src/app.rs::window_button; returns true when clicked.
+/// Small segmented control (Top | Right). Returns Some(index) on click.
+fn segmented(ui: &mut egui::Ui, options: &[&str], selected: usize) -> Option<usize> {
+    let mut picked = None;
+    ui.horizontal(|ui| {
+        egui::Frame::default()
+            .fill(CARD)
+            .stroke(egui::Stroke::new(1.0_f32, HAIRLINE))
+            .rounding(egui::Rounding::same(999.0))
+            .inner_margin(egui::Margin::symmetric(2.0, 2.0))
+            .show(ui, |ui| {
+                for (index, option) in options.iter().enumerate() {
+                    let active = index == selected;
+                    let text = egui::RichText::new(*option).size(10.5);
+                    let text = if active {
+                        text.strong().color(INK)
+                    } else {
+                        text.color(TEXT_SECONDARY)
+                    };
+                    let fill = if active { WHITE } else { egui::Color32::TRANSPARENT };
+                    if ui
+                        .add(
+                            egui::Button::new(text)
+                                .fill(fill)
+                                .rounding(egui::Rounding::same(999.0))
+                                .min_size(egui::vec2(0.0, 20.0)),
+                        )
+                        .clicked()
+                    {
+                        picked = Some(index);
+                    }
+                }
+            });
+    });
+    picked
+}
+
+/// Monochrome AirSlice brand mark (circle + waves) for the title bar.
+fn brand_mark(ui: &mut egui::Ui, size: f32, color: egui::Color32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let p = ui.painter();
+    let center = rect.center();
+    let r = size * 0.5;
+    p.circle_filled(center, size * 0.09, color);
+    let s = egui::Stroke::new(size * 0.09, color);
+    for (radius, alpha) in [(r * 0.55, 1.0_f32), (r * 0.85, 0.45)] {
+        let mut points = Vec::new();
+        for i in 0..=20 {
+            let t = i as f32 / 20.0;
+            let angle = -160.0_f32.to_radians() + t * 320.0_f32.to_radians();
+            points.push(egui::pos2(
+                center.x + angle.cos() * radius,
+                center.y + angle.sin() * radius,
+            ));
+        }
+        p.add(egui::Shape::line(
+            points,
+            egui::Stroke::new(s.width, color.gamma_multiply(alpha)),
+        ));
+    }
+}
+
+/// Crisp drawn checkmark (stroke-dash style like the prototype).
+fn draw_check(p: &egui::Painter, center: egui::Pos2, color: egui::Color32) {
+    p.add(egui::Shape::line(
+        vec![
+            egui::pos2(center.x - 9.0, center.y + 1.0),
+            egui::pos2(center.x - 2.0, center.y + 8.0),
+            egui::pos2(center.x + 10.0, center.y - 8.0),
+        ],
+        egui::Stroke::new(3.4_f32, color),
+    ));
+}
+
+#[derive(Clone, Copy)]
+enum IconGlyph {
+    Close,
+}
+
+fn draw_glyph(p: &egui::Painter, center: egui::Pos2, glyph: IconGlyph, color: egui::Color32) {
+    let s = egui::Stroke::new(2.4_f32, color);
+    match glyph {
+        IconGlyph::Close => {
+            p.line_segment(
+                [
+                    egui::pos2(center.x - 6.0, center.y - 6.0),
+                    egui::pos2(center.x + 6.0, center.y + 6.0),
+                ],
+                s,
+            );
+            p.line_segment(
+                [
+                    egui::pos2(center.x + 6.0, center.y - 6.0),
+                    egui::pos2(center.x - 6.0, center.y + 6.0),
+                ],
+                s,
+            );
+        }
+    }
+}
+
+/// Ring progress for the docked pill.
+fn paint_ring(p: &egui::Painter, center: egui::Pos2, radius: f32, fraction: f32, color: egui::Color32) {
+    let track = egui::Stroke::new(2.4_f32, egui::Color32::from_rgba_premultiplied(40, 40, 40, 40));
+    p.circle_stroke(center, radius, track);
+    let clamped = fraction.clamp(0.0, 1.0);
+    if clamped > 0.005 {
+        let steps = 48;
+        let end = (clamped * steps as f32).ceil() as usize;
+        let mut points = Vec::with_capacity(end + 1);
+        for i in 0..=end {
+            let t = i as f32 / steps as f32;
+            let angle = -90.0_f32.to_radians() + t * std::f32::consts::TAU;
+            points.push(egui::pos2(
+                center.x + angle.cos() * radius,
+                center.y + angle.sin() * radius,
+            ));
+        }
+        p.add(egui::Shape::line(points, egui::Stroke::new(2.4_f32, color)));
+    }
+}
+
+/// Seamless window button drawn with vectors only (no font-coverage risk).
+/// Mirrors the desktop app's window buttons; returns true when clicked.
 fn window_button(ui: &mut egui::Ui, kind: &str) -> bool {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::click());
     let hover = response.hovered();
@@ -696,11 +1124,6 @@ fn window_button(ui: &mut egui::Ui, kind: &str) -> bool {
             let to = egui::pos2(center.x + 5.0, center.y);
             ui.painter().line_segment([from, to], stroke);
         }
-        "maximize" => {
-            let half = 5.0;
-            let rect = egui::Rect::from_center_size(center, egui::vec2(half * 2.0, half * 2.0));
-            ui.painter().rect_stroke(rect, 2.0, stroke);
-        }
         _ => {
             let half = 4.5;
             ui.painter().line_segment(
@@ -722,22 +1145,16 @@ fn window_button(ui: &mut egui::Ui, kind: &str) -> bool {
     response.clicked()
 }
 
-fn status_dot(ui: &mut egui::Ui, radius: f32, color: egui::Color32) {
-    let (rect, _) =
-        ui.allocate_exact_size(egui::vec2(radius * 2.0, radius * 2.0), egui::Sense::hover());
-    ui.painter().circle_filled(rect.center(), radius, color);
-}
-
 fn configure_theme(ctx: &egui::Context) {
-    // Mirrors desktop/src/app.rs::configure_theme. egui 0.28 uses Rounding
-    // (renamed CornerRadius in 0.29) and f32 Margin fields (i8 in 0.29+).
+    // egui 0.28 uses Rounding (renamed CornerRadius in 0.29) and f32 Margin
+    // fields (i8 in 0.29+).
     let mut style = (*ctx.style()).clone();
     style.visuals = egui::Visuals::dark();
-    style.visuals.panel_fill = PANEL_FILL;
-    style.visuals.window_fill = WINDOW_FILL;
-    style.visuals.extreme_bg_color = EXTREME_BG;
-    style.visuals.faint_bg_color = FAINT_BG;
-    style.visuals.selection.bg_fill = ACCENT.linear_multiply(0.35);
+    style.visuals.panel_fill = BG_WINDOW;
+    style.visuals.window_fill = BG_CANVAS;
+    style.visuals.extreme_bg_color = CARD;
+    style.visuals.faint_bg_color = CARD;
+    style.visuals.selection.bg_fill = WHITE.linear_multiply(0.3);
     style.visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0_f32, TEXT_MAIN);
     style.visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.2_f32, TEXT_MAIN);
     for widget in [
@@ -747,7 +1164,7 @@ fn configure_theme(ctx: &egui::Context) {
         &mut style.visuals.widgets.open,
         &mut style.visuals.widgets.noninteractive,
     ] {
-        widget.rounding = egui::Rounding::same(8.0);
+        widget.rounding = egui::Rounding::same(10.0);
     }
     style.spacing.item_spacing = egui::vec2(8.0, 8.0);
     style.spacing.button_padding = egui::vec2(14.0, 6.0);
@@ -760,15 +1177,19 @@ fn run_install(
     shared: &Arc<Mutex<InstallShared>>,
     ctx: &egui::Context,
     dest: &str,
-    want_desktop_shortcut: bool,
-    want_start_menu_shortcut: bool,
+    want_startup: bool,
+    want_context_menu: bool,
+    want_shortcuts: bool,
+    dock_right: bool,
 ) {
     let outcome = install_payload(
         shared,
         ctx,
         dest,
-        want_desktop_shortcut,
-        want_start_menu_shortcut,
+        want_startup,
+        want_context_menu,
+        want_shortcuts,
+        dock_right,
     );
     if let Ok(mut state) = shared.lock() {
         state.result = Some(outcome);
@@ -790,8 +1211,10 @@ fn install_payload(
     shared: &Arc<Mutex<InstallShared>>,
     ctx: &egui::Context,
     dest: &str,
-    want_desktop_shortcut: bool,
-    want_start_menu_shortcut: bool,
+    want_startup: bool,
+    want_context_menu: bool,
+    want_shortcuts: bool,
+    dock_right: bool,
 ) -> Result<(), String> {
     if dest.trim().is_empty() {
         return Err("Choose an install folder first.".to_string());
@@ -820,31 +1243,45 @@ fn install_payload(
         }
     }
 
-    // Shortcuts and the uninstaller are Windows concepts; dev builds on other
-    // hosts skip them so the full flow can be exercised headlessly.
+    // Shortcuts, registry integration and the uninstaller are Windows
+    // concepts; dev builds on other hosts skip them so the full flow can be
+    // exercised headlessly.
     if cfg!(target_os = "windows") {
-        if want_desktop_shortcut {
-            report_milestone(shared, ctx, 0.78, "Creating desktop shortcut…");
-            let lnk = desktop_lnk_path()
-                .ok_or_else(|| "Could not resolve the Desktop folder.".to_string())?;
-            create_shortcut(&lnk, &dest_path)?;
-        }
-        if want_start_menu_shortcut {
-            report_milestone(shared, ctx, 0.84, "Adding to Start menu…");
-            let lnk = start_menu_lnk_path()
-                .ok_or_else(|| "Could not resolve the Start menu folder.".to_string())?;
-            create_shortcut(&lnk, &dest_path)?;
+        if want_shortcuts {
+            report_milestone(shared, ctx, 0.74, "Creating shortcuts…");
+            if let Some(lnk) = desktop_lnk_path() {
+                create_shortcut(&lnk, &dest_path)?;
+            }
+            if let Some(lnk) = start_menu_lnk_path() {
+                create_shortcut(&lnk, &dest_path)?;
+            }
         }
 
-        report_milestone(shared, ctx, 0.9, "Writing uninstall script…");
+        report_milestone(shared, ctx, 0.82, "Writing uninstall script…");
         std::fs::write(
             dest_path.join("uninstall.ps1"),
-            uninstall_script(&dest_path),
+            uninstall_script(&dest_path, want_startup, want_context_menu),
         )
         .map_err(|err| format!("Could not write uninstall.ps1: {err}"))?;
 
-        report_milestone(shared, ctx, 0.97, "Registering uninstall entry…");
+        report_milestone(shared, ctx, 0.88, "Registering uninstall entry…");
         register_uninstaller(&dest_path)?;
+
+        if want_startup {
+            report_milestone(shared, ctx, 0.92, "Enabling Start with Windows…");
+            register_startup(&dest_path)?;
+        }
+
+        if want_context_menu {
+            report_milestone(shared, ctx, 0.95, "Adding Explorer context menu…");
+            register_context_menu(&dest_path)?;
+        }
+
+        report_milestone(shared, ctx, 0.97, "Saving preferences…");
+        persist_dock_preference(dock_right);
+    } else {
+        // Keep the preference flow working on dev hosts too.
+        persist_dock_preference(dock_right);
     }
 
     report_milestone(shared, ctx, 1.0, "Finished.");
@@ -882,8 +1319,6 @@ fn resolve_payload_source(exe_dir: &Path) -> PayloadSource {
 }
 
 /// Streams the embedded zip into the destination folder with live progress.
-/// Every file in the payload installs (AirSlice.exe, mpv.exe, README), so
-/// future payloads can grow extra DLLs without touching this code.
 fn extract_embedded_payload(
     shared: &Arc<Mutex<InstallShared>>,
     ctx: &egui::Context,
@@ -937,7 +1372,7 @@ fn extract_embedded_payload(
                     shared,
                     ctx,
                     fraction,
-                    &format!("Unpacking {file_name}…"),
+                    &format!("Writing {file_name}…"),
                 );
             }
         }
@@ -1051,25 +1486,37 @@ fn create_shortcut(shortcut_path: &Path, dest: &Path) -> Result<(), String> {
     )
 }
 
-fn uninstall_script(dest: &Path) -> String {
+fn uninstall_script(dest: &Path, remove_startup: bool, remove_context_menu: bool) -> String {
     let desktop_lnk = desktop_lnk_path().unwrap_or_default();
     let start_menu_lnk = start_menu_lnk_path().unwrap_or_default();
+    let startup_part = if remove_startup {
+        "Remove-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\AirSlice'\n         "
+    } else {
+        ""
+    };
+    let context_part = if remove_context_menu {
+        "Remove-Item -Recurse -Force 'HKCU:\\Software\\Classes\\Directory\\shell\\AirSlice'\n         "
+    } else {
+        ""
+    };
     format!(
         "# AirSlice uninstaller (generated by the AirSlice installer).\n\
          $ErrorActionPreference = 'SilentlyContinue'\n\
          Remove-Item -Force '{}\\AirSlice.exe'\n\
          Remove-Item -Force '{}\\mpv.exe'\n\
          Remove-Item -Force '{}\\README.md'\n\
-         Remove-Item -Force '{}'\n\
-         Remove-Item -Force '{}'\n\
          Remove-Item -Force '{}\\uninstall.ps1'\n\
+         Remove-Item -Force '{}'\n\
+         Remove-Item -Force '{}'\n\
+         {startup_part}\
+         {context_part}\
          Remove-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\AirSlice'\n",
+        dest.display(),
         dest.display(),
         dest.display(),
         dest.display(),
         desktop_lnk.display(),
         start_menu_lnk.display(),
-        dest.display(),
     )
 }
 
@@ -1089,16 +1536,33 @@ fn register_uninstaller(dest: &Path) -> Result<(), String> {
         ("UninstallString", uninstall_string.as_str()),
     ];
     for (name, value) in string_values {
-        run_command("reg", &["add", REG_KEY, "/v", name, "/d", value, "/f"])?;
+        run_command("reg", &["add", REG_UNINSTALL, "/v", name, "/d", value, "/f"])?;
     }
     // DWORD flags must be typed explicitly or reg stores them as strings.
     for name in ["NoModify", "NoRepair"] {
         run_command(
             "reg",
-            &["add", REG_KEY, "/v", name, "/t", "REG_DWORD", "/d", "1", "/f"],
+            &["add", REG_UNINSTALL, "/v", name, "/t", "REG_DWORD", "/d", "1", "/f"],
         )?;
     }
     Ok(())
+}
+
+/// HKCU Run entry so AirSlice launches (silently) at sign-in.
+fn register_startup(dest: &Path) -> Result<(), String> {
+    let exe = dest.join("AirSlice.exe").display().to_string();
+    run_command("reg", &["add", REG_RUN, "/v", "AirSlice", "/d", exe.as_str(), "/f"])
+}
+
+/// Explorer context menu: right-click a folder -> "Share with AirSlice",
+/// which launches the desktop app with --share so it pins the folder and
+/// starts hosting immediately.
+fn register_context_menu(dest: &Path) -> Result<(), String> {
+    let exe = dest.join("AirSlice.exe").display().to_string();
+    let command = format!("\"{exe}\" --share \"%V\"");
+    run_command("reg", &["add", REG_CONTEXT_DIR, "/ve", "/d", "Share with AirSlice", "/f"])?;
+    run_command("reg", &["add", REG_CONTEXT_DIR, "/v", "Icon", "/d", exe.as_str(), "/f"])?;
+    run_command("reg", &["add", &format!("{REG_CONTEXT_DIR}\\command"), "/ve", "/d", command.as_str(), "/f"])
 }
 
 fn run_command(program: &str, args: &[&str]) -> Result<(), String> {
