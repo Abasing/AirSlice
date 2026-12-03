@@ -45,6 +45,10 @@ class FileManager @Inject constructor(
     var showHiddenFiles: Boolean = false
         private set
 
+    /** Absolute paths guests are allowed to see. Empty = the whole storage root. */
+    @Volatile
+    private var sharedFolders: Set<String> = emptySet()
+
     /** Public top-level directories every Android device defines, used as the
      *  guaranteed root fallback when scoped storage blocks raw directory scans. */
     private val STANDARD_PUBLIC_ROOT_DIRS = arrayOf(
@@ -67,6 +71,39 @@ class FileManager @Inject constructor(
         settingsRepository.getShowHiddenFiles().onEach { showHidden ->
             showHiddenFiles = showHidden
         }.launchIn(CoroutineScope(Dispatchers.IO))
+        settingsRepository.getSharedFolders().onEach { folders ->
+            sharedFolders = folders
+        }.launchIn(CoroutineScope(Dispatchers.IO))
+    }
+
+    /** True when the host restricted sharing to a folder selection. */
+    fun isShareScopeActive(): Boolean = sharedFolders.isNotEmpty()
+
+    /** True when [file] sits inside one of the shared folders (or is one itself). */
+    fun isFileWithinSharedScope(file: File): Boolean {
+        if (!isShareScopeActive()) return true
+        return try {
+            val target = file.canonicalFile
+            sharedFolders.any { sharedPath ->
+                val sharedDir = File(sharedPath).canonicalFile
+                target.path == sharedDir.path ||
+                    FileAccessBoundary.isWithinRoot(sharedDir.path, target.path)
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Raw top-level storage folders for the host-side share picker (scope-agnostic). */
+    fun listTopLevelFolders(): List<File> {
+        return try {
+            val root = File(getDefaultStoragePath())
+            (root.listFiles() ?: emptyArray())
+                .filter { it.isDirectory && !it.name.startsWith(".") }
+                .sortedBy { it.name.lowercase(Locale.ROOT) }
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
     fun getDefaultStoragePath(): String {
@@ -128,6 +165,16 @@ class FileManager @Inject constructor(
             for (name in STANDARD_PUBLIC_ROOT_DIRS) {
                 val dir = File(targetDir, name)
                 if (dir.exists()) itemsList.add(buildFileMetadata(dir))
+            }
+        }
+
+        // Restricted sharing: at the storage root guests see ONLY the folders the
+        // host picked; deeper paths are already guarded by resolveSharedFile.
+        if (isRootCandidate(targetDir) && isShareScopeActive()) {
+            itemsList.clear()
+            for (path in sharedFolders) {
+                val dir = File(path)
+                if (dir.isDirectory && dir.exists()) itemsList.add(buildFileMetadata(dir))
             }
         }
         // Default Sort: Directories first, then files alphabetically
@@ -454,7 +501,8 @@ class FileManager @Inject constructor(
         return try {
             val target = File(requestedPath).canonicalFile
             val rootDir = File(getDefaultStoragePath()).canonicalFile
-            if (target.canRead() && FileAccessBoundary.isWithinRoot(rootDir.path, target.path)) target else null
+            val readable = target.canRead() && FileAccessBoundary.isWithinRoot(rootDir.path, target.path)
+            if (readable && isFileWithinSharedScope(target)) target else null
         } catch (_: Exception) {
             null
         }

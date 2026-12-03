@@ -5,7 +5,9 @@ import androidx.lifecycle.viewModelScope
 import com.anasdev.airslice.domain.model.AppLanguage
 import com.anasdev.airslice.domain.model.AppTheme
 import com.anasdev.airslice.domain.repository.SettingsRepository
+import com.anasdev.airslice.data.FileManager
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,11 +23,16 @@ data class SettingsUiState(
     val showHiddenFiles: Boolean = false,
     val serverPort: Int = 8080,
     val keepScreenOn: Boolean = false,
+    /** Absolute paths of folders guests may see. Empty = share the whole storage. */
+    val sharedFolders: Set<String> = emptySet(),
+    /** Top-level storage folders offered in the share picker. */
+    val topLevelFolders: List<String> = emptyList(),
 )
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val fileManager: FileManager
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SettingsUiState())
@@ -55,6 +62,15 @@ class SettingsViewModel @Inject constructor(
         settingsRepository.getKeepScreenOn().onEach { keepOn ->
             _uiState.value = _uiState.value.copy(keepScreenOn = keepOn)
         }.launchIn(viewModelScope)
+
+        settingsRepository.getSharedFolders().onEach { folders ->
+            _uiState.value = _uiState.value.copy(sharedFolders = folders)
+        }.launchIn(viewModelScope)
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val folders = fileManager.listTopLevelFolders().map { it.absolutePath }
+            _uiState.value = _uiState.value.copy(topLevelFolders = folders)
+        }
     }
 
     fun setAppTheme(theme: AppTheme) {
@@ -90,6 +106,23 @@ class SettingsViewModel @Inject constructor(
     fun setKeepScreenOn(keepScreenOn: Boolean) {
         viewModelScope.launch {
             settingsRepository.setKeepScreenOn(keepScreenOn)
+        }
+    }
+
+    /** Adds or removes one folder from the guest-visible selection. */
+    fun toggleSharedFolder(path: String) {
+        viewModelScope.launch {
+            val current = _uiState.value.sharedFolders
+            settingsRepository.setSharedFolders(
+                if (path in current) current - path else current + path
+            )
+        }
+    }
+
+    /** Back to "share everything": guests see the whole storage root again. */
+    fun clearSharedFolders() {
+        viewModelScope.launch {
+            settingsRepository.setSharedFolders(emptySet())
         }
     }
 }

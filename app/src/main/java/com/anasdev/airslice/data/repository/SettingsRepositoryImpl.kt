@@ -25,6 +25,9 @@ class SettingsRepositoryImpl @Inject constructor(
     private val _showHiddenFiles = MutableStateFlow(prefs.getBoolean(KEY_SHOW_HIDDEN, false))
     private val _serverPort = MutableStateFlow(prefs.getInt(KEY_SERVER_PORT, 8080))
     private val _keepScreenOn = MutableStateFlow(prefs.getBoolean(KEY_KEEP_SCREEN_ON, false))
+    private val _sharedFolders = MutableStateFlow(
+        prefs.getStringSet(KEY_SHARED_FOLDERS, null)?.toSet() ?: emptySet()
+    )
 
     override fun getAppTheme(): Flow<AppTheme> = _appTheme.asStateFlow()
 
@@ -68,6 +71,13 @@ class SettingsRepositoryImpl @Inject constructor(
         _keepScreenOn.value = keepScreenOn
     }
 
+    override fun getSharedFolders(): Flow<Set<String>> = _sharedFolders.asStateFlow()
+
+    override suspend fun setSharedFolders(folders: Set<String>) {
+        prefs.edit { putStringSet(KEY_SHARED_FOLDERS, folders) }
+        _sharedFolders.value = folders
+    }
+
     private fun readAppTheme(): AppTheme {
         val savedName = prefs.getString(KEY_THEME, AppTheme.SYSTEM.name)
         return try {
@@ -94,5 +104,6 @@ class SettingsRepositoryImpl @Inject constructor(
         private const val KEY_SHOW_HIDDEN = "key_show_hidden"
         private const val KEY_SERVER_PORT = "key_server_port"
         private const val KEY_KEEP_SCREEN_ON = "key_keep_screen_on"
+        private const val KEY_SHARED_FOLDERS = "key_shared_folders"
     }
 }

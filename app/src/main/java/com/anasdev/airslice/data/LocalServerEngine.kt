@@ -434,12 +434,17 @@ class LocalServerEngine @Inject constructor(
                             "\"basePath\":\"${fileManager.escapeJson(startDir.absolutePath)}\"}"
                     )
 
+                    var streamedMatches = 0
                     val summary = fileManager.searchStorage(startDir, query, mediaType) { file, dir ->
-                        writeNdjsonLine(outputStream, fileManager.itemToJson(fileManager.buildFileMetadata(file), dir.absolutePath))
+                        // Restricted sharing: matches outside the shared folders never stream
+                        if (fileManager.isFileWithinSharedScope(file)) {
+                            streamedMatches++
+                            writeNdjsonLine(outputStream, fileManager.itemToJson(fileManager.buildFileMetadata(file), dir.absolutePath))
+                        }
                     }
                     writeNdjsonLine(
                         outputStream,
-                        "{\"done\":true,\"scannedDirs\":${summary.scannedDirectories},\"matched\":${summary.matchedFiles}}"
+                        "{\"done\":true,\"scannedDirs\":${summary.scannedDirectories},\"matched\":$streamedMatches}"
                     )
                 }
 
@@ -1020,6 +1025,11 @@ class LocalServerEngine @Inject constructor(
         val destFolder = fileManager.resolveWithinStorageRoot(targetDirPath)
         if (destFolder == null || !destFolder.isDirectory) {
             sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Upload target is outside the shared storage boundary\"}", 403, "Forbidden")
+            return
+        }
+        // Restricted sharing: uploads may only land inside the shared folders
+        if (fileManager.isShareScopeActive() && !fileManager.isFileWithinSharedScope(destFolder)) {
+            sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Upload target is outside the shared folders\"}", 403, "Forbidden")
             return
         }
 

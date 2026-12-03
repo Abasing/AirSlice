@@ -83,6 +83,13 @@
     <string name="require_pin_desc">طلب رمز PIN مكون من 4 أرقام للدخول عبر المتصفح</string>
     <string name="show_hidden_title">إظهار الملفات المخفية</string>
     <string name="show_hidden_desc">إظهار الملفات والمجلدات التي تبدأ بـ \".\"</string>
+    <string name="shared_folders_title">المجلدات المشتركة</string>
+    <string name="shared_folders_summary_all">يمكن للضيوف رؤية التخزين بالكامل. اختر مجلدات لتقييد المشاركة.</string>
+    <string name="shared_folders_summary_count">تمت مشاركة %1$d مجلد — لا يرى الضيوف سواها</string>
+    <string name="shared_folders_pick">اختيار</string>
+    <string name="shared_folders_hide">إخفاء</string>
+    <string name="shared_folders_none_found">لم يتم العثور على مجلدات</string>
+    <string name="shared_folders_share_all">مشاركة كل شيء</string>
     <string name="server_port_title">منفذ الخادم</string>
     <string name="server_port_desc_format">المنفذ: %1$s (يسري عند تشغيل الخادم القادم)</string>
     <string name="keep_screen_on_title">إبقاء الشاشة قيد التشغيل</string>

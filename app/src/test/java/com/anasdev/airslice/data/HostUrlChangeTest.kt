@@ -41,6 +41,8 @@ class HostUrlChangeTest {
         override suspend fun setServerPort(port: Int) {}
         override fun getKeepScreenOn(): Flow<Boolean> = emptyFlow()
         override suspend fun setKeepScreenOn(keepScreenOn: Boolean) {}
+        override fun getSharedFolders(): Flow<Set<String>> = emptyFlow()
+        override suspend fun setSharedFolders(folders: Set<String>) {}
     }
 
     @Before

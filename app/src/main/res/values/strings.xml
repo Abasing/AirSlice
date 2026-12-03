@@ -87,6 +87,13 @@
     <string name="require_pin_desc">Require 4-digit PIN for web browser access</string>
     <string name="show_hidden_title">Show Hidden Files</string>
     <string name="show_hidden_desc">Display files and folders starting with \".\"</string>
+    <string name="shared_folders_title">Shared Folders</string>
+    <string name="shared_folders_summary_all">Guests can see the whole storage. Pick folders to restrict sharing.</string>
+    <string name="shared_folders_summary_count">%1$d folder(s) shared — guests only see these</string>
+    <string name="shared_folders_pick">Choose</string>
+    <string name="shared_folders_hide">Hide</string>
+    <string name="shared_folders_none_found">No storage folders found</string>
+    <string name="shared_folders_share_all">Share everything again</string>
     <string name="server_port_title">Server Port</string>
     <string name="server_port_desc_format">Port: %1$s (applies on next server start)</string>
     <string name="keep_screen_on_title">Keep Screen On</string>

@@ -22,4 +22,8 @@ interface SettingsRepository {
 
     fun getKeepScreenOn(): Flow<Boolean>
     suspend fun setKeepScreenOn(keepScreenOn: Boolean)
+
+    /** Absolute paths of the folders guests may see. Empty set = share everything. */
+    fun getSharedFolders(): Flow<Set<String>>
+    suspend fun setSharedFolders(folders: Set<String>)
 }

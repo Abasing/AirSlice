@@ -22,10 +22,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -82,6 +84,7 @@ fun SettingsScreen(
     var showThemeDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showPortDialog by remember { mutableStateOf(false) }
+    var expandedSharedFolders by remember { mutableStateOf(false) }
 
     if (showThemeDialog) {
         ThemeSelectionDialog(
@@ -365,6 +368,118 @@ fun SettingsScreen(
                             )
                         }
                     )
+                }
+
+                // Item 4b: Shared Folders — restrict what guests can see
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column {
+                        ListItem(
+                            headlineContent = {
+                                Text(
+                                    text = stringResource(id = R.string.shared_folders_title),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 16.sp
+                                )
+                            },
+                            supportingContent = {
+                                Text(
+                                    text = if (uiState.sharedFolders.isEmpty()) {
+                                        stringResource(id = R.string.shared_folders_summary_all)
+                                    } else {
+                                        stringResource(
+                                            id = R.string.shared_folders_summary_count,
+                                            uiState.sharedFolders.size
+                                        )
+                                    },
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            leadingContent = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primaryContainer),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Folder,
+                                        contentDescription = "Shared Folders",
+                                        modifier = Modifier.size(20.dp),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            },
+                            trailingContent = {
+                                Text(
+                                    text = stringResource(
+                                        id = if (expandedSharedFolders) R.string.shared_folders_hide
+                                        else R.string.shared_folders_pick
+                                    ),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            },
+                            modifier = Modifier.clickable { expandedSharedFolders = !expandedSharedFolders }
+                        )
+
+                        if (expandedSharedFolders) {
+                            Column(
+                                modifier = Modifier.padding(bottom = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(0.dp)
+                            ) {
+                                if (uiState.topLevelFolders.isEmpty()) {
+                                    Text(
+                                        text = stringResource(id = R.string.shared_folders_none_found),
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                    )
+                                }
+                                uiState.topLevelFolders.forEach { folderPath ->
+                                    val folderName = folderPath.substringAfterLast('/')
+                                    val checked = folderPath in uiState.sharedFolders
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { viewModel.toggleSharedFolder(folderPath) }
+                                            .padding(horizontal = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = folderName,
+                                            fontSize = 14.sp,
+                                            fontWeight = if (checked) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (checked) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Checkbox(
+                                            checked = checked,
+                                            onCheckedChange = { viewModel.toggleSharedFolder(folderPath) }
+                                        )
+                                    }
+                                }
+                                if (uiState.sharedFolders.isNotEmpty()) {
+                                    TextButton(
+                                        onClick = { viewModel.clearSharedFolders() },
+                                        modifier = Modifier.padding(horizontal = 8.dp)
+                                    ) {
+                                        Text(text = stringResource(id = R.string.shared_folders_share_all))
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // Item 5: Server Port Selection
