@@ -1,5 +1,2 @@
-/target
-Cargo.lock.bak
-mpv.exe
-mpv/
-*.zip
+# Rust/Cargo build output (covers desktop/target and desktop/installer/target)
+target/

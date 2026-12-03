@@ -1,6 +1,6 @@
 [package]
-name = "airslice-desktop"
-version = "0.1.0"
+name = "fluxlink-desktop"
+version = "0.1.1"
 edition = "2021"
 description = "FluxLink native desktop client - streams from the phone with full codec support via mpv"
 license = "MIT"

@@ -119,19 +119,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "airslice-desktop"
-version = "0.1.0"
-dependencies = [
- "eframe",
- "image",
- "serde",
- "serde_json",
- "ureq",
- "winresource",
- "zip",
-]
-
-[[package]]
 name = "android-activity"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1185,6 +1172,19 @@ dependencies = [
  "crc32fast",
  "miniz_oxide 0.9.1",
  "zlib-rs",
+]
+
+[[package]]
+name = "fluxlink-desktop"
+version = "0.1.1"
+dependencies = [
+ "eframe",
+ "image",
+ "serde",
+ "serde_json",
+ "ureq",
+ "winresource",
+ "zip",
 ]
 
 [[package]]
