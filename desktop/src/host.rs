@@ -728,7 +728,7 @@ fn serve_file(stream: &mut TcpStream, roots: &[PathBuf], request: &Request) -> R
     let mut reader = std::io::BufReader::with_capacity(CHUNK, file);
 
     let mime = mime_for(&target);
-    let inline = request.path != "/api/download";
+    let inline = request.path != "/api/download" && !request.query.contains_key("download");
     let disposition = if inline { "inline" } else { "attachment" };
     let name = target
         .file_name()
