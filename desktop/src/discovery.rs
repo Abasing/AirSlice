@@ -1,0 +1,169 @@
+// LAN discovery client, LocalSend-style.
+//
+// The phone announces itself on UDP 224.0.0.167:51234 (plus a broadcast copy,
+// for networks where multicast is filtered) every 3 seconds while its server
+// runs, and answers {"type":"probe"} datagrams directly. The desktop side
+// listens for both channels and keeps a live roster of phones, so pairing is
+// a single tap instead of typing an IP address.
+
+use serde::Deserialize;
+use std::net::UdpSocket;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+pub const DISCOVERY_PORT: u16 = 51234;
+const MULTICAST_GROUP: &str = "224.0.0.167";
+const ENTRY_TTL: Duration = Duration::from_secs(12);
+
+#[derive(Clone, Debug)]
+pub struct DiscoveredPhone {
+    pub id: String,
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+    pub platform: String,
+    pub last_seen: Instant,
+}
+
+impl DiscoveredPhone {
+    pub fn endpoint(&self) -> String {
+        format!("{}:{}", self.host, self.port)
+    }
+}
+
+#[derive(Deserialize)]
+struct Announce {
+    #[serde(default)]
+    r#type: String,
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    port: u16,
+    #[serde(default)]
+    platform: String,
+}
+
+pub struct DiscoveryHandle {
+    phones: Arc<Mutex<Vec<DiscoveredPhone>>>,
+    stop_flag: Arc<AtomicBool>,
+    probe_socket: Mutex<Option<UdpSocket>>,
+}
+
+impl DiscoveryHandle {
+    /// Starts the listener thread and returns a handle. Never blocks.
+    pub fn start() -> Self {
+        let phones = Arc::new(Mutex::new(Vec::<DiscoveredPhone>::new()));
+        let stop_flag = Arc::new(AtomicBool::new(false));
+
+        let listener = UdpSocket::bind(("0.0.0.0", DISCOVERY_PORT));
+        if let Ok(socket) = &listener {
+            let _ = socket.set_read_timeout(Some(Duration::from_millis(500)));
+            // Best-effort multicast join; broadcast copies reach us regardless.
+            let _ = socket.join_multicast_v4(
+                &MULTICAST_GROUP.parse().unwrap_or([224, 0, 0, 167].into()),
+                &[0, 0, 0, 0].into(),
+            );
+        }
+
+        if let Ok(socket) = listener {
+            let thread_phones = Arc::clone(&phones);
+            let thread_stop = Arc::clone(&stop_flag);
+            std::thread::spawn(move || {
+                let mut buffer = [0u8; 4096];
+                while !thread_stop.load(Ordering::SeqCst) {
+                    match socket.recv_from(&mut buffer) {
+                        Ok((read, origin)) => {
+                            let text = String::from_utf8_lossy(&buffer[..read]);
+                            if let Ok(announce) = serde_json::from_str::<Announce>(&text) {
+                                if announce.r#type != "announce" || announce.port == 0 {
+                                    continue;
+                                }
+                                if let Ok(mut roster) = thread_phones.lock() {
+                                    let host = origin.ip().to_string();
+                                    if let Some(existing) = roster
+                                        .iter_mut()
+                                        .find(|phone| phone.id == announce.id && !announce.id.is_empty())
+                                    {
+                                        existing.host = host;
+                                        existing.port = announce.port;
+                                        existing.name = if announce.name.is_empty() {
+                                            existing.name.clone()
+                                        } else {
+                                            announce.name.clone()
+                                        };
+                                        existing.last_seen = Instant::now();
+                                    } else {
+                                        roster.push(DiscoveredPhone {
+                                            id: announce.id.clone(),
+                                            name: if announce.name.is_empty() {
+                                                "Phone".to_string()
+                                            } else {
+                                                announce.name.clone()
+                                            },
+                                            host,
+                                            port: announce.port,
+                                            platform: announce.platform.clone(),
+                                            last_seen: Instant::now(),
+                                        });
+                                    }
+                                    roster.retain(|phone| phone.last_seen.elapsed() < ENTRY_TTL);
+                                }
+                            }
+                        }
+                        Err(_) => std::thread::sleep(Duration::from_millis(120)),
+                    }
+                }
+            });
+        }
+
+        // A separate outbound socket fires probes; replies come back to the
+        // listener's roster via the phone's unicast answers.
+        let probe_socket = UdpSocket::bind(("0.0.0.0", 0));
+
+        Self {
+            phones,
+            stop_flag,
+            probe_socket: Mutex::new(probe_socket.ok()),
+        }
+    }
+
+    /// Broadcasts a probe so quiet phones answer immediately.
+    pub fn send_probe(&self) {
+        let probe = serde_json::json!({"type": "probe", "platform": "windows"}).to_string();
+        if let Ok(guard) = self.probe_socket.lock() {
+            if let Some(socket) = guard.as_ref() {
+                let _ = socket.send_to(
+                    probe.as_bytes(),
+                    (MULTICAST_GROUP.parse::<std::net::Ipv4Addr>().unwrap_or([224, 0, 0, 167].into()), DISCOVERY_PORT),
+                );
+                let _ = socket.send_to(probe.as_bytes(), ("255.255.255.255", DISCOVERY_PORT));
+            }
+        }
+    }
+
+    /// Current roster sorted by recency.
+    pub fn snapshot(&self) -> Vec<DiscoveredPhone> {
+        self.phones
+            .lock()
+            .map(|roster| {
+                let mut phones = roster.clone();
+                phones.sort_by_key(|phone| phone.last_seen);
+                phones.reverse();
+                phones
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn stop(&self) {
+        self.stop_flag.store(true, Ordering::SeqCst);
+    }
+}
+
+impl Drop for DiscoveryHandle {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}

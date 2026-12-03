@@ -21,6 +21,18 @@ cargo build --release      # inside desktop/
 CI produces `AirSlice-Windows.zip` (GitHub Actions artifact) containing
 `AirSlice.exe` plus a bundled static `mpv.exe`.
 
+## Themed installer
+
+`desktop/installer/` builds `fluxlink-installer`, a small egui app that reuses the
+client's dark Apple-style theme and swaps the native Windows chrome for a seamless
+custom title bar (drag surface plus painted minimize / maximize / close buttons). It
+copies the `FluxLink.exe` and `mpv.exe` sitting next to it into a folder of your choice,
+optionally creates desktop and Start menu shortcuts, and registers an HKCU uninstall
+entry that runs a generated `uninstall.ps1` — no admin rights needed. CI bundles the
+installer into the release zip alongside the app and mpv, so the same download works as
+a portable zip or a one-click themed setup, and uninstalling from Windows Settings
+removes everything it touched.
+
 ## mpv lookup
 
 At playback the app looks for `mpv.exe` next to `AirSlice.exe`, then in an

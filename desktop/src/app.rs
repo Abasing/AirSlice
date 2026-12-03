@@ -3,7 +3,9 @@
 // UI thread never blocks and the window stays responsive on slow Wi-Fi.
 
 use crate::api::{parse_ndjson_line, AirSliceClient, FileItem, FolderHeader, NdjsonRecord, ServerInfo, StorageInfo};
+use crate::discovery::{DiscoveryHandle, DiscoveredPhone};
 use crate::player::{resolve_mpv_exe, MpvPlayer, MpvStatus};
+use crate::updater::UpdateUiState;
 use eframe::egui;
 use std::io::BufRead;
 use std::process::Command;
@@ -55,6 +57,7 @@ pub struct AppShared {
     now_playing: Option<NowPlaying>,
     generation: u64,
     pending_initial_load: bool,
+    update_state: UpdateUiState,
 }
 
 impl AppShared {
@@ -84,26 +87,82 @@ impl AppShared {
             now_playing: None,
             generation: 0,
             pending_initial_load: false,
+            update_state: UpdateUiState::Idle,
         }
     }
 }
 
-pub struct AirSliceApp {
+pub struct FluxLinkApp {
     shared: Arc<Mutex<AppShared>>,
     ctx: egui::Context,
     player: Option<MpvPlayer>,
     volume: f32,
+    discovery: DiscoveryHandle,
+    last_probe: Instant,
 }
 
-impl AirSliceApp {
+impl FluxLinkApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         configure_theme(&cc.egui_ctx);
-        Self {
+        let app = Self {
             shared: Arc::new(Mutex::new(AppShared::new())),
             ctx: cc.egui_ctx.clone(),
             player: None,
             volume: 0.85,
+            discovery: DiscoveryHandle::start(),
+            last_probe: Instant::now() - Duration::from_secs(10),
+        };
+        app.start_update_check();
+        app
+    }
+
+    /// One quiet check at startup; the result surfaces as a pill in the
+    /// chrome bar when a newer build is published.
+    fn start_update_check(&self) {
+        let shared = Arc::clone(&self.shared);
+        self.spawn(move || {
+            std::thread::sleep(Duration::from_secs(2));
+            let outcome = match crate::updater::check_for_update(env!("CARGO_PKG_VERSION")) {
+                Ok(Some(info)) => UpdateUiState::Available(info),
+                Ok(None) => UpdateUiState::Latest,
+                Err(err) => UpdateUiState::Failed(err),
+            };
+            if let Ok(mut state) = shared.lock() {
+                state.update_state = outcome;
+            }
+        });
+    }
+
+    /// One click: download the official release zip, stage it, hand over to
+    /// the apply-update child and exit. Works for installer and manual installs.
+    fn start_update_download(&self) {
+        let info = {
+            let state = self.shared.lock().unwrap();
+            match &state.update_state {
+                UpdateUiState::Available(info) => Some(info.clone()),
+                _ => None,
+            }
+        };
+        let Some(info) = info else { return };
+        {
+            let mut state = self.shared.lock().unwrap();
+            state.update_state = UpdateUiState::Downloading;
         }
+        let shared = Arc::clone(&self.shared);
+        self.spawn(move || {
+            match crate::updater::download_update(&info.zip_url) {
+                Ok(stage_dir) => {
+                    let _ = crate::updater::spawn_apply_update(&stage_dir);
+                    // The child relaunches us after replacing the exe.
+                    std::process::exit(0);
+                }
+                Err(err) => {
+                    if let Ok(mut state) = shared.lock() {
+                        state.update_state = UpdateUiState::Failed(err);
+                    }
+                }
+            }
+        });
     }
 
     fn spawn(&self, job: impl FnOnce() + Send + 'static) {
@@ -195,6 +254,17 @@ impl AirSliceApp {
             state.current_path = None;
             state.pin_input.clear();
         }
+    }
+
+    fn discovered_phones(&self) -> Vec<DiscoveredPhone> {
+        self.discovery.snapshot()
+    }
+
+    fn use_discovered_phone(&mut self, phone: &DiscoveredPhone) {
+        if let Ok(mut state) = self.shared.lock() {
+            state.host_input = phone.endpoint();
+        }
+        self.connect_clicked();
     }
 
     fn load_folder(&self, target: Option<String>) {
@@ -383,9 +453,24 @@ impl AirSliceApp {
     }
 }
 
-impl eframe::App for AirSliceApp {
+impl eframe::App for FluxLinkApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.sync_player();
+
+        // Discovery only matters before pairing; keep the probe alive and the
+        // roster fresh while the connect screen is visible.
+        let screen = self
+            .shared
+            .lock()
+            .map(|s| s.screen)
+            .unwrap_or(Screen::Connect);
+        if screen == Screen::Connect {
+            if self.last_probe.elapsed() >= Duration::from_secs(2) {
+                self.last_probe = Instant::now();
+                self.discovery.send_probe();
+            }
+            ctx.request_repaint_after(Duration::from_millis(700));
+        }
 
         let needs_initial_load = self
             .shared
@@ -403,11 +488,6 @@ impl eframe::App for AirSliceApp {
             self.load_folder(None);
         }
 
-        let screen = self
-            .shared
-            .lock()
-            .map(|s| s.screen)
-            .unwrap_or(Screen::Connect);
         if self.player.is_some() {
             ctx.request_repaint_after(Duration::from_millis(300));
         }
@@ -420,6 +500,7 @@ impl eframe::App for AirSliceApp {
         if toast_live {
             ctx.request_repaint_after(Duration::from_millis(500));
         }
+        self.ui_title_bar(ctx);
         match screen {
             Screen::Connect => self.ui_connect(ctx),
             Screen::Browse => {
@@ -432,7 +513,7 @@ impl eframe::App for AirSliceApp {
     }
 }
 
-impl Drop for AirSliceApp {
+impl Drop for FluxLinkApp {
     fn drop(&mut self) {
         if let Some(player) = self.player.as_mut() {
             player.stop();
@@ -546,9 +627,117 @@ fn kind_dot(ui: &mut egui::Ui, item: &FileItem) {
         .rect_filled(rect, 4.0, kind_color(file_kind(item)));
 }
 
-impl AirSliceApp {
+impl FluxLinkApp {
+    /// Seamless in-theme chrome: brand, drag region, update pill and the
+    /// window buttons — replaces the OS title bar entirely.
+    fn ui_title_bar(&mut self, ctx: &egui::Context) {
+        let mut start_download = false;
+        egui::TopBottomPanel::top("chrome")
+            .exact_height(42.0)
+            .frame(
+                egui::Frame::default()
+                    .fill(egui::Color32::from_rgb(16, 16, 20))
+                    .inner_margin(egui::Margin::symmetric(12.0, 6.0)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    // Brand chip
+                    let (chip_rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                    ui.painter().rect_filled(chip_rect, 4.0, ACCENT);
+                    ui.label(
+                        egui::RichText::new("FluxLink")
+                            .strong()
+                            .size(13.5)
+                            .color(TEXT_MAIN),
+                    );
+
+                    // Update pill: only visible when there is something to say.
+                    let update_state = self
+                        .shared
+                        .lock()
+                        .ok()
+                        .map(|s| s.update_state.clone())
+                        .unwrap_or(UpdateUiState::Idle);
+                    match &update_state {
+                        UpdateUiState::Available(info) => {
+                            let pill = ui.add(
+                                egui::Button::new(
+                                    egui::RichText::new(format!("Update ready — v{}", info.version))
+                                        .size(11.5)
+                                        .strong(),
+                                )
+                                .fill(ACCENT.linear_multiply(0.22))
+                                .stroke(egui::Stroke::new(1.0, ACCENT))
+                                .rounding(egui::Rounding::same(20.0)),
+                            );
+                            if pill.clicked() {
+                                start_download = true;
+                            }
+                            if pill.hovered() {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                        }
+                        UpdateUiState::Downloading => {
+                            ui.add(egui::Spinner::new().size(14.0));
+                            ui.label(
+                                egui::RichText::new("Installing update…")
+                                    .size(11.5)
+                                    .color(TEXT_DIM),
+                            );
+                        }
+                        UpdateUiState::Failed(_) => {
+                            let pill = ui.add(
+                                egui::Button::new(
+                                    egui::RichText::new("Update failed — retry")
+                                        .size(11.5)
+                                        .color(TEXT_ERROR),
+                                )
+                                .fill(egui::Color32::TRANSPARENT)
+                                .stroke(egui::Stroke::new(1.0, TEXT_ERROR.gamma_multiply(0.6)))
+                                .rounding(egui::Rounding::same(20.0)),
+                            );
+                            if pill.clicked() {
+                                start_download = true;
+                            }
+                        }
+                        _ => {}
+                    }
+
+                    // Drag surface between the header widgets and the buttons.
+                    let drag_width = (ui.available_width() - 132.0).max(0.0);
+                    let (drag_rect, drag_response) = ui.allocate_exact_size(
+                        egui::vec2(drag_width, 30.0),
+                        egui::Sense::click_and_drag(),
+                    );
+                    if drag_response.dragged() {
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                    }
+                    if drag_response.double_clicked() {
+                        toggle_maximize(ui);
+                    }
+                    let _ = drag_rect;
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        window_button(ui, "close", |ui| {
+                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                        });
+                        window_button(ui, "maximize", |ui| {
+                            toggle_maximize(ui);
+                        });
+                        window_button(ui, "minimize", |ui| {
+                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                        });
+                    });
+                });
+            });
+        if start_download {
+            self.start_update_download();
+        }
+    }
+
     fn ui_connect(&mut self, ctx: &egui::Context) {
         let mut connect_pressed = false;
+        let mut picked_phone: Option<DiscoveredPhone> = None;
         egui::CentralPanel::default().show(ctx, |ui| {
             let mut connecting = false;
             let mut error: Option<String> = None;
@@ -561,7 +750,7 @@ impl AirSliceApp {
                     ui.vertical_centered(|ui| {
                         ui.add_space(4.0);
                         ui.label(
-                            egui::RichText::new("AirSlice")
+                            egui::RichText::new("FluxLink")
                                 .size(30.0)
                                 .strong()
                                 .color(TEXT_MAIN),
@@ -623,16 +812,65 @@ impl AirSliceApp {
                     ui.add_space(10.0);
                     ui.label(
                         egui::RichText::new(
-                            "Open AirSlice on your phone, start the server, then enter the address shown there and the PIN.",
+                            "Open FluxLink on your phone, start the server, then enter the address shown there and the PIN.",
                         )
                         .size(12.0)
                         .color(TEXT_DIM),
                     );
                 });
-            if connect_pressed {
-                self.connect_clicked();
-            }
+
+                // Phones found on this network by the LocalSend-style listener.
+                let phones = self.discovered_phones();
+                if !phones.is_empty() {
+                    ui.add_space(14.0);
+                    ui.separator();
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new("NEARBY PHONES")
+                            .size(11.0)
+                            .strong()
+                            .color(TEXT_DIM),
+                    );
+                    for phone in phones {
+                        let row = ui
+                            .horizontal(|ui| {
+                                let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+                                ui.painter().rect_filled(dot, 4.0, IMAGE_COLOR);
+                                ui.label(
+                                    egui::RichText::new(&phone.name)
+                                        .size(13.0)
+                                        .color(TEXT_MAIN)
+                                        .strong(),
+                                );
+                                ui.label(
+                                    egui::RichText::new(phone.endpoint())
+                                        .size(11.5)
+                                        .color(TEXT_DIM),
+                                );
+                            })
+                            .response
+                            .interact(egui::Sense::click());
+                        if row.clicked() {
+                            picked_phone = Some(phone);
+                        }
+                        if row.hovered() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                    }
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new("Tap a phone to pair instantly.")
+                            .size(11.0)
+                            .color(TEXT_DIM),
+                    );
+                }
         });
+        if connect_pressed {
+            self.connect_clicked();
+        }
+        if let Some(phone) = picked_phone {
+            self.use_discovered_phone(&phone);
+        }
     }
 
     fn ui_top_bar(&mut self, ctx: &egui::Context) {
@@ -642,7 +880,7 @@ impl AirSliceApp {
             ui.horizontal(|ui| {
                 ui.add_space(4.0);
                 ui.label(
-                    egui::RichText::new("AirSlice")
+                    egui::RichText::new("FluxLink")
                         .strong()
                         .size(17.0)
                         .color(TEXT_MAIN),
@@ -1067,4 +1305,64 @@ fn open_in_browser(url: &str) {
 #[cfg(not(windows))]
 fn open_in_browser(url: &str) {
     let _ = Command::new("xdg-open").arg(url).spawn();
+}
+
+fn toggle_maximize(ui: &egui::Ui) {
+    let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
+    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+}
+
+/// Seamless window button drawn with vectors only (no font-coverage risk):
+/// a dash, an outline square, and a cross — with a soft hover highlight.
+fn window_button(ui: &mut egui::Ui, kind: &str, on_click: impl FnOnce(&mut egui::Ui)) {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::click());
+    let hover = response.hovered();
+    let fill = if hover {
+        if kind == "close" {
+            egui::Color32::from_rgb(196, 43, 28)
+        } else {
+            egui::Color32::from_rgb(58, 58, 64)
+        }
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    ui.painter().rect_filled(rect, 6.0, fill);
+
+    let stroke = egui::Stroke::new(1.3, TEXT_MAIN);
+    let center = rect.center();
+    match kind {
+        "minimize" => {
+            let from = egui::pos2(center.x - 5.0, center.y);
+            let to = egui::pos2(center.x + 5.0, center.y);
+            ui.painter().line_segment([from, to], stroke);
+        }
+        "maximize" => {
+            let half = 5.0;
+            let rect = egui::Rect::from_center_size(
+                center,
+                egui::vec2(half * 2.0, half * 2.0),
+            );
+            ui.painter().rect_stroke(rect, 2.0, stroke);
+        }
+        _ => {
+            let half = 4.5;
+            ui.painter().line_segment(
+                [
+                    egui::pos2(center.x - half, center.y - half),
+                    egui::pos2(center.x + half, center.y + half),
+                ],
+                stroke,
+            );
+            ui.painter().line_segment(
+                [
+                    egui::pos2(center.x + half, center.y - half),
+                    egui::pos2(center.x - half, center.y + half),
+                ],
+                stroke,
+            );
+        }
+    }
+    if response.clicked() {
+        on_click(ui);
+    }
 }

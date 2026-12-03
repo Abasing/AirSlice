@@ -12,7 +12,7 @@
 // All authenticated routes require the session cookie when PIN auth is enabled.
 
 use serde::Deserialize;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufReader, Read};
 use std::sync::Mutex;
 use std::time::Duration;
 

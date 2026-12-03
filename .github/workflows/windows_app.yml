@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: windows-desktop-${{ github.ref }}
@@ -28,17 +28,23 @@ jobs:
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: desktop
+          workspaces: |
+            desktop
+            desktop/installer
 
-      - name: Build AirSlice desktop
+      - name: Build FluxLink desktop app
         working-directory: desktop
+        run: cargo build --release
+
+      - name: Build FluxLink themed installer
+        working-directory: desktop/installer
         run: cargo build --release
 
       - name: Fetch bundled mpv
         continue-on-error: true
         shell: pwsh
         run: |
-          $headers = @{ 'User-Agent' = 'airslice-ci' }
+          $headers = @{ 'User-Agent' = 'fluxlink-ci' }
           try {
             $rel = Invoke-RestMethod -Headers $headers 'https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest'
             $asset = $rel.assets | Where-Object { $_.name -match '^mpv-x86_64-[0-9].*\.7z$' } | Select-Object -First 1
@@ -65,13 +71,43 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path package | Out-Null
-          Copy-Item desktop/target/release/airslice-desktop.exe package/AirSlice.exe
-          Compress-Archive -Path package/* -DestinationPath AirSlice-Windows.zip -Force
+          Copy-Item desktop/target/release/airslice-desktop.exe package/FluxLink.exe
+          Copy-Item desktop/installer/target/release/fluxlink-installer.exe package/FluxLink-Setup.exe
+          # README so a bare zip download explains itself
+          Copy-Item desktop/README.md package/README.md
+          Compress-Archive -Path package/* -DestinationPath FluxLink-Windows.zip -Force
           Get-ChildItem package | Format-Table Name, Length
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AirSlice-Windows
-          path: AirSlice-Windows.zip
+          name: FluxLink-Windows
+          path: FluxLink-Windows.zip
           if-no-files-found: error
+
+      # Published release (tag desktop-vX.Y.Z) so the in-app self-updater finds
+      # it via the GitHub API and users download a runnable zip + installer
+      # directly instead of digging through Actions artifacts.
+      - name: Publish desktop release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = 'desktop-v0.1.0'
+          $headers = @{ 'User-Agent' = 'fluxlink-ci'; 'Authorization' = "Bearer $env:GH_TOKEN"; 'Accept' = 'application/vnd.github+json' }
+          $existing = Invoke-RestMethod -Headers $headers "https://api.github.com/repos/$($env:GITHUB_REPOSITORY)/releases/tags/$tag" -ErrorAction SilentlyContinue
+          if ($existing) {
+            $releaseId = $existing.id
+            foreach ($asset in $existing.assets) {
+              Invoke-RestMethod -Method Delete -Headers $headers "https://api.github.com/repos/$($env:GITHUB_REPOSITORY)/releases/assets/$($asset.id)"
+            }
+            Invoke-RestMethod -Method Patch -Headers $headers -Body (@{ name = "FluxLink for Windows"; body = "Portable zip: FluxLink.exe + mpv.exe. Themed installer: FluxLink-Setup.exe. The app updates itself in one click from this release."; draft = $false; prerelease = $false } | ConvertTo-Json) "https://api.github.com/repos/$($env:GITHUB_REPOSITORY)/releases/$releaseId"
+          } else {
+            $created = Invoke-RestMethod -Method Post -Headers $headers -Body (@{ tag_name = $tag; target_commitish = $env:GITHUB_SHA; name = "FluxLink for Windows"; body = "Portable zip: FluxLink.exe + mpv.exe. Themed installer: FluxLink-Setup.exe. The app updates itself in one click from this release."; draft = $false; prerelease = $false } | ConvertTo-Json) "https://api.github.com/repos/$($env:GITHUB_REPOSITORY)/releases"
+            $releaseId = $created.id
+          }
+          $upload = "https://uploads.github.com/repos/$($env:GITHUB_REPOSITORY)/releases/$releaseId/assets?name="
+          Invoke-RestMethod -Method Post -Headers $headers -Uri ($upload + 'FluxLink-Windows.zip') -InFile FluxLink-Windows.zip -ContentType 'application/zip'
+          Invoke-RestMethod -Method Post -Headers $headers -Uri ($upload + 'FluxLink-Setup.exe') -InFile package/FluxLink-Setup.exe -ContentType 'application/octet-stream'
+          Write-Host "Published desktop release $tag"
