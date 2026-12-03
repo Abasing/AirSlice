@@ -525,61 +525,108 @@ fn serve_ndjson(
     let body;
     let count;
 
-    if raw_path.is_empty() {
-        // Virtual root: exactly the pinned folders, nothing else.
-        let mut roots_meta = Vec::new();
-        for folder in &config.folders {
-            if let Ok(canonical) = std::fs::canonicalize(folder) {
-                let canonical = normalize_path(&canonical);
-                let item_count = dir_item_count(&canonical);
-                roots_meta.push(item_json(&file_item_for_dir(&canonical, item_count)));
+    match kind {
+        NdjsonKind::Search => {
+            // Search runs across every pinned root when no path is given —
+            // an empty path here means the whole virtual share, never a
+            // plain root listing.
+            let needle = request
+                .query
+                .get("q")
+                .map(|q| q.to_lowercase())
+                .unwrap_or_default();
+            let type_filter = request.query.get("type").cloned();
+            let targets: Vec<PathBuf> = if raw_path.is_empty() {
+                config
+                    .folders
+                    .iter()
+                    .filter_map(|folder| std::fs::canonicalize(folder).ok())
+                    .map(|path| normalize_path(&path))
+                    .collect()
+            } else {
+                match resolve_scoped(roots, &raw_path) {
+                    Some(path) => vec![path],
+                    None => {
+                        let err = "{\"success\":false,\"error\":\"Requested path is outside the shared folders\"}".to_string();
+                        return simple_response(
+                            stream,
+                            403,
+                            "Forbidden",
+                            "application/json; charset=utf-8",
+                            err.into_bytes(),
+                            true,
+                        );
+                    }
+                }
+            };
+            let mut matches = Vec::new();
+            for target in &targets {
+                walk_search(target, &needle, type_filter.as_deref(), 0, &mut matches);
             }
-        }
-        count = roots_meta.len();
-        header = format!(
-            "{{\"header\":true,\"folderName\":\"{host_name}\",\"currentPath\":\"/\",\"parentPath\":null,\"totalItems\":{count}}}"
-        );
-        body = roots_meta.join("\n");
-    } else {
-        let target = match resolve_scoped(roots, &raw_path) {
-            Some(path) => path,
-            None => {
-                let err = "{\"success\":false,\"error\":\"Requested path is outside the shared folders\"}".to_string();
-                return simple_response(
-                    stream,
-                    403,
-                    "Forbidden",
-                    "application/json; charset=utf-8",
-                    err.into_bytes(),
-                    true,
-                );
-            }
-        };
-        if !target.is_dir() {
-            return simple_response(
-                stream,
-                404,
-                "Not Found",
-                "application/json; charset=utf-8",
-                b"{\"success\":false,\"error\":\"Not a folder\"}".to_vec(),
-                true,
+            count = matches.len();
+            header = format!(
+                "{{\"header\":true,\"folderName\":\"Search\",\"currentPath\":\"/\",\"parentPath\":null,\"totalItems\":{count}}}"
             );
+            body = matches.join("\n");
         }
-        let normalized = normalize_path(&target);
-        let parent_display = display_path(&normalized);
-        let parent_virtual = match normalized.parent() {
-            Some(parent) if roots.iter().any(|root| normalize_path(parent).starts_with(normalize_path(root)) || normalize_path(parent) == *normalize_path(root)) => {
-                format!("/{}", display_path(&normalize_path(parent)))
-            }
-            _ => String::new(),
-        };
-        let folder_name = target
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| host_name.clone());
+        NdjsonKind::Files => {
+            if raw_path.is_empty() {
+                // Virtual root: exactly the pinned folders, nothing else.
+                let mut roots_meta = Vec::new();
+                for folder in &config.folders {
+                    if let Ok(canonical) = std::fs::canonicalize(folder) {
+                        let canonical = normalize_path(&canonical);
+                        let item_count = dir_item_count(&canonical);
+                        roots_meta.push(item_json(&file_item_for_dir(&canonical, item_count)));
+                    }
+                }
+                count = roots_meta.len();
+                header = format!(
+                    "{{\"header\":true,\"folderName\":\"{host_name}\",\"currentPath\":\"/\",\"parentPath\":null,\"totalItems\":{count}}}"
+                );
+                body = roots_meta.join("\n");
+            } else {
+                let target = match resolve_scoped(roots, &raw_path) {
+                    Some(path) => path,
+                    None => {
+                        let err = "{\"success\":false,\"error\":\"Requested path is outside the shared folders\"}".to_string();
+                        return simple_response(
+                            stream,
+                            403,
+                            "Forbidden",
+                            "application/json; charset=utf-8",
+                            err.into_bytes(),
+                            true,
+                        );
+                    }
+                };
+                if !target.is_dir() {
+                    return simple_response(
+                        stream,
+                        404,
+                        "Not Found",
+                        "application/json; charset=utf-8",
+                        b"{\"success\":false,\"error\":\"Not a folder\"}".to_vec(),
+                        true,
+                    );
+                }
+                let normalized = normalize_path(&target);
+                let parent_display = display_path(&normalized);
+                let parent_virtual = match normalized.parent() {
+                    Some(parent) if roots.iter().any(|root| {
+                        let parent_norm = normalize_path(parent);
+                        let root_norm = normalize_path(root);
+                        parent_norm.starts_with(&root_norm) || parent_norm == root_norm
+                    }) => {
+                        format!("/{}", display_path(&normalize_path(parent)))
+                    }
+                    _ => String::new(),
+                };
+                let folder_name = target
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| host_name.clone());
 
-        match kind {
-            NdjsonKind::Files => {
                 let mut items = Vec::new();
                 if let Ok(entries) = std::fs::read_dir(&target) {
                     for entry in entries.flatten() {
@@ -597,27 +644,6 @@ fn serve_ndjson(
                     "{{\"header\":true,\"folderName\":\"{folder_name}\",\"currentPath\":\"{parent_display}\",\"parentPath\":{parent_field},\"totalItems\":{count}}}"
                 );
                 body = items.join("\n");
-            }
-            NdjsonKind::Search => {
-                let needle = request
-                    .query
-                    .get("q")
-                    .map(|q| q.to_lowercase())
-                    .unwrap_or_default();
-                let type_filter = request.query.get("type").cloned();
-                let mut matches = Vec::new();
-                walk_search(
-                    &target,
-                    &needle,
-                    type_filter.as_deref(),
-                    0,
-                    &mut matches,
-                );
-                count = matches.len();
-                header = format!(
-                    "{{\"header\":true,\"folderName\":\"Search: {folder_name}\",\"currentPath\":\"{parent_display}\",\"parentPath\":null,\"totalItems\":{count}}}"
-                );
-                body = matches.join("\n");
             }
         }
     }
@@ -879,7 +905,7 @@ fn add_to_zip(
 /// path, guaranteeing the canonical result stays under one of the roots.
 fn resolve_scoped(roots: &[PathBuf], raw: &str) -> Option<PathBuf> {
     let mut cleaned = raw.trim().to_string();
-    if cleaned.starts_with('/') {
+    while cleaned.starts_with('/') {
         cleaned.remove(0);
     }
     if cleaned.contains("..") {
@@ -889,16 +915,20 @@ fn resolve_scoped(roots: &[PathBuf], raw: &str) -> Option<PathBuf> {
     if cleaned.is_empty() {
         return None;
     }
+    // Clients send paths both with and without the virtual-root slash.
+    let variants = [cleaned.clone(), format!("/{cleaned}")];
     for root in roots {
-        let root_str = display_path(root);
-        let root_str = root_str.trim_end_matches('/');
-        if cleaned == root_str || cleaned.starts_with(&format!("{root_str}/")) {
-            let candidate = PathBuf::from(cleaned.replace('/', std::path::MAIN_SEPARATOR_STR));
-            let canonical = std::fs::canonicalize(&candidate).ok()?;
-            let canonical = normalize_path(&canonical);
-            let root_canonical = normalize_path(root);
-            if canonical == root_canonical || canonical.starts_with(&root_canonical) {
-                return Some(canonical);
+        let root_str = display_path(root).trim_end_matches('/').to_string();
+        for variant in &variants {
+            if variant == &root_str || variant.starts_with(&format!("{root_str}/")) {
+                let candidate =
+                    PathBuf::from(variant.replace('/', std::path::MAIN_SEPARATOR_STR));
+                let canonical = std::fs::canonicalize(&candidate).ok()?;
+                let canonical = normalize_path(&canonical);
+                let root_canonical = normalize_path(root);
+                if canonical == root_canonical || canonical.starts_with(&root_canonical) {
+                    return Some(canonical);
+                }
             }
         }
     }
