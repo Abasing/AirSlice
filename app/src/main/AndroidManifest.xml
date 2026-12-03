@@ -31,7 +31,8 @@
         android:localeConfig="@xml/locales_config"
         android:roundIcon="@mipmap/ic_launcher_final_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.FluxLink">
+        android:theme="@style/Theme.FluxLink"
+        android:usesCleartextTraffic="true">
 
         <activity
             android:name=".presentation.MainActivity"
@@ -58,6 +59,11 @@
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:launchMode="singleInstance" />
+
+        <!-- Guest Mode: browse and stream from another FluxLink device on the network -->
+        <activity
+            android:name=".presentation.ui.screens.GuestActivity"
+            android:exported="false" />
 
         <!-- Fallback Notification Broadcast Receiver for OEM background copy blocks -->
         <receiver

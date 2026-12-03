@@ -130,6 +130,11 @@ dependencies {
 
     implementation(libs.zxing.core)
 
+    // Media3 playback engine for Guest Mode (hardware HEVC/AV1 decode, no software fallback)
+    implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.ui)
+    implementation(libs.androidx.media3.session)
+
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)

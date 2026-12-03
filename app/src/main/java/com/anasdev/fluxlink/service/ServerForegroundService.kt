@@ -14,6 +14,7 @@ import com.anasdev.fluxlink.BuildConfig
 import com.anasdev.fluxlink.R
 import com.anasdev.fluxlink.data.AndroidClipboardBridge
 import com.anasdev.fluxlink.data.ClipboardSessionStore
+import com.anasdev.fluxlink.data.DiscoveryBroadcaster
 import com.anasdev.fluxlink.data.LocalServerEngine
 import com.anasdev.fluxlink.data.LockManager
 import com.anasdev.fluxlink.data.NetworkInfoProvider
@@ -40,6 +41,9 @@ class ServerForegroundService : Service() {
 
     @Inject
     lateinit var localServerEngine: LocalServerEngine
+
+    @Inject
+    lateinit var discoveryBroadcaster: DiscoveryBroadcaster
 
     @Inject
     lateinit var clipboardSessionStore: ClipboardSessionStore
@@ -125,7 +129,10 @@ class ServerForegroundService : Service() {
             return
         }
 
-        // 7. Reset stop flag and monitor network & clipboard mode
+        // 7. Announce the server on the LAN (UDP + mDNS) so peers find it instantly
+        discoveryBroadcaster.start(networkState.selectedPort)
+
+        // 8. Reset stop flag and monitor network & clipboard mode
         isUserStopping = false
         startNetworkMonitoring(networkState.selectedPort)
         startClipboardModeMonitoring()
@@ -259,6 +266,9 @@ class ServerForegroundService : Service() {
 
         // 3. Stop server engine safely (flushes & closes all open sockets, wipes RAM clipboard store)
         localServerEngine.stopServer("Stop Requested")
+
+        // 3b. Stop LAN discovery announcements together with the HTTP listener
+        discoveryBroadcaster.stop()
 
         // 4. Release CPU & Wi-Fi Locks
         lockManager.releaseLocks()

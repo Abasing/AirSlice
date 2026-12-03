@@ -54,9 +54,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.filled.Usb
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -247,7 +258,7 @@ fun HomeScreen(
             onDismissRequest = { viewModel.denyConnectionRequest(pendingReq.requestId) },
             icon = {
                 Icon(
-                    painter = painterResource(id = R.drawable.ic_server_notification),
+                    imageVector = Icons.Filled.Lock,
                     contentDescription = stringResource(id = R.string.connection_request_title),
                     modifier = Modifier.size(32.dp),
                     tint = IosBlue
@@ -439,6 +450,44 @@ fun HomeScreen(
                 StoragePermissionBanner(
                     onRequestAccess = { viewModel.requestStorageAccess(context) },
                     modifier = Modifier.padding(bottom = 12.dp)
+                )
+            }
+
+            // Guest Mode entry: browse and stream from another device on this network
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        context.startActivity(Intent(context, GuestActivity::class.java))
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Computer,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(id = R.string.guest_mode_title),
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp
+                    )
+                }
+                Text(
+                    text = stringResource(id = R.string.guest_mode_hint),
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                    color = TextSecondary,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
@@ -1130,6 +1179,16 @@ private fun ReceiverRow(
         )
     }
 
+    // Material icon standing in for the emoji that used to prefix each activity label
+    val activityIcon = when (activityType) {
+        ClientActivityType.STREAMING_VIDEO -> Icons.Filled.PlayArrow
+        ClientActivityType.DOWNLOADING -> Icons.Filled.Download
+        ClientActivityType.UPLOADING -> Icons.Filled.Upload
+        ClientActivityType.VIEWING_MEDIA -> Icons.Filled.Visibility
+        ClientActivityType.BROWSING -> Icons.Filled.Folder
+        ClientActivityType.IDLE -> null
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1172,14 +1231,27 @@ private fun ReceiverRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Text(
-                text = activityText,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                color = activityColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                activityIcon?.let { icon ->
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        modifier = Modifier.size(13.dp),
+                        tint = activityColor
+                    )
+                }
+                Text(
+                    text = activityText,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = activityColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
 
         Surface(
@@ -1798,17 +1870,36 @@ private fun InspectorModeBadge(mode: ConnectionMode) {
         )
     }
 
+    // Mode-matching icon replaces the emoji that used to be embedded in the label
+    val badgeIcon = when (mode) {
+        ConnectionMode.HOTSPOT_DIRECT -> Icons.Filled.Bolt
+        ConnectionMode.USB_TETHERING -> Icons.Filled.Usb
+        ConnectionMode.WIFI_ROUTER -> Icons.Filled.Wifi
+        ConnectionMode.DISCONNECTED -> Icons.Filled.Warning
+    }
+
     Surface(
         shape = RoundedCornerShape(50),
         color = containerColor
     ) {
-        Text(
-            text = label,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            color = textColor,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = badgeIcon,
+                contentDescription = null,
+                modifier = Modifier.size(13.dp),
+                tint = textColor
+            )
+            Text(
+                text = label,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = textColor
+            )
+        }
     }
 }
 
