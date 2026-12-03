@@ -19,11 +19,13 @@ import com.anasdev.airslice.data.FileManager
 import com.anasdev.airslice.data.LockManager
 import com.anasdev.airslice.data.QrCodeGenerator
 import com.anasdev.airslice.data.ThumbnailGenerator
+import com.anasdev.airslice.data.UploadApprovalManager
 import com.anasdev.airslice.domain.model.ClipboardItem
 import com.anasdev.airslice.domain.model.ClipboardMode
 import com.anasdev.airslice.domain.model.ConnectedClient
 import com.anasdev.airslice.domain.model.NetworkState
 import com.anasdev.airslice.domain.model.PendingClientRequest
+import com.anasdev.airslice.domain.model.PendingUploadRequest
 import com.anasdev.airslice.domain.model.ServerStatus
 import com.anasdev.airslice.domain.repository.NetworkRepository
 import com.anasdev.airslice.domain.repository.ServerRepository
@@ -66,6 +68,9 @@ data class HomeUiState(
     val qrCodeBitmap: android.graphics.Bitmap? = null,
     val qrCodeImage: ImageBitmap? = null,
     val pendingClientRequest: PendingClientRequest? = null,
+    val pendingUploadRequest: PendingUploadRequest? = null,
+    val acceptIncomingFiles: Boolean = false,
+    val allowedSenderIps: Set<String> = emptySet(),
     val connectedClients: List<ConnectedClient> = emptyList(),
     val thumbnailCacheSizeBytes: Long = 0L,
     val formattedUptime: String = "00:00",
@@ -87,6 +92,7 @@ class HomeViewModel @Inject constructor(
     private val thumbnailGenerator: ThumbnailGenerator,
     private val clipboardSessionStore: ClipboardSessionStore,
     private val clipboardBridge: AndroidClipboardBridge,
+    private val uploadApprovalManager: UploadApprovalManager,
     private val fileManager: FileManager
 ) : ViewModel() {
 
@@ -120,6 +126,18 @@ class HomeViewModel @Inject constructor(
             )
         }.launchIn(viewModelScope)
 
+        // Incoming-file controls: global accept switch + per-device allowlist +
+        // the live approval request a guest's upload raises on the host.
+        settingsRepository.getAcceptIncomingFiles().onEach { accept ->
+            _uiState.value = _uiState.value.copy(acceptIncomingFiles = accept)
+        }.launchIn(viewModelScope)
+        settingsRepository.getAllowedSenderIps().onEach { ips ->
+            _uiState.value = _uiState.value.copy(allowedSenderIps = ips)
+        }.launchIn(viewModelScope)
+        uploadApprovalManager.pendingRequest.onEach { pending ->
+            _uiState.value = _uiState.value.copy(pendingUploadRequest = pending)
+        }.launchIn(viewModelScope)
+
         // Observe Clipboard Session Store (Mode + Items)
         combine(
             clipboardSessionStore.mode,
@@ -139,13 +157,31 @@ class HomeViewModel @Inject constructor(
             serverRepository.activePort,
             sessionRepository.pendingRequest,
             clientsWithTickerFlow
-        ) { networkState, serverStatus, activePort, pendingRequest, connectedClients ->
+        ) { observedNetwork, serverStatus, activePort, pendingRequest, connectedClients ->
 
             val isRunning = serverStatus == ServerStatus.RUNNING || serverStatus == ServerStatus.RECONNECTING
             val pin = if (isRunning) serverRepository.currentPin else ""
             val token = if (isRunning) serverRepository.sessionToken else ""
-            val ip = networkState.selectedIpAddress
-            val port = activePort ?: networkState.selectedPort
+            val ip = observedNetwork.selectedIpAddress
+            val port = activePort ?: observedNetwork.selectedPort
+
+            // The generic network observation has no knowledge of the bound
+            // listener, so its serverUrl can point at a phantom alternate port
+            // (findAvailablePort sees OUR OWN socket and reports the next one).
+            // Rewire it to the port the server is actually bound to — the URL the
+            // UI displays must never disagree with the real listener.
+            val networkState = if (activePort != null &&
+                observedNetwork.selectedPort != activePort &&
+                ip != null
+            ) {
+                observedNetwork.copy(
+                    selectedPort = activePort,
+                    serverUrl = "http://$ip:$activePort",
+                    isPortAvailable = false
+                )
+            } else {
+                observedNetwork
+            }
 
             val startTime = serverRepository.serverStartTimeMillis
             val uptimeStr = if (isRunning && startTime > 0L) {
@@ -350,6 +386,33 @@ class HomeViewModel @Inject constructor(
 
     fun denyConnectionRequest(requestId: String) {
         sessionRepository.denyConnectionRequest(requestId)
+    }
+
+    /** Host approves one incoming guest file — the guest's browser may transmit. */
+    fun approveUploadRequest(requestId: String) {
+        uploadApprovalManager.approve(requestId)
+    }
+
+    /** Host denies one incoming guest file. */
+    fun denyUploadRequest(requestId: String) {
+        uploadApprovalManager.deny(requestId)
+    }
+
+    /** Master switch: may guests send files to this phone at all? */
+    fun setAcceptIncomingFiles(accept: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setAcceptIncomingFiles(accept)
+        }
+    }
+
+    /** Per-device send permission: "stop annoying people from annoying you". */
+    fun toggleDeviceSendPermission(ip: String) {
+        viewModelScope.launch {
+            val current = _uiState.value.allowedSenderIps
+            settingsRepository.setAllowedSenderIps(
+                if (ip in current) current - ip else current + ip
+            )
+        }
     }
 
     fun revokeClientSession(sessionId: String) {

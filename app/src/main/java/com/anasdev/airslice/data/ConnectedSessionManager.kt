@@ -31,16 +31,17 @@ class ConnectedSessionManager @Inject constructor() {
 
         val existing = sessionsMap[normalizedIp]
         // Emit-dedupe: heartbeats, thumbnails and streams re-register the SAME
-        // client every few seconds. When nothing observable changed, skip the
-        // StateFlow emission entirely — otherwise the host UI recomposes on every
-        // single request and the connected list looks like connection churn.
+        // client every few seconds. Activity-only changes are written to the map
+        // SILENTLY — the connected list re-renders on its own one-second ticker,
+        // so emitting here recomposed the host UI on every single request and
+        // made the device list look like connection churn.
         if (existing != null &&
             existing.sessionId == token &&
-            existing.deviceAndBrowser == summary &&
-            now - existing.lastActiveMillis < 2_000L
+            existing.deviceAndBrowser == summary
         ) {
-            // Same client, same token, activity within the 2 s window: nothing
-            // observable changed, so skip the write and the StateFlow emission.
+            if (now - existing.lastActiveMillis > 500L) {
+                sessionsMap[normalizedIp] = existing.copy(lastActiveMillis = now)
+            }
             return
         }
         val updatedClient = if (existing == null) {
@@ -54,6 +55,7 @@ class ConnectedSessionManager @Inject constructor() {
         } else {
             existing.copy(
                 sessionId = token,
+                deviceAndBrowser = summary,
                 lastActiveMillis = now
             )
         }
@@ -67,9 +69,11 @@ class ConnectedSessionManager @Inject constructor() {
         // The cookie token must belong to the session registered for this IP —
         // a stale token after a handover must not ride on another device's entry.
         if (client.sessionId != token) return false
-        val updated = client.copy(lastActiveMillis = System.currentTimeMillis())
-        sessionsMap[normalizedIp] = updated
-        emitStateFlow()
+        // Activity refresh stays silent: a StateFlow emission per request made
+        // the host UI churn while guests simply browsed.
+        if (System.currentTimeMillis() - client.lastActiveMillis > 500L) {
+            sessionsMap[normalizedIp] = client.copy(lastActiveMillis = System.currentTimeMillis())
+        }
         return true
     }
 

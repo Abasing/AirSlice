@@ -15,6 +15,13 @@
     <string name="connection_request_message">يرغب %1$s (%2$s) في الوصول إلى ملفاتك.</string>
     <string name="approve_one_tap">موافقة (بضغطة واحدة)</string>
     <string name="deny">رفض</string>
+    <!-- Incoming file approval (host must accept guest uploads) -->
+    <string name="incoming_file_title">ملف وارد</string>
+    <string name="incoming_file_message">الملف "%1$s" من %2$s يريد الحفظ في هاتفك. هل تقبل هذا الملف؟</string>
+    <string name="accept_file">قبول الملف</string>
+    <!-- Per-device send permission -->
+    <string name="may_send_files">يمكنه إرسال ملفات</string>
+    <string name="cannot_send_files">لا يمكنه إرسال ملفات</string>
     <string name="network_server_status_title">حالة الشبكة والخادم</string>
     <string name="active_interface_endpoint_label">الواجهة الفعالة ونقطة الاتصال</string>
     <string name="offline">غير متصل</string>
@@ -84,6 +91,8 @@
 
     <string name="require_pin_title">طلب رمز PIN عند الاتصال</string>
     <string name="require_pin_desc">طلب رمز PIN مكون من 4 أرقام للدخول عبر المتصفح</string>
+    <string name="accept_incoming_title">قبول الملفات من الزوار</string>
+    <string name="accept_incoming_desc">يجب على الزائر أن يطلب، وأن توافق على كل ملف وارد قبل حفظه</string>
     <string name="show_hidden_title">إظهار الملفات المخفية</string>
     <string name="show_hidden_desc">إظهار الملفات والمجلدات التي تبدأ بـ \".\"</string>
     <string name="shared_folders_title">المجلدات المشتركة</string>

@@ -795,6 +795,36 @@ button {
 .perm-retry-btn:hover { background: rgba(255, 159, 10, 0.24); }
 .perm-retry-btn:active { transform: scale(0.97); }
 
+/* Empty-listing diagnostic table (inside the warning card) */
+.diag-table {
+    margin-top: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.diag-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 14px;
+}
+
+.diag-key {
+    color: var(--text-2);
+    font-size: 11.5px;
+    flex-shrink: 0;
+}
+
+.diag-val {
+    color: var(--text-1);
+    font-size: 11.5px;
+    font-weight: 600;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    overflow-wrap: anywhere;
+    text-align: right;
+}
+
 /* Slim auto-reconnect banner — never blocks the UI, never forces a reload */
 .reconnect-banner {
     position: fixed;
@@ -1009,9 +1039,6 @@ button {
 .card-checkbox {
     appearance: none;
     -webkit-appearance: none;
-    position: absolute;
-    top: 12px;
-    inset-inline-end: 12px;
     width: 22px;
     height: 22px;
     margin: 0;
@@ -1021,8 +1048,28 @@ button {
     -webkit-backdrop-filter: blur(8px);
     backdrop-filter: blur(8px);
     cursor: pointer;
-    z-index: 2;
+    flex-shrink: 0;
+    /* Lives beside the download button in the footer action group; revealed
+       on card hover (or touch devices) and stays visible while selected. */
+    opacity: 0;
+    transform: scale(0.9);
     transition: all 0.2s var(--ease-spring);
+}
+
+.item-card:hover .card-checkbox,
+.item-card:focus-within .card-checkbox,
+.card-checkbox:checked,
+.item-card.selected-card .card-checkbox {
+    opacity: 1;
+    transform: scale(1);
+}
+
+/* Touch devices have no hover: keep the checkbox reachable */
+@media (hover: none) {
+    .card-checkbox {
+        opacity: 1;
+        transform: none;
+    }
 }
 
 .card-checkbox:hover { border-color: rgba(255, 255, 255, 0.7); }
@@ -1122,6 +1169,15 @@ button {
     box-shadow: 0 32px 80px rgba(0, 0, 0, 0.88);
     padding: 24px;
     overflow: hidden;
+    position: relative;
+}
+
+/* Floating X inside cards (pairing sheet etc.) */
+.modal-card-close {
+    position: absolute;
+    top: 14px;
+    right: 14px;
+    z-index: 2;
 }
 
 .modal-emblem {
@@ -2202,6 +2258,7 @@ button {
 .brand-side {
     display: flex;
     flex-direction: column;
+    align-items: flex-start;
     gap: 5px;
     min-width: 0;
 }
@@ -2495,6 +2552,14 @@ body.selection-active .floating-dock {
     gap: 10px;
     padding: 10px 12px 12px;
     min-width: 0;
+}
+
+/* Footer action group: selection checkbox + per-card download */
+.card-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
 }
 
 .card-footer-text {

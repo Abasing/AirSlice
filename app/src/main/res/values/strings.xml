@@ -15,6 +15,13 @@
     <string name="connection_request_message">%1$s (%2$s) wants to access your files.</string>
     <string name="approve_one_tap">Approve (1-Tap)</string>
     <string name="deny">Deny</string>
+    <!-- Incoming file approval (host must accept guest uploads) -->
+    <string name="incoming_file_title">Incoming File</string>
+    <string name="incoming_file_message">"%1$s" from %2$s wants to be saved on your phone. Accept this file?</string>
+    <string name="accept_file">Accept File</string>
+    <!-- Per-device send permission -->
+    <string name="may_send_files">May send files</string>
+    <string name="cannot_send_files">Cannot send files</string>
     <string name="network_server_status_title">Network &amp; Server Status</string>
     <string name="active_interface_endpoint_label">Active Interface &amp; Endpoint</string>
     <string name="offline">Offline</string>
@@ -88,6 +95,8 @@
 
     <string name="require_pin_title">Require PIN on Connection</string>
     <string name="require_pin_desc">Require 4-digit PIN for web browser access</string>
+    <string name="accept_incoming_title">Accept Files from Guests</string>
+    <string name="accept_incoming_desc">Guests must ask and you approve every incoming file before it is saved</string>
     <string name="show_hidden_title">Show Hidden Files</string>
     <string name="show_hidden_desc">Display files and folders starting with \".\"</string>
     <string name="shared_folders_title">Shared Folders</string>

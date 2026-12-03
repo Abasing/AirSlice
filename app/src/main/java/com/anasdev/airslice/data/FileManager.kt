@@ -141,6 +141,20 @@ class FileManager @Inject constructor(
             itemsList.addAll(mediaItems)
         }
 
+        // 2b. Standard-directory probe for the "granted but FUSE still denies the
+        //    scan" OEM quirk: permission reports fine, raw listFiles() returns null
+        //    or an empty array, and MediaStore answers nothing. Probing the known
+        //    public directories directly (exists() is a separate FUSE op that
+        //    often still succeeds) rescues the listing without user action.
+        var usedStandardProbe = false
+        if (itemsList.isEmpty() && storageGranted) {
+            for (name in STANDARD_PUBLIC_ROOT_DIRS) {
+                val dir = File(targetDir, name)
+                if (dir.isDirectory && dir.exists()) itemsList.add(buildFileMetadata(dir))
+            }
+            usedStandardProbe = itemsList.isNotEmpty()
+        }
+
         // 3. Last-resort root fallback: a real phone's storage root is NEVER empty.
         //    If the direct scan, MediaStore and everything else came back empty
         //    (scoped-storage denials, OEM FUSE quirks, USB-tethering profiles),
@@ -160,6 +174,7 @@ class FileManager @Inject constructor(
         val diagnostic = when {
             !dirExists -> "unreachable"
             usedMediaStore -> "media_backed"
+            usedStandardProbe -> "std_probe"
             usedRootFallback -> "root_fallback"
             scanDenied && itemsList.isEmpty() -> "scan_denied"
             itemsList.isEmpty() -> "empty"
@@ -344,7 +359,11 @@ class FileManager @Inject constructor(
         sb.append("\"permissionLimited\":").append(directoryContent.permissionLimited).append(",")
         sb.append("\"diagnostic\":\"").append(directoryContent.diagnostic).append("\",")
         sb.append("\"storageAccessGranted\":").append(directoryContent.storageAccessGranted).append(",")
-        sb.append("\"sharedFolderCount\":").append(directoryContent.sharedFolderCount)
+        sb.append("\"sharedFolderCount\":").append(directoryContent.sharedFolderCount).append(",")
+        // Host identity + scan self-check so the guest can display WHY a listing
+        // came back empty instead of a bare "This folder is empty" wall.
+        sb.append("\"deviceName\":\"").append(escapeJson(android.os.Build.MODEL ?: "Android")).append("\",")
+        sb.append("\"hostScanHealthy\":").append(directoryContent.totalItems > 0 || !directoryContent.permissionLimited)
         sb.append("}")
         return sb.toString()
     }

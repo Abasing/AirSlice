@@ -9,6 +9,10 @@
             subtitleTrackLabel: 'Subtitle Track',
             audioTrackLabel: 'Audio Track',
             upload: 'Upload',
+            uploadAskingHost: 'Asking the host to accept this file…',
+            uploadHostApproved: 'Host approved — uploading…',
+            uploadDeniedByHost: 'The host declined this file',
+            uploadApprovalTimeout: 'The host did not respond in time',
             downloadFolder: 'Download Folder',
             downloadFolderTooltip: 'Download current folder as a compressed ZIP file',
             searchPlaceholder: 'Filter files in current folder…',
@@ -22,6 +26,21 @@
             storageLockedBody: 'AirSlice on the phone does not have All Files Access, so no folders can be listed. On the phone: open AirSlice → allow the storage permission (All Files Access) → stop the server and start it again, then refresh this page.',
             scanBlockedTitle: 'The phone refused the folder scan',
             scanBlockedBody: 'Storage permission is granted, but Android denied the actual scan (an OEM storage quirk that appears on some devices). On the phone: stop the AirSlice server and start it again, then refresh this page. If it persists, restart the phone once — the permission then binds properly.',
+            emptyListingTitle: 'The phone sent an empty listing',
+            emptyListingBody: 'The phone answered the folder request with zero items. AirSlice keeps rescanning automatically — if files still do not appear, check the phone app: is the server running, and does its own dashboard show files?',
+            diagHost: 'Served by',
+            diagScan: 'Host scan self-check',
+            diagAccess: 'Host storage access',
+            diagShared: 'Host shared folders',
+            diagFolder: 'Requested folder',
+            diagOk: 'healthy',
+            diagBroken: 'broken',
+            diagGranted: 'granted',
+            diagNotGranted: 'NOT granted',
+            diagNone: 'none (whole storage)',
+            diagCount: (n) => `${n} folder${n === 1 ? '' : 's'}`,
+            alreadyPaired: (device) => `Already paired with ${device} — no PIN needed`,
+            pairingClose: 'Close',
             scopeInvalidTitle: 'Shared folders are gone',
             scopeInvalidBody: 'The phone is sharing selected folders, but none of them can be read anymore (renamed, moved, or storage was remounted). Open AirSlice on the phone → Settings → Shared folders and re-pick them, then refresh this page.',
             serverErrorTitle: 'The phone could not open this folder',
@@ -157,6 +176,10 @@
             subtitleTrackLabel: 'مسار الترجمة',
             audioTrackLabel: 'مسار الصوت',
             upload: 'رفع',
+            uploadAskingHost: 'بانتظار موافقة الهاتف على استلام الملف…',
+            uploadHostApproved: 'وافق الهاتف — جارٍ الإرسال…',
+            uploadDeniedByHost: 'رفض الهاتف هذا الملف',
+            uploadApprovalTimeout: 'لم يستجب الهاتف في الوقت المناسب',
             downloadFolder: 'تحميل المجلد',
             downloadFolderTooltip: 'تحميل المجلد الحالي كملف مضغوط ZIP',
             searchPlaceholder: 'ابحث في المجلد الحالي…',
@@ -170,6 +193,21 @@
             storageLockedBody: 'لا يملك تطبيق AirSlice على الهاتف إذن الوصول إلى جميع الملفات، لذلك لا يمكن عرض أي مجلدات. على الهاتف: افتح AirSlice → اسمح بإذن التخزين (الوصول إلى جميع الملفات) → أوقف الخادم وشغّله من جديد، ثم حدّث هذه الصفحة.',
             scanBlockedTitle: 'رفض الهاتف قراءة المجلدات',
             scanBlockedBody: 'إذن التخزين ممنوح، لكن أندرويد رفض عملية المسح الفعلية (مشكلة معروفة في بعض هواتف الشركات المصنّعة). على الهاتف: أوقف خادم AirSlice وشغّله من جديد، ثم حدّث هذه الصفحة. إذا استمرت المشكلة أعد تشغيل الهاتف مرة واحدة حتى يثبت الإذن بشكل صحيح.',
+            emptyListingTitle: 'أرسل الهاتف قائمة فارغة',
+            emptyListingBody: 'أجاب الهاتف على طلب المجلد دون أي ملفات. يعيد AirSlice المسح تلقائيًا — إذا لم تظهر الملفات بعد، تحقق من تطبيق الهاتف: هل الخادم يعمل، وهل تظهر الملفات في لوحته؟',
+            diagHost: 'الخادم',
+            diagScan: 'فحص الذاكرة على الهاتف',
+            diagAccess: 'وصول التخزين على الهاتف',
+            diagShared: 'المجلدات المشتركة',
+            diagFolder: 'المجلد المطلوب',
+            diagOk: 'سليم',
+            diagBroken: 'معطّل',
+            diagGranted: 'ممنوح',
+            diagNotGranted: 'غير ممنوح',
+            diagNone: 'لا شيء (الذاكرة كاملة)',
+            diagCount: (n) => `${n} مجلد`,
+            alreadyPaired: (device) => `مرتبط بالفعل مع ${device} — لا حاجة إلى رمز PIN`,
+            pairingClose: 'إغلاق',
             scopeInvalidTitle: 'المجلدات المشتركة لم تعد متوفرة',
             scopeInvalidBody: 'الهاتف يشارك مجلدات محددة، لكن لم يعد بإمكانه قراءة أيٍّ منها (أعيدت تسميتها أو نُقلت أو أعيد تحميل الذاكرة). افتح AirSlice على الهاتف → الإعدادات → المجلدات المشتركة وأعد اختيارها، ثم حدّث هذه الصفحة.',
             serverErrorTitle: 'لم يتمكن الهاتف من فتح هذا المجلد',
@@ -306,6 +344,10 @@
     let currentFolderData = null;
     let currentFolderItems = [];
     let permissionLimitedFlag = false;
+    // True once any listing/PIN/approval exchange succeeded this page load —
+    // gates the lock button so an already-paired guest never sees the PIN
+    // sheet again (it looked like a forced second PIN entry).
+    let hasEverAuthenticated = false;
     let folderCacheReady = false;
     let currentImagesList = [];
     let currentImageIndex = -1;
@@ -468,14 +510,39 @@
         const btnZipCurrent = document.getElementById('btn-zip-current');
         const btnUploadFile = document.getElementById('btn-upload-file');
 
-        // Header lock button: opens the pairing sheet (prototype top-right button)
+        // Header lock button: opens the pairing sheet (prototype top-right button).
+        // When the guest is ALREADY paired this must not reopen the PIN sheet —
+        // reopening it looked like the server was demanding a second PIN.
         const btnPairing = document.getElementById('btn-pairing');
         if (btnPairing) {
             btnPairing.addEventListener('click', () => {
                 const loginModal = document.getElementById('login-modal');
+                if (hasEverAuthenticated) {
+                    showInfoToast(t.alreadyPaired(serverInfoDeviceName()), 3000);
+                    return;
+                }
                 if (loginModal) loginModal.classList.remove('hidden');
             });
         }
+
+        // Pairing sheet dismissal: X button, overlay click and Esc — the sheet
+        // previously trapped the guest once opened from the lock button.
+        const btnPairingClose = document.getElementById('btn-pairing-close');
+        if (btnPairingClose) {
+            btnPairingClose.addEventListener('click', closePairingModal);
+        }
+        const loginModalOverlay = document.getElementById('login-modal');
+        if (loginModalOverlay) {
+            loginModalOverlay.addEventListener('click', (e) => {
+                if (e.target === loginModalOverlay) closePairingModal();
+            });
+        }
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                const modal = document.getElementById('login-modal');
+                if (modal && !modal.classList.contains('hidden')) closePairingModal();
+            }
+        });
 
         // Spotlight shortcut: Ctrl/Cmd+K focuses the filter capsule
         document.addEventListener('keydown', (e) => {
@@ -919,6 +986,20 @@
     }
 
     let serverRequirePin = true;
+    let lastKnownDeviceName = '';
+
+    function serverInfoDeviceName() {
+        return lastKnownDeviceName || (currentFolderData && currentFolderData.deviceName) || 'AirSlice';
+    }
+
+    function closePairingModal() {
+        const modal = document.getElementById('login-modal');
+        if (modal) modal.classList.add('hidden');
+        // Stop any in-flight one-tap approval poll so the button resets cleanly
+        if (pollingTimer) { clearInterval(pollingTimer); pollingTimer = null; }
+        const statusText = document.getElementById('approval-status-text');
+        if (statusText) statusText.classList.add('hidden');
+    }
 
     async function loadServerInfo() {
         const connBadge = document.getElementById('conn-badge');
@@ -928,6 +1009,7 @@
             if (res.ok) {
                 const data = await res.json();
                 serverRequirePin = !!data.requirePin;
+                if (data.deviceName) lastKnownDeviceName = data.deviceName;
 
                 // Apply language and text direction from server/app preference
                 if (data.language) {
@@ -999,6 +1081,7 @@
                     if (data.status === 'APPROVED') {
                         clearInterval(pollingTimer);
                         pollingTimer = null;
+                        hasEverAuthenticated = true;
 
                         if (statusText) statusText.innerText = t.approved;
 
@@ -1830,8 +1913,37 @@
         await loadFolder(currentPath);
     }
 
+    /** Asks the host for permission to send one file, polling until the host
+     *  approves/denies (or a timeout lapses). Resolves {ok, requestId, error}. */
+    async function requestUploadApproval(file) {
+        try {
+            const params = `filename=${encodeURIComponent(file.name)}&size=${file.size}`;
+            const res = await fetch(`/api/upload-request?${params}`, { method: 'POST' });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                return { ok: false, error: data.error || `HTTP ${res.status}` };
+            }
+            if (!data.requestId) {
+                return { ok: false, error: 'No approval id returned' };
+            }
+
+            // Poll the approval status: the host card is live on the phone.
+            const deadline = Date.now() + 60000;
+            while (Date.now() < deadline) {
+                await new Promise(r => setTimeout(r, 900));
+                const st = await fetch(`/api/upload-status?requestId=${encodeURIComponent(data.requestId)}`);
+                const sd = await st.json().catch(() => ({}));
+                if (sd.status === 'APPROVED') return { ok: true, requestId: data.requestId };
+                if (sd.status === 'DENIED') return { ok: false, error: t.uploadDeniedByHost };
+            }
+            return { ok: false, error: t.uploadApprovalTimeout };
+        } catch (err) {
+            return { ok: false, error: err.message };
+        }
+    }
+
     function uploadSingleFile(file) {
-        return new Promise((resolve) => {
+        return new Promise(async (resolve) => {
             const toast = document.getElementById('upload-toast');
             const filenameEl = document.getElementById('upload-filename');
             const speedEl = document.getElementById('upload-speed');
@@ -1840,11 +1952,23 @@
             if (toast) toast.classList.remove('hidden');
             if (filenameEl) filenameEl.innerText = file.name;
             if (barEl) barEl.style.width = '0%';
-            if (speedEl) speedEl.innerText = 'Starting upload...';
+            if (speedEl) speedEl.innerText = t.uploadAskingHost;
+
+            // The host must approve the transfer before any byte leaves the browser
+            const approval = await requestUploadApproval(file);
+            if (!approval.ok) {
+                if (speedEl) speedEl.innerText = approval.error || t.uploadFailed;
+                if (barEl) barEl.style.width = '0%';
+                showInfoToast(approval.error || t.uploadFailed, 4000);
+                setTimeout(() => { if (toast) toast.classList.add('hidden'); }, 2500);
+                resolve();
+                return;
+            }
+            if (speedEl) speedEl.innerText = t.uploadHostApproved;
 
             const xhr = new XMLHttpRequest();
             const targetDirParam = currentPath ? `&dir=${encodeURIComponent(currentPath)}` : '';
-            const uploadUrl = `/api/upload?filename=${encodeURIComponent(file.name)}${targetDirParam}`;
+            const uploadUrl = `/api/upload?requestId=${encodeURIComponent(approval.requestId)}&filename=${encodeURIComponent(file.name)}${targetDirParam}`;
 
             const startTime = Date.now();
             let lastLoaded = 0;
@@ -2078,6 +2202,9 @@
             const res = await fetch(url, { signal });
 
             if (res.status === 401) {
+                // Session lost (token rotated, server restart): re-pairing is
+                // legitimate now, so the lock button opens the sheet again.
+                hasEverAuthenticated = false;
                 if (modal) modal.classList.remove('hidden');
                 return;
             }
@@ -2100,6 +2227,7 @@
             if (modal) modal.classList.add('hidden');
             folderRetryAttempt = 0;
             setOnline(true);
+            hasEverAuthenticated = true;
 
             await consumeNdjsonStream(res, {
                 onHeader(header) {
@@ -2947,6 +3075,34 @@
         </div>`;
     }
 
+    /** Truthful diagnostic panel for an empty-but-healthy-looking listing.
+     *  Shows which host answered and its self-reported scan state, so a phone
+     *  whose scan is broken is visible instantly instead of a bare dead end. */
+    function emptyListingDiagnosticHtml() {
+        const h = currentFolderData || {};
+        const rows = [
+            [t.diagHost, h.deviceName || 'Android'],
+            [t.diagScan, h.hostScanHealthy === false ? t.diagBroken : t.diagOk],
+            [t.diagAccess, h.storageAccessGranted === false ? t.diagNotGranted : t.diagGranted],
+            [t.diagShared, h.sharedFolderCount > 0 ? t.diagCount(h.sharedFolderCount) : t.diagNone],
+            [t.diagFolder, h.currentPath || '/'],
+        ];
+        const rowHtml = rows.map(([k, v]) =>
+            `<div class="diag-row"><span class="diag-key">${escapeHtml(k)}</span><span class="diag-val">${escapeHtml(String(v))}</span></div>`
+        ).join('');
+        return `<div class="perm-warning-card perm-warning-solo">
+            <div class="perm-warning-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="12"/><line x1="11" y1="15" x2="11.01" y2="15"/></svg>
+            </div>
+            <div class="perm-warning-text">
+                <div class="perm-warning-title">${escapeHtml(t.emptyListingTitle)}</div>
+                <div class="perm-warning-body">${escapeHtml(t.emptyListingBody)}</div>
+                <div class="diag-table">${rowHtml}</div>
+            </div>
+            <button id="btn-folder-retry" class="perm-retry-btn">${escapeHtml(t.retryNow)}</button>
+        </div>`;
+    }
+
     function renderGrid() {
         const grid = document.getElementById('grid');
         if (!grid) return;
@@ -2989,6 +3145,13 @@
             } else if (permissionLimitedFlag) {
                 grid.innerHTML = permissionLimitedCardHtml();
                 wireRetryButton(currentPath, false);
+            } else if (!data.parentPath) {
+                // Root-level empty listing: never a bare dead end. A real phone's
+                // storage root always has content, so this state carries the full
+                // diagnostic panel plus an automatic self-heal rescan.
+                grid.innerHTML = emptyListingDiagnosticHtml();
+                wireRetryButton(currentPath, false);
+                scheduleFolderRetry(currentPath || null, false, !!grid);
             } else {
                 grid.innerHTML = `<div class="loading-spinner">${t.emptyFolder}</div>`;
             }
@@ -3093,8 +3256,15 @@
         }
 
         const downloadTitle = item.isDirectory ? t.downloadFolderTooltip : t.downloadFile;
+        // Selection checkbox lives with the download button in the footer action
+        // group (revealed on hover, always visible while selected) — no more
+        // floating check square on the thumbnail. Folder cards drop their inline
+        // download button; the context menu and batch ZIP cover folders.
+        const checkboxHtml = `<input type="checkbox" class="card-checkbox" ${isSelected ? 'checked' : ''} aria-label="Select item">`;
+        const downloadHtml = item.isDirectory
+            ? ''
+            : `<a class="btn-card-download" href="/api/download?path=${encodeURIComponent(item.path)}" target="_blank" title="${escapeHtml(downloadTitle)}">${ICON_SVGS.download}</a>`;
         card.innerHTML = `
-            <input type="checkbox" class="card-checkbox" ${isSelected ? 'checked' : ''} aria-label="Select item">
             <div class="thumb-wrapper">${previewHtml}${playOverlayHtml}${badgeHtml}</div>
             <div class="card-footer">
                 <div class="card-footer-text">
@@ -3102,7 +3272,7 @@
                     ${locationHtml}
                     <div class="item-sub">${escapeHtml(subtitleText)}</div>
                 </div>
-                <a class="btn-card-download${item.isDirectory ? ' is-folder' : ''}" href="${item.isDirectory ? '#' : `/api/download?path=${encodeURIComponent(item.path)}`}" target="${item.isDirectory ? '_self' : '_blank'}" title="${escapeHtml(downloadTitle)}">${ICON_SVGS.download}</a>
+                <div class="card-actions">${checkboxHtml}${downloadHtml}</div>
             </div>
         `;
 
@@ -3131,17 +3301,9 @@
             }
         });
 
-        // Per-card download: files stream straight down, folders confirm a ZIP first
+        // Per-card download (files only): streams straight down
         const downloadBtn = card.querySelector('.btn-card-download');
-        if (downloadBtn && item.isDirectory) {
-            downloadBtn.addEventListener('click', (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                showConfirmZipModal(item.name, () => {
-                    triggerZipDownload(item.path);
-                });
-            });
-        } else if (downloadBtn) {
+        if (downloadBtn) {
             downloadBtn.addEventListener('click', (e) => {
                 e.stopPropagation();
             });
@@ -3250,6 +3412,7 @@
             if (data.success) {
                 loginError.innerText = '';
                 pinInput.value = '';
+                hasEverAuthenticated = true;
                 const modal = document.getElementById('login-modal');
                 if (modal) modal.classList.add('hidden');
 

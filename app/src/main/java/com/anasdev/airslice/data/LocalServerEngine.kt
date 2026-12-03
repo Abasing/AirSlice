@@ -48,6 +48,7 @@ class LocalServerEngine @Inject constructor(
     private val networkInfoProvider: NetworkInfoProvider,
     private val connectionApprovalManager: ConnectionApprovalManager,
     private val connectedSessionManager: ConnectedSessionManager,
+    private val uploadApprovalManager: UploadApprovalManager,
     private val serverDispatchers: ServerDispatchers,
     private val directBufferPool: DirectBufferPool,
     private val fileAccessTracker: FileAccessTracker,
@@ -629,9 +630,74 @@ class LocalServerEngine @Inject constructor(
                     }
                 }
 
-                // Chunked Streaming File Upload
+                // Guest -> host file transfer: two-step, host-approved. The guest
+                // first asks (/api/upload-request), the host sees a live
+                // notification and approves or denies, and only then may the
+                // actual bytes flow (/api/upload?requestId=...). A bare upload
+                // without an approved request is rejected — a guest can never
+                // just drop a file on the host.
+                "/api/upload-request" -> withContext(serverDispatchers.fastUiDispatcher) {
+                    if (!method.equals("POST", ignoreCase = true)) {
+                        sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"POST required\"}", 405, "Method Not Allowed", acceptEncoding)
+                        return@withContext
+                    }
+                    val acceptIncoming = try {
+                        settingsRepository.getAcceptIncomingFiles().first()
+                    } catch (_: Exception) { false }
+                    if (!acceptIncoming) {
+                        sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"The host is not accepting files\"}", 403, "Forbidden", acceptEncoding)
+                        return@withContext
+                    }
+                    val allowedSenders = try {
+                        settingsRepository.getAllowedSenderIps().first()
+                    } catch (_: Exception) { emptySet() }
+                    val normalizedIp = clientIp.trim().removePrefix("::ffff:")
+                    if (allowedSenders.isNotEmpty() && normalizedIp !in allowedSenders) {
+                        // Host hand-picked who may send: anyone else is denied outright.
+                        sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"The host did not allow this device to send files\"}", 403, "Forbidden", acceptEncoding)
+                        return@withContext
+                    }
+                    val fileName = queryParams["filename"]?.takeIf { it.isNotBlank() } ?: "upload"
+                    val sizeBytes = queryParams["size"]?.toLongOrNull() ?: contentLength
+                    val request = uploadApprovalManager.createRequest(clientIp, fileName, sizeBytes)
+                    connectedSessionManager.updateClientActivity(
+                        clientIp,
+                        ClientActivityType.UPLOADING,
+                        fileName
+                    )
+                    Log.i("HTTP_TRACE", "[UPLOAD REQUEST] '$fileName' ($sizeBytes bytes) from $clientIp -> requestId ${request.requestId}")
+                    sendJsonResponse(
+                        outputStream,
+                        "{\"success\":true,\"requestId\":\"${request.requestId}\"}",
+                        acceptEncoding = acceptEncoding
+                    )
+                }
+
+                "/api/upload-status" -> withContext(serverDispatchers.fastUiDispatcher) {
+                    val requestId = queryParams["requestId"] ?: ""
+                    val status = uploadApprovalManager.statusOf(requestId)
+                    sendJsonResponse(
+                        outputStream,
+                        "{\"status\":\"${status.name}\"}",
+                        acceptEncoding = acceptEncoding
+                    )
+                }
+
+                // Chunked Streaming File Upload — only with a host-approved request
                 "/api/upload" -> withContext(serverDispatchers.heavyTransferDispatcher) {
                     if (method.equals("POST", ignoreCase = true)) {
+                        val requestId = queryParams["requestId"] ?: ""
+                        val approved = try {
+                            uploadApprovalManager.consumeIfApproved(requestId, clientIp)
+                        } catch (_: Exception) { false }
+                        if (!approved) {
+                            sendJsonResponse(
+                                outputStream,
+                                "{\"success\":false,\"error\":\"Upload was not approved by the host\"}",
+                                403, "Forbidden", acceptEncoding
+                            )
+                            return@withContext
+                        }
                         val targetDir = queryParams["dir"]
                         val fileName = queryParams["filename"] ?: "uploaded_file"
                         connectedSessionManager.updateClientActivity(
@@ -1418,6 +1484,7 @@ class LocalServerEngine @Inject constructor(
         securityManager.clearSessions()
         connectionApprovalManager.clearPendingRequest()
         connectedSessionManager.clearAllSessions()
+        uploadApprovalManager.clearAll()
         clipboardSessionStore.reset()
         clipboardRateLimiter.reset()
         hotspotClientTracker.reset()

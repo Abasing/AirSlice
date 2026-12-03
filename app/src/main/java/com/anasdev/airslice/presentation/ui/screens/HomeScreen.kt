@@ -55,6 +55,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
@@ -330,6 +332,74 @@ fun HomeScreen(
         )
     }
 
+    // Incoming guest file approval: the host must explicitly accept before any
+    // byte of a guest upload reaches phone storage.
+    val pendingUpload = uiState.pendingUploadRequest
+    if (pendingUpload != null) {
+        AlertDialog(
+            onDismissRequest = { viewModel.denyUploadRequest(pendingUpload.requestId) },
+            icon = {
+                Icon(
+                    imageVector = Icons.Filled.Upload,
+                    contentDescription = stringResource(id = R.string.incoming_file_title),
+                    modifier = Modifier.size(32.dp),
+                    tint = IosAmber
+                )
+            },
+            title = {
+                Text(
+                    text = stringResource(id = R.string.incoming_file_title),
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 20.sp
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(
+                        id = R.string.incoming_file_message,
+                        pendingUpload.fileName,
+                        pendingUpload.clientIp
+                    ),
+                    fontSize = 14.sp
+                )
+            },
+            confirmButton = {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = { viewModel.denyUploadRequest(pendingUpload.requestId) },
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = stringResource(id = R.string.deny),
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp
+                        )
+                    }
+
+                    Button(
+                        onClick = { viewModel.approveUploadRequest(pendingUpload.requestId) },
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = stringResource(id = R.string.accept_file),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+            },
+            dismissButton = {}
+        )
+    }
+
     // Exit Confirmation Dialog on Back Gesture while Server is Active
     if (showExitConfirmDialog) {
         ServerExitConfirmDialog(
@@ -557,6 +627,8 @@ fun HomeScreen(
                             ) {
                                 ConnectedReceiversSection(
                                     clients = uiState.connectedClients,
+                                    allowedSenderIps = uiState.allowedSenderIps,
+                                    onToggleSendPermission = { viewModel.toggleDeviceSendPermission(it) },
                                     onRevokeSession = { viewModel.revokeClientSession(it) }
                                 )
 
@@ -595,6 +667,8 @@ fun HomeScreen(
 
                             ConnectedReceiversSection(
                                 clients = uiState.connectedClients,
+                                allowedSenderIps = uiState.allowedSenderIps,
+                                onToggleSendPermission = { viewModel.toggleDeviceSendPermission(it) },
                                 onRevokeSession = { viewModel.revokeClientSession(it) }
                             )
 
@@ -902,10 +976,13 @@ private fun StreamHeroCard(
     val isReconnecting = uiState.serverStatus == ServerStatus.RECONNECTING
     val port = uiState.activeServerPort ?: uiState.networkState.selectedPort
 
-    // The QR carries the pairing token; the visible endpoint stays clean
+    // The QR carries the pairing token; the visible endpoint stays clean.
+    // Prefer the QR target: it is built from the port the server actually
+    // bound to, while the generic network observation can still carry a
+    // phantom alternate port between observations.
     val displayUrl = remember(uiState.qrTargetUrl, uiState.networkState.serverUrl) {
-        uiState.networkState.serverUrl
-            ?: uiState.qrTargetUrl?.substringBefore("?")
+        uiState.qrTargetUrl?.substringBefore("?")
+            ?: uiState.networkState.serverUrl
             ?: ""
     }
 
@@ -1149,6 +1226,8 @@ private fun TelemetryTile(
 @Composable
 private fun ConnectedReceiversSection(
     clients: List<ConnectedClient>,
+    allowedSenderIps: Set<String>,
+    onToggleSendPermission: (String) -> Unit,
     onRevokeSession: (String) -> Unit
 ) {
     Column(
@@ -1192,6 +1271,8 @@ private fun ConnectedReceiversSection(
                     clients.forEachIndexed { index, client ->
                         ReceiverRow(
                             client = client,
+                            maySendFiles = client.ipAddress.trim().removePrefix("::ffff:") in allowedSenderIps,
+                            onToggleSend = { onToggleSendPermission(client.ipAddress.trim().removePrefix("::ffff:")) },
                             onRevoke = { onRevokeSession(client.sessionId) }
                         )
                         if (index < clients.lastIndex) {
@@ -1213,6 +1294,8 @@ private fun ConnectedReceiversSection(
 @Composable
 private fun ReceiverRow(
     client: ConnectedClient,
+    maySendFiles: Boolean,
+    onToggleSend: () -> Unit,
     onRevoke: () -> Unit
 ) {
     val (activityType, targetFileName) = client.currentActivity
@@ -1320,6 +1403,34 @@ private fun ReceiverRow(
                     color = activityColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        // Per-device send permission: who may push files to this phone
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = if (maySendFiles) IosGreen.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.08f),
+            onClick = onToggleSend
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    imageVector = if (maySendFiles) Icons.Filled.Check else Icons.Filled.Block,
+                    contentDescription = null,
+                    modifier = Modifier.size(13.dp),
+                    tint = if (maySendFiles) IosGreen else TextSecondary
+                )
+                Text(
+                    text = stringResource(
+                        id = if (maySendFiles) R.string.may_send_files else R.string.cannot_send_files
+                    ),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (maySendFiles) IosGreen else TextSecondary
                 )
             }
         }

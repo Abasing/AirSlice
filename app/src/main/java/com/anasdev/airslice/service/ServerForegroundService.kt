@@ -18,7 +18,9 @@ import com.anasdev.airslice.data.DiscoveryBroadcaster
 import com.anasdev.airslice.data.LocalServerEngine
 import com.anasdev.airslice.data.LockManager
 import com.anasdev.airslice.data.NetworkInfoProvider
+import com.anasdev.airslice.data.UploadApprovalManager
 import com.anasdev.airslice.domain.model.ClipboardMode
+import com.anasdev.airslice.domain.model.PendingUploadRequest
 import com.anasdev.airslice.presentation.ClipboardPushActivity
 import com.anasdev.airslice.presentation.MainActivity
 import dagger.hilt.android.AndroidEntryPoint
@@ -51,10 +53,14 @@ class ServerForegroundService : Service() {
     @Inject
     lateinit var clipboardBridge: AndroidClipboardBridge
 
+    @Inject
+    lateinit var uploadApprovalManager: UploadApprovalManager
+
     private val serviceScope = CoroutineScope(Dispatchers.IO + Job())
     private var networkMonitorJob: Job? = null
     private var reconnectJob: Job? = null
     private var clipboardModeObserverJob: Job? = null
+    private var uploadApprovalObserverJob: Job? = null
     private var urlChangeConfirmJob: Job? = null
 
     @Volatile
@@ -136,6 +142,54 @@ class ServerForegroundService : Service() {
         isUserStopping = false
         startNetworkMonitoring(networkState.selectedPort)
         startClipboardModeMonitoring()
+        startUploadApprovalMonitoring()
+    }
+
+    /** Live notification the moment a guest asks to send a file. Tapping it
+     *  opens the dashboard where the Approve / Deny dialog is waiting. */
+    private fun startUploadApprovalMonitoring() {
+        uploadApprovalObserverJob?.cancel()
+        uploadApprovalObserverJob = serviceScope.launch {
+            uploadApprovalManager.pendingRequest.collectLatest { request ->
+                val notificationManager = getSystemService(NOTIFICATION_SERVICE) as? NotificationManager
+                if (request != null) {
+                    val openAppIntent = Intent(this@ServerForegroundService, MainActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    }
+                    val openAppPendingIntent = PendingIntent.getActivity(
+                        this@ServerForegroundService,
+                        3,
+                        openAppIntent,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                    val sizeText = if (request.sizeBytes > 0) " (${formatNotificationSize(request.sizeBytes)})" else ""
+                    val incomingNotification = NotificationCompat.Builder(this@ServerForegroundService, CHANNEL_ID)
+                        .setContentTitle("Incoming file request")
+                        .setContentText("${request.fileName}$sizeText from ${request.clientIp} • Tap to approve")
+                        .setStyle(NotificationCompat.BigTextStyle()
+                            .bigText("\"${request.fileName}\"$sizeText from ${request.clientIp}. Tap to approve or deny this transfer."))
+                        .setSmallIcon(R.drawable.ic_server_notification)
+                        .setContentIntent(openAppPendingIntent)
+                        .setOngoing(false)
+                        .setAutoCancel(true)
+                        .setPriority(NotificationCompat.PRIORITY_HIGH)
+                        .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+                        .build()
+                    notificationManager?.notify(INCOMING_FILE_NOTIFICATION_ID, incomingNotification)
+                } else {
+                    notificationManager?.cancel(INCOMING_FILE_NOTIFICATION_ID)
+                }
+            }
+        }
+    }
+
+    private fun formatNotificationSize(bytes: Long): String {
+        return when {
+            bytes >= 1_000_000_000 -> String.format(java.util.Locale.US, "%.1f GB", bytes / 1e9)
+            bytes >= 1_000_000 -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1e6)
+            bytes >= 1_000 -> String.format(java.util.Locale.US, "%.0f KB", bytes / 1e3)
+            else -> "$bytes B"
+        }
     }
 
     private fun startClipboardModeMonitoring() {
@@ -278,6 +332,8 @@ class ServerForegroundService : Service() {
         reconnectJob = null
         clipboardModeObserverJob?.cancel()
         clipboardModeObserverJob = null
+        uploadApprovalObserverJob?.cancel()
+        uploadApprovalObserverJob = null
 
         // 3. Stop server engine safely (flushes & closes all open sockets, wipes RAM clipboard store)
         localServerEngine.stopServer("Stop Requested")
@@ -414,5 +470,6 @@ class ServerForegroundService : Service() {
 
         val CHANNEL_ID = BuildConfig.NOTIFICATION_CHANNEL_ID
         val NOTIFICATION_ID = BuildConfig.NOTIFICATION_ID
+        const val INCOMING_FILE_NOTIFICATION_ID = 1002
     }
 }

@@ -310,6 +310,56 @@ fun SettingsScreen(
                         }
                     )
                 }
+
+                // Item 3b: Accept incoming files from guests (default OFF —
+                // the host must explicitly allow guest uploads, and every
+                // transfer additionally raises a live approval prompt).
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    ListItem(
+                        headlineContent = {
+                            Text(
+                                text = stringResource(id = R.string.accept_incoming_title),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp
+                            )
+                        },
+                        supportingContent = {
+                            Text(
+                                text = stringResource(id = R.string.accept_incoming_desc),
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        leadingContent = {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_upload),
+                                    contentDescription = "Incoming Files",
+                                    modifier = Modifier.size(20.dp),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        },
+                        trailingContent = {
+                            Switch(
+                                checked = uiState.acceptIncomingFiles,
+                                onCheckedChange = { viewModel.setAcceptIncomingFiles(it) }
+                            )
+                        }
+                    )
+                }
             }
 
             // Section 3: Server & File Visibility

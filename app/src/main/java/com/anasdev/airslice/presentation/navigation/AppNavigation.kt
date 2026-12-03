@@ -1,9 +1,8 @@
 package com.anasdev.airslice.presentation.navigation
 
 import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.IntOffset
 import androidx.navigation.NavHostController
@@ -17,8 +16,9 @@ import com.anasdev.airslice.presentation.ui.screens.SettingsScreen
 fun AppNavigation(
     navController: NavHostController = rememberNavController()
 ) {
-    val spec = tween<IntOffset>(durationMillis = 350)
-    val fadeSpec = tween<Float>(durationMillis = 350)
+    // iOS push/pop feel: pure horizontal slide, no cross-fade. The old fade +
+    // slide mix read as a mushy "whatever it does currently" on the way back.
+    val spec = tween<IntOffset>(durationMillis = 300, easing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f))
 
     NavHost(
         navController = navController,
@@ -27,25 +27,25 @@ fun AppNavigation(
             slideIntoContainer(
                 towards = AnimatedContentTransitionScope.SlideDirection.Left,
                 animationSpec = spec
-            ) + fadeIn(fadeSpec)
+            )
         },
         exitTransition = {
             slideOutOfContainer(
                 towards = AnimatedContentTransitionScope.SlideDirection.Left,
                 animationSpec = spec
-            ) + fadeOut(fadeSpec)
+            )
         },
         popEnterTransition = {
             slideIntoContainer(
                 towards = AnimatedContentTransitionScope.SlideDirection.Right,
                 animationSpec = spec
-            ) + fadeIn(fadeSpec)
+            )
         },
         popExitTransition = {
             slideOutOfContainer(
                 towards = AnimatedContentTransitionScope.SlideDirection.Right,
                 animationSpec = spec
-            ) + fadeOut(fadeSpec)
+            )
         }
     ) {
         composable("home") {

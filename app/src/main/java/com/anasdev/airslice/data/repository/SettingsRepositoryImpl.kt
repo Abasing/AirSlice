@@ -28,6 +28,12 @@ class SettingsRepositoryImpl @Inject constructor(
     private val _sharedFolders = MutableStateFlow(
         prefs.getStringSet(KEY_SHARED_FOLDERS, null)?.toSet() ?: emptySet()
     )
+    private val _acceptIncomingFiles = MutableStateFlow(
+        prefs.getBoolean(KEY_ACCEPT_INCOMING_FILES, false)
+    )
+    private val _allowedSenderIps = MutableStateFlow(
+        prefs.getStringSet(KEY_ALLOWED_SENDER_IPS, null)?.toSet() ?: emptySet()
+    )
 
     override fun getAppTheme(): Flow<AppTheme> = _appTheme.asStateFlow()
 
@@ -78,6 +84,20 @@ class SettingsRepositoryImpl @Inject constructor(
         _sharedFolders.value = folders
     }
 
+    override fun getAcceptIncomingFiles(): Flow<Boolean> = _acceptIncomingFiles.asStateFlow()
+
+    override suspend fun setAcceptIncomingFiles(accept: Boolean) {
+        prefs.edit { putBoolean(KEY_ACCEPT_INCOMING_FILES, accept) }
+        _acceptIncomingFiles.value = accept
+    }
+
+    override fun getAllowedSenderIps(): Flow<Set<String>> = _allowedSenderIps.asStateFlow()
+
+    override suspend fun setAllowedSenderIps(ips: Set<String>) {
+        prefs.edit { putStringSet(KEY_ALLOWED_SENDER_IPS, ips) }
+        _allowedSenderIps.value = ips
+    }
+
     private fun readAppTheme(): AppTheme {
         val savedName = prefs.getString(KEY_THEME, AppTheme.SYSTEM.name)
         return try {
@@ -105,5 +125,7 @@ class SettingsRepositoryImpl @Inject constructor(
         private const val KEY_SERVER_PORT = "key_server_port"
         private const val KEY_KEEP_SCREEN_ON = "key_keep_screen_on"
         private const val KEY_SHARED_FOLDERS = "key_shared_folders"
+        private const val KEY_ACCEPT_INCOMING_FILES = "key_accept_incoming_files"
+        private const val KEY_ALLOWED_SENDER_IPS = "key_allowed_sender_ips"
     }
 }
