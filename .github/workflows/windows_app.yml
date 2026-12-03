@@ -32,7 +32,7 @@ jobs:
             desktop
             desktop/installer
 
-      - name: Build FluxLink desktop app
+      - name: Build AirSlice desktop app
         working-directory: desktop
         run: cargo build --release
 
@@ -40,7 +40,7 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: |
-          $headers = @{ 'User-Agent' = 'fluxlink-ci' }
+          $headers = @{ 'User-Agent' = 'airslice-ci' }
           try {
             $rel = Invoke-RestMethod -Headers $headers 'https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest'
             $asset = $rel.assets | Where-Object { $_.name -match '^mpv-x86_64-[0-9].*\.7z$' } | Select-Object -First 1
@@ -64,29 +64,29 @@ jobs:
           }
 
       # The portable zip doubles as the installer's embedded payload: CI builds
-      # it FIRST, then compiles FluxLink-Setup.exe with the zip baked inside
+      # it FIRST, then compiles AirSlice-Setup.exe with the zip baked inside
       # (see desktop/installer/build.rs), so the published setup exe is fully
       # self-contained — no files "next to the installer" are ever needed.
       - name: Package portable zip
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path package | Out-Null
-          Copy-Item desktop/target/release/fluxlink-desktop.exe package/FluxLink.exe
+          Copy-Item desktop/target/release/airslice-desktop.exe package/AirSlice.exe
           # README so a bare zip download explains itself
           Copy-Item desktop/README.md package/README.md
-          Compress-Archive -Path package/* -DestinationPath FluxLink-Windows.zip -Force
+          Compress-Archive -Path package/* -DestinationPath AirSlice-Windows.zip -Force
           Get-ChildItem package | Format-Table Name, Length
 
       - name: Build self-contained themed installer
         working-directory: desktop/installer
         env:
-          FLUXLINK_PAYLOAD: ${{ github.workspace }}/FluxLink-Windows.zip
+          AIRSLICE_PAYLOAD: ${{ github.workspace }}/AirSlice-Windows.zip
         shell: pwsh
         run: |
-          Write-Host "Embedding payload: $env:FLUXLINK_PAYLOAD"
+          Write-Host "Embedding payload: $env:AIRSLICE_PAYLOAD"
           cargo build --release
-          $setup = "target/release/fluxlink-installer.exe"
-          $zip = "$env:GITHUB_WORKSPACE/FluxLink-Windows.zip"
+          $setup = "target/release/airslice-installer.exe"
+          $zip = "$env:GITHUB_WORKSPACE/AirSlice-Windows.zip"
           $setupBytes = (Get-Item $setup).Length
           $zipBytes = (Get-Item $zip).Length
           Write-Host "Setup exe: $([math]::Round($setupBytes/1MB,1)) MB, payload zip: $([math]::Round($zipBytes/1MB,1)) MB"
@@ -99,16 +99,16 @@ jobs:
       - name: Stage published files
         shell: pwsh
         run: |
-          Copy-Item desktop/installer/target/release/fluxlink-installer.exe FluxLink-Setup.exe
-          Get-Item FluxLink-Setup.exe, FluxLink-Windows.zip | Format-Table Name, Length
+          Copy-Item desktop/installer/target/release/airslice-installer.exe AirSlice-Setup.exe
+          Get-Item AirSlice-Setup.exe, AirSlice-Windows.zip | Format-Table Name, Length
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: FluxLink-Windows
+          name: AirSlice-Windows
           path: |
-            FluxLink-Setup.exe
-            FluxLink-Windows.zip
+            AirSlice-Setup.exe
+            AirSlice-Windows.zip
           if-no-files-found: error
 
       # Published release (tag desktop-vX.Y.Z read from desktop/Cargo.toml) so
@@ -124,8 +124,8 @@ jobs:
           $version = ($versionLine -replace '^version = "(.+)"$', '$1').Trim()
           $tag = "desktop-v$version"
           Write-Host "Publishing $tag"
-          $headers = @{ 'User-Agent' = 'fluxlink-ci'; 'Authorization' = "Bearer $env:GH_TOKEN"; 'Accept' = 'application/vnd.github+json' }
-          $body = "FluxLink-Setup.exe is fully self-contained (app + mpv playback engine baked in) - download it, run it, done. Prefer no install? Grab the portable FluxLink-Windows.zip. Installed copies update themselves in one click from this release."
+          $headers = @{ 'User-Agent' = 'airslice-ci'; 'Authorization' = "Bearer $env:GH_TOKEN"; 'Accept' = 'application/vnd.github+json' }
+          $body = "AirSlice-Setup.exe is fully self-contained (app + mpv playback engine baked in) - download it, run it, done. Prefer no install? Grab the portable AirSlice-Windows.zip. Installed copies update themselves in one click from this release."
           $existing = $null
           try {
             $existing = Invoke-RestMethod -Headers $headers "https://api.github.com/repos/$($env:GITHUB_REPOSITORY)/releases/tags/$tag"
@@ -138,12 +138,12 @@ jobs:
             foreach ($asset in $existing.assets) {
               Invoke-RestMethod -Method Delete -Headers $headers "https://api.github.com/repos/$($env:GITHUB_REPOSITORY)/releases/assets/$($asset.id)"
             }
-            Invoke-RestMethod -Method Patch -Headers $headers -Body (@{ name = "FluxLink for Windows $version"; body = $body; draft = $false; prerelease = $false } | ConvertTo-Json) "https://api.github.com/repos/$($env:GITHUB_REPOSITORY)/releases/$releaseId"
+            Invoke-RestMethod -Method Patch -Headers $headers -Body (@{ name = "AirSlice for Windows $version"; body = $body; draft = $false; prerelease = $false } | ConvertTo-Json) "https://api.github.com/repos/$($env:GITHUB_REPOSITORY)/releases/$releaseId"
           } else {
-            $created = Invoke-RestMethod -Method Post -Headers $headers -Body (@{ tag_name = $tag; target_commitish = $env:GITHUB_SHA; name = "FluxLink for Windows $version"; body = $body; draft = $false; prerelease = $false } | ConvertTo-Json) "https://api.github.com/repos/$($env:GITHUB_REPOSITORY)/releases"
+            $created = Invoke-RestMethod -Method Post -Headers $headers -Body (@{ tag_name = $tag; target_commitish = $env:GITHUB_SHA; name = "AirSlice for Windows $version"; body = $body; draft = $false; prerelease = $false } | ConvertTo-Json) "https://api.github.com/repos/$($env:GITHUB_REPOSITORY)/releases"
             $releaseId = $created.id
           }
           $upload = "https://uploads.github.com/repos/$($env:GITHUB_REPOSITORY)/releases/$releaseId/assets?name="
-          Invoke-RestMethod -Method Post -Headers $headers -Uri ($upload + 'FluxLink-Windows.zip') -InFile FluxLink-Windows.zip -ContentType 'application/zip'
-          Invoke-RestMethod -Method Post -Headers $headers -Uri ($upload + 'FluxLink-Setup.exe') -InFile FluxLink-Setup.exe -ContentType 'application/octet-stream'
+          Invoke-RestMethod -Method Post -Headers $headers -Uri ($upload + 'AirSlice-Windows.zip') -InFile AirSlice-Windows.zip -ContentType 'application/zip'
+          Invoke-RestMethod -Method Post -Headers $headers -Uri ($upload + 'AirSlice-Setup.exe') -InFile AirSlice-Setup.exe -ContentType 'application/octet-stream'
           Write-Host "Published desktop release $tag (self-contained setup + portable zip)"

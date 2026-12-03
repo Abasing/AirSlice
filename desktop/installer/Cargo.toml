@@ -1,12 +1,12 @@
 [package]
-name = "fluxlink-installer"
-version = "0.1.1"
+name = "airslice-installer"
+version = "0.1.2"
 edition = "2021"
-description = "FluxLink themed self-contained Windows installer"
+description = "AirSlice themed self-contained Windows installer"
 license = "MIT"
 
 [[bin]]
-name = "fluxlink-installer"
+name = "airslice-installer"
 path = "src/main.rs"
 
 [features]

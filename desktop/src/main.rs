@@ -1,4 +1,4 @@
-// FluxLink desktop client - native Windows app (egui + mpv).
+// AirSlice desktop client - native Windows app (egui + mpv).
 // A lightweight pure-Rust window with its own seamless title bar; playback is
 // delegated to a bundled mpv.exe so every codec the phone can serve (HEVC/x265,
 // DTS, TrueHD, 10-bit) plays on machines where browsers give up. The app
@@ -40,7 +40,7 @@ fn main() {
     }
 
     let viewport = egui::ViewportBuilder::default()
-        .with_title("FluxLink")
+        .with_title("AirSlice")
         .with_inner_size([1120.0, 740.0])
         .with_min_inner_size([860.0, 560.0])
         // Seamless chrome: the app paints its own title bar in-theme.
@@ -56,11 +56,11 @@ fn main() {
     };
 
     if let Err(err) = eframe::run_native(
-        "FluxLink",
+        "AirSlice",
         options,
-        Box::new(|cc| Ok(Box::new(app::FluxLinkApp::new(cc)) as Box<dyn eframe::App>)),
+        Box::new(|cc| Ok(Box::new(app::AirSliceApp::new(cc)) as Box<dyn eframe::App>)),
     ) {
-        eprintln!("FluxLink failed to start: {err}");
+        eprintln!("AirSlice failed to start: {err}");
         std::process::exit(1);
     }
 }

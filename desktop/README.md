@@ -1,6 +1,6 @@
-# FluxLink Desktop (native Windows app)
+# AirSlice Desktop (native Windows app)
 
-Native Windows client for the FluxLink phone server. Same idea as the web UI, but
+Native Windows client for the AirSlice phone server. Same idea as the web UI, but
 playback runs on **mpv** instead of the browser, so every codec the phone serves
 actually plays: **HEVC / H.265 / x265 .mkv**, 10-bit, DTS, TrueHD and friends that
 Chrome guests cannot decode.
@@ -24,36 +24,36 @@ cargo build --release      # inside desktop/
 CI publishes a GitHub release tagged `desktop-vX.Y.Z` (version read from
 `desktop/Cargo.toml`) with two assets:
 
-- `FluxLink-Setup.exe` — the themed installer, **fully self-contained**: the app
+- `AirSlice-Setup.exe` — the themed installer, **fully self-contained**: the app
   and mpv are embedded inside the setup exe, so downloading just that one file is
   enough to install everything.
-- `FluxLink-Windows.zip` — the portable copy (`FluxLink.exe` + `mpv.exe` +
+- `AirSlice-Windows.zip` — the portable copy (`AirSlice.exe` + `mpv.exe` +
   README) for no-install use.
 
 ## Themed installer
 
-`desktop/installer/` builds `fluxlink-installer`, a small egui app that reuses the
+`desktop/installer/` builds `airslice-installer`, a small egui app that reuses the
 client's dark Apple-style theme and swaps the native Windows chrome for a seamless
 custom title bar (drag surface plus painted vector minimize / maximize / close
-buttons). CI hands it the packaged zip via `FLUXLINK_PAYLOAD` and `build.rs` embeds
+buttons). CI hands it the packaged zip via `AIRSLICE_PAYLOAD` and `build.rs` embeds
 it with `include_bytes!`, so the setup exe never depends on files sitting next to
-it. It installs into a folder of your choice (default `%LOCALAPPDATA%\FluxLink`),
+it. It installs into a folder of your choice (default `%LOCALAPPDATA%\AirSlice`),
 optionally creates desktop and Start menu shortcuts, and registers an HKCU
 uninstall entry that runs a generated `uninstall.ps1` — no admin rights needed,
 and uninstalling from Windows Settings removes everything it touched. Dev builds
-without `FLUXLINK_PAYLOAD` embed a placeholder and instead copy payload files
+without `AIRSLICE_PAYLOAD` embed a placeholder and instead copy payload files
 found next to the installer exe, so `cargo run` keeps working.
 
 ## Self-updates
 
 Both install flavors self-update in one click: the app walks the public releases
-list, downloads the newer `FluxLink-Windows.zip`, stages the new binaries and
-performs a rename-and-replace patch (`FluxLink.exe.old` cleanup on next boot), so
+list, downloads the newer `AirSlice-Windows.zip`, stages the new binaries and
+performs a rename-and-replace patch (`AirSlice.exe.old` cleanup on next boot), so
 manual zip installs stay updateable too.
 
 ## mpv lookup
 
-At playback the app looks for `mpv.exe` next to `FluxLink.exe`, then in an
+At playback the app looks for `mpv.exe` next to `AirSlice.exe`, then in an
 `mpv/` subfolder, then on `PATH`. The CI package ships mpv; without it, install
 mpv or drop `mpv.exe` beside the app.
 

@@ -92,7 +92,7 @@ impl AppShared {
     }
 }
 
-pub struct FluxLinkApp {
+pub struct AirSliceApp {
     shared: Arc<Mutex<AppShared>>,
     ctx: egui::Context,
     player: Option<MpvPlayer>,
@@ -101,7 +101,7 @@ pub struct FluxLinkApp {
     last_probe: Instant,
 }
 
-impl FluxLinkApp {
+impl AirSliceApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         configure_theme(&cc.egui_ctx);
         let app = Self {
@@ -453,7 +453,7 @@ impl FluxLinkApp {
     }
 }
 
-impl eframe::App for FluxLinkApp {
+impl eframe::App for AirSliceApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.sync_player();
 
@@ -513,7 +513,7 @@ impl eframe::App for FluxLinkApp {
     }
 }
 
-impl Drop for FluxLinkApp {
+impl Drop for AirSliceApp {
     fn drop(&mut self) {
         if let Some(player) = self.player.as_mut() {
             player.stop();
@@ -627,7 +627,7 @@ fn kind_dot(ui: &mut egui::Ui, item: &FileItem) {
         .rect_filled(rect, 4.0, kind_color(file_kind(item)));
 }
 
-impl FluxLinkApp {
+impl AirSliceApp {
     /// Seamless in-theme chrome: brand, drag region, update pill and the
     /// window buttons — replaces the OS title bar entirely.
     fn ui_title_bar(&mut self, ctx: &egui::Context) {
@@ -645,7 +645,7 @@ impl FluxLinkApp {
                     let (chip_rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
                     ui.painter().rect_filled(chip_rect, 4.0, ACCENT);
                     ui.label(
-                        egui::RichText::new("FluxLink")
+                        egui::RichText::new("AirSlice")
                             .strong()
                             .size(13.5)
                             .color(TEXT_MAIN),
@@ -750,7 +750,7 @@ impl FluxLinkApp {
                     ui.vertical_centered(|ui| {
                         ui.add_space(4.0);
                         ui.label(
-                            egui::RichText::new("FluxLink")
+                            egui::RichText::new("AirSlice")
                                 .size(30.0)
                                 .strong()
                                 .color(TEXT_MAIN),
@@ -812,7 +812,7 @@ impl FluxLinkApp {
                     ui.add_space(10.0);
                     ui.label(
                         egui::RichText::new(
-                            "Open FluxLink on your phone, start the server, then enter the address shown there and the PIN.",
+                            "Open AirSlice on your phone, start the server, then enter the address shown there and the PIN.",
                         )
                         .size(12.0)
                         .color(TEXT_DIM),
@@ -880,7 +880,7 @@ impl FluxLinkApp {
             ui.horizontal(|ui| {
                 ui.add_space(4.0);
                 ui.label(
-                    egui::RichText::new("FluxLink")
+                    egui::RichText::new("AirSlice")
                         .strong()
                         .size(17.0)
                         .color(TEXT_MAIN),

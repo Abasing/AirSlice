@@ -1175,8 +1175,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "fluxlink-desktop"
-version = "0.1.1"
+name = "airslice-desktop"
+version = "0.1.2"
 dependencies = [
  "eframe",
  "image",

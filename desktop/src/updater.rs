@@ -16,7 +16,7 @@ use std::time::Duration;
 
 const RELEASES_API: &str = "https://api.github.com/repos/Abasing/AirSlice/releases?per_page=15";
 const RELEASE_TAG_PREFIX: &str = "desktop-v";
-const APP_ASSET_ZIP: &str = "FluxLink-Windows.zip";
+const APP_ASSET_ZIP: &str = "AirSlice-Windows.zip";
 
 #[derive(Clone, Debug)]
 pub struct UpdateInfo {
@@ -81,7 +81,7 @@ pub fn check_for_update(current_version: &str) -> Result<Option<UpdateInfo>, Str
         .build();
     let res = agent
         .get(RELEASES_API)
-        .set("User-Agent", "fluxlink-desktop")
+        .set("User-Agent", "airslice-desktop")
         .set("Accept", "application/vnd.github+json")
         .timeout(Duration::from_secs(20))
         .call()
@@ -127,12 +127,12 @@ pub fn download_update(zip_url: &str) -> Result<PathBuf, String> {
         .build();
     let res = agent
         .get(zip_url)
-        .set("User-Agent", "fluxlink-desktop")
+        .set("User-Agent", "airslice-desktop")
         .timeout(Duration::from_secs(300))
         .call()
         .map_err(|err| format!("Download failed: {err}"))?;
 
-    let stage_dir = std::env::temp_dir().join("fluxlink-update");
+    let stage_dir = std::env::temp_dir().join("airslice-update");
     let _ = std::fs::remove_dir_all(&stage_dir);
     std::fs::create_dir_all(&stage_dir)
         .map_err(|err| format!("Could not create staging dir: {err}"))?;
@@ -160,7 +160,7 @@ pub fn download_update(zip_url: &str) -> Result<PathBuf, String> {
             .and_then(|n| n.to_str())
             .unwrap_or("")
             .to_ascii_lowercase();
-        let is_payload = file_name == "fluxlink.exe" || file_name == "mpv.exe";
+        let is_payload = file_name == "airslice.exe" || file_name == "mpv.exe";
         if !is_payload {
             continue;
         }
@@ -198,7 +198,7 @@ pub fn apply_update(stage_dir: &std::path::Path) {
     // Give the parent a moment to fully exit before touching its files.
     std::thread::sleep(Duration::from_millis(1200));
 
-    let old_exe = exe_dir.join("FluxLink.exe.old");
+    let old_exe = exe_dir.join("AirSlice.exe.old");
     let _ = std::fs::remove_file(&old_exe);
     if std::fs::rename(&current_exe, &old_exe).is_err() {
         // Rename failed means the file is still locked; retry a few times.
@@ -210,7 +210,7 @@ pub fn apply_update(stage_dir: &std::path::Path) {
         }
     }
 
-    for payload in ["FluxLink.exe", "mpv.exe"] {
+    for payload in ["AirSlice.exe", "mpv.exe"] {
         let staged = stage_dir.join(payload.to_ascii_lowercase());
         if !staged.exists() {
             continue;
@@ -225,7 +225,7 @@ pub fn apply_update(stage_dir: &std::path::Path) {
     }
 
     // Relaunch the freshly installed build.
-    let _ = std::process::Command::new(exe_dir.join("FluxLink.exe")).spawn();
+    let _ = std::process::Command::new(exe_dir.join("AirSlice.exe")).spawn();
     std::process::exit(0);
 }
 
@@ -234,7 +234,7 @@ pub fn apply_update(stage_dir: &std::path::Path) {
 pub fn cleanup_old_binary() {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let leftover = dir.join("FluxLink.exe.old");
+            let leftover = dir.join("AirSlice.exe.old");
             if leftover.exists() {
                 // The fresh exe may not have had time to boot the old one out.
                 std::thread::sleep(Duration::from_millis(800));

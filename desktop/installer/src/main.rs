@@ -1,10 +1,10 @@
-// FluxLink installer: a small themed egui app that installs the desktop client
+// AirSlice installer: a small themed egui app that installs the desktop client
 // plus its bundled mpv.exe into a folder of the user's choice, creates optional
 // shortcuts, and registers an HKCU uninstall entry.
 //
 // The setup exe is FULLY SELF-CONTAINED: build.rs embeds the payload zip
-// (FluxLink.exe + mpv.exe + README) via include_bytes!, so a single
-// FluxLink-Setup.exe download installs everything with no sidecar files and
+// (AirSlice.exe + mpv.exe + README) via include_bytes!, so a single
+// AirSlice-Setup.exe download installs everything with no sidecar files and
 // never shows a "file not found" wall. Dev builds embed a placeholder instead
 // and fall back to payload files next to the exe, so `cargo run` still works.
 //
@@ -41,16 +41,16 @@ const DOT_AUDIO: egui::Color32 = egui::Color32::from_rgb(191, 90, 242);
 const DOT_OTHER: egui::Color32 = egui::Color32::from_rgb(120, 120, 128);
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const REG_KEY: &str = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\FluxLink";
+const REG_KEY: &str = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\AirSlice";
 const MARKER: &str = "dev-build-no-payload.txt";
 
 /// The payload zip embedded at compile time (real payload in CI builds,
 /// placeholder zip in dev builds — see build.rs).
-const EMBEDDED_PAYLOAD: &[u8] = include_bytes!(env!("FLUX_PAYLOAD"));
+const EMBEDDED_PAYLOAD: &[u8] = include_bytes!(env!("AIRSLICE_STAGED_PAYLOAD"));
 
 fn main() {
     let viewport = egui::ViewportBuilder::default()
-        .with_title("FluxLink Setup")
+        .with_title("AirSlice Setup")
         .with_inner_size([820.0, 640.0])
         .with_min_inner_size([720.0, 580.0])
         // Seamless chrome: the title bar is drawn by us, not by Windows.
@@ -68,11 +68,11 @@ fn main() {
     };
 
     if let Err(err) = eframe::run_native(
-        "FluxLink Setup",
+        "AirSlice Setup",
         options,
         Box::new(|cc| Ok(Box::new(InstallerApp::new(cc)) as Box<dyn eframe::App>)),
     ) {
-        eprintln!("FluxLink installer failed to start: {err}");
+        eprintln!("AirSlice installer failed to start: {err}");
         std::process::exit(1);
     }
 }
@@ -222,7 +222,7 @@ impl InstallerApp {
         if launch_now {
             let dest_path = PathBuf::from(&dest);
             // Spawned without .wait(), so the app outlives the installer window.
-            let _ = std::process::Command::new(dest_path.join("FluxLink.exe"))
+            let _ = std::process::Command::new(dest_path.join("AirSlice.exe"))
                 .current_dir(&dest_path)
                 .spawn();
         }
@@ -287,7 +287,7 @@ impl InstallerApp {
                     ui.painter().rect_filled(rect, 4.0, ACCENT);
                     ui.add_space(8.0);
                     ui.label(
-                        egui::RichText::new("FluxLink Setup")
+                        egui::RichText::new("AirSlice Setup")
                             .strong()
                             .size(13.5)
                             .color(TEXT_MAIN),
@@ -346,7 +346,7 @@ impl InstallerApp {
                             );
                             ui.add_space(10.0);
                             ui.label(
-                                egui::RichText::new("FluxLink for Windows")
+                                egui::RichText::new("AirSlice for Windows")
                                     .size(24.0)
                                     .strong()
                                     .color(TEXT_MAIN),
@@ -382,7 +382,7 @@ impl InstallerApp {
                                         .color(TEXT_DIM),
                                 );
                                 ui.add_space(4.0);
-                                payload_row(ui, DOT_VIDEO, "FluxLink.exe", "the streaming client, painted to match this theme");
+                                payload_row(ui, DOT_VIDEO, "AirSlice.exe", "the streaming client, painted to match this theme");
                                 payload_row(ui, DOT_IMAGE, "mpv.exe", "hardware decoding for HEVC, x265, DTS and 10-bit");
                                 payload_row(ui, DOT_AUDIO, "Shortcuts", "desktop and Start menu, optional, per-user");
                                 payload_row(ui, DOT_OTHER, "Uninstaller", "registered in Windows Settings, leaves nothing behind");
@@ -435,7 +435,7 @@ impl InstallerApp {
                         ui.add_space(10.0);
                         // Primary action painted by hand so the label sits
                         // dead-center at any width.
-                        if primary_button(ui, "Install FluxLink", 40.0) {
+                        if primary_button(ui, "Install AirSlice", 40.0) {
                             install_pressed = true;
                         }
                     });
@@ -465,7 +465,7 @@ impl InstallerApp {
                     ui.vertical_centered(|ui| {
                         ui.add_space(72.0);
                         ui.label(
-                            egui::RichText::new("Installing FluxLink")
+                            egui::RichText::new("Installing AirSlice")
                                 .size(21.0)
                                 .strong()
                                 .color(TEXT_MAIN),
@@ -529,7 +529,7 @@ impl InstallerApp {
                         status_dot(ui, 11.0, DONE_GREEN);
                         ui.add_space(14.0);
                         ui.label(
-                            egui::RichText::new("FluxLink is installed.")
+                            egui::RichText::new("AirSlice is installed.")
                                 .size(21.0)
                                 .strong()
                                 .color(TEXT_MAIN),
@@ -538,7 +538,7 @@ impl InstallerApp {
                         ui.label(egui::RichText::new(&dest).size(12.5).color(TEXT_DIM));
                         ui.add_space(18.0);
                         ui.label(
-                            egui::RichText::new("Connect your phone, tap its screen name in FluxLink and press play.")
+                            egui::RichText::new("Connect your phone, tap its screen name in AirSlice and press play.")
                                 .size(12.5)
                                 .color(TEXT_DIM),
                         );
@@ -662,7 +662,7 @@ fn ui_footer(ctx: &egui::Context) {
                 ui.add_space(14.0);
                 ui.label(
                     egui::RichText::new(format!(
-                        "FluxLink v{VERSION} — local streaming, reimagined"
+                        "AirSlice v{VERSION} — local streaming, reimagined"
                     ))
                     .size(11.0)
                     .color(TEXT_DIM),
@@ -814,7 +814,7 @@ fn install_payload(
         PayloadSource::Sidecar(dir) => copy_sidecar_payload(shared, ctx, &dir, &dest_path)?,
         PayloadSource::Missing => {
             return Err(
-                "This build contains no install payload. Please download the official FluxLink-Setup.exe from the GitHub releases page."
+                "This build contains no install payload. Please download the official AirSlice-Setup.exe from the GitHub releases page."
                     .to_string(),
             );
         }
@@ -852,7 +852,7 @@ fn install_payload(
 }
 
 /// Decides where the payload comes from. The embedded zip is real when it
-/// carries FluxLink.exe; the dev placeholder only carries the marker file.
+/// carries AirSlice.exe; the dev placeholder only carries the marker file.
 fn resolve_payload_source(exe_dir: &Path) -> PayloadSource {
     if let Ok(mut archive) =
         zip::ZipArchive::new(std::io::Cursor::new(EMBEDDED_PAYLOAD))
@@ -864,7 +864,7 @@ fn resolve_payload_source(exe_dir: &Path) -> PayloadSource {
                 .ok()
                 .map(|entry| entry.name().to_ascii_lowercase())
                 .unwrap_or_default();
-            if name.ends_with("fluxlink.exe") {
+            if name.ends_with("airslice.exe") {
                 has_app = true;
                 break;
             }
@@ -873,7 +873,7 @@ fn resolve_payload_source(exe_dir: &Path) -> PayloadSource {
             return PayloadSource::Embedded;
         }
     }
-    if find_payload(exe_dir, "fluxlink.exe").is_some()
+    if find_payload(exe_dir, "airslice.exe").is_some()
         && find_payload(exe_dir, "mpv.exe").is_some()
     {
         return PayloadSource::Sidecar(exe_dir.to_path_buf());
@@ -882,7 +882,7 @@ fn resolve_payload_source(exe_dir: &Path) -> PayloadSource {
 }
 
 /// Streams the embedded zip into the destination folder with live progress.
-/// Every file in the payload installs (FluxLink.exe, mpv.exe, README), so
+/// Every file in the payload installs (AirSlice.exe, mpv.exe, README), so
 /// future payloads can grow extra DLLs without touching this code.
 fn extract_embedded_payload(
     shared: &Arc<Mutex<InstallShared>>,
@@ -953,11 +953,11 @@ fn copy_sidecar_payload(
     dest: &Path,
 ) -> Result<(), String> {
     for (name, installed_name, fraction, label) in [
-        ("fluxlink.exe", "FluxLink.exe", 0.3, "Copying FluxLink.exe…"),
+        ("airslice.exe", "AirSlice.exe", 0.3, "Copying AirSlice.exe…"),
         ("mpv.exe", "mpv.exe", 0.5, "Copying mpv.exe…"),
     ] {
         let from = find_payload(dir, name).ok_or_else(|| {
-            "This development build has no payload. Build with FLUXLINK_PAYLOAD or place FluxLink.exe and mpv.exe next to the installer.".to_string()
+            "This development build has no payload. Build with AIRSLICE_PAYLOAD or place AirSlice.exe and mpv.exe next to the installer.".to_string()
         })?;
         report_milestone(shared, ctx, fraction, label);
         std::fs::copy(&from, dest.join(installed_name))
@@ -992,7 +992,7 @@ fn default_install_dir() -> String {
     // Per-user install under %LOCALAPPDATA% needs no admin rights; the public
     // fallback keeps the field populated on odd setups.
     let base = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| r"C:\Users\Public".to_string());
-    PathBuf::from(base).join("FluxLink").to_string_lossy().to_string()
+    PathBuf::from(base).join("AirSlice").to_string_lossy().to_string()
 }
 
 /// Case-insensitive payload lookup next to the installer exe (dev builds).
@@ -1012,7 +1012,7 @@ fn desktop_lnk_path() -> Option<PathBuf> {
     Some(
         PathBuf::from(home)
             .join("Desktop")
-            .join("FluxLink.lnk"),
+            .join("AirSlice.lnk"),
     )
 }
 
@@ -1024,7 +1024,7 @@ fn start_menu_lnk_path() -> Option<PathBuf> {
             .join("Windows")
             .join("Start Menu")
             .join("Programs")
-            .join("FluxLink.lnk"),
+            .join("AirSlice.lnk"),
     )
 }
 
@@ -1034,7 +1034,7 @@ fn create_shortcut(shortcut_path: &Path, dest: &Path) -> Result<(), String> {
     let script = format!(
         "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}');$s.TargetPath='{}';$s.WorkingDirectory='{}';$s.Save()",
         shortcut_path.display(),
-        dest.join("FluxLink.exe").display(),
+        dest.join("AirSlice.exe").display(),
         dest.display(),
     );
     run_command(
@@ -1055,15 +1055,15 @@ fn uninstall_script(dest: &Path) -> String {
     let desktop_lnk = desktop_lnk_path().unwrap_or_default();
     let start_menu_lnk = start_menu_lnk_path().unwrap_or_default();
     format!(
-        "# FluxLink uninstaller (generated by the FluxLink installer).\n\
+        "# AirSlice uninstaller (generated by the AirSlice installer).\n\
          $ErrorActionPreference = 'SilentlyContinue'\n\
-         Remove-Item -Force '{}\\FluxLink.exe'\n\
+         Remove-Item -Force '{}\\AirSlice.exe'\n\
          Remove-Item -Force '{}\\mpv.exe'\n\
          Remove-Item -Force '{}\\README.md'\n\
          Remove-Item -Force '{}'\n\
          Remove-Item -Force '{}'\n\
          Remove-Item -Force '{}\\uninstall.ps1'\n\
-         Remove-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\FluxLink'\n",
+         Remove-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\AirSlice'\n",
         dest.display(),
         dest.display(),
         dest.display(),
@@ -1074,7 +1074,7 @@ fn uninstall_script(dest: &Path) -> String {
 }
 
 fn register_uninstaller(dest: &Path) -> Result<(), String> {
-    let display_icon = dest.join("FluxLink.exe").display().to_string();
+    let display_icon = dest.join("AirSlice.exe").display().to_string();
     let uninstall_ps1 = dest.join("uninstall.ps1").display().to_string();
     let uninstall_string =
         format!("powershell -ExecutionPolicy Bypass -File \"{uninstall_ps1}\"");
@@ -1082,7 +1082,7 @@ fn register_uninstaller(dest: &Path) -> Result<(), String> {
     // Plain string values; reg defaults to REG_SZ. Each /v pair is passed as
     // separate args so std::process::Command handles the quoting for us.
     let string_values = [
-        ("DisplayName", "FluxLink"),
+        ("DisplayName", "AirSlice"),
         ("DisplayVersion", VERSION),
         ("Publisher", "Zamin Bhutto"),
         ("DisplayIcon", display_icon.as_str()),

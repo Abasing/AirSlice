@@ -1315,8 +1315,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "fluxlink-installer"
-version = "0.1.1"
+name = "airslice-installer"
+version = "0.1.2"
 dependencies = [
  "eframe",
  "egui_extras",

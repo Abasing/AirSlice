@@ -72,7 +72,7 @@ impl MpvPlayer {
 
         let child = command
             .spawn()
-            .map_err(|e| format!("Could not start mpv ({e}). Make sure mpv.exe sits next to FluxLink.exe."))?;
+            .map_err(|e| format!("Could not start mpv ({e}). Make sure mpv.exe sits next to AirSlice.exe."))?;
 
         let stop_flag = Arc::new(AtomicBool::new(false));
         let status = Arc::new(Mutex::new(MpvStatus::default()));
