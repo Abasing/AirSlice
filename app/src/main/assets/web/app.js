@@ -16,6 +16,8 @@
             storageFormat: (free, total) => `Free: ${free} / Total: ${total}`,
             storageHome: 'Storage Home',
             internalStorage: 'Internal Storage',
+            permLimitedTitle: 'Phone storage access is limited',
+            permLimitedBody: 'Open FluxLink on the phone and allow All Files Access — until then only media files the phone has indexed appear here. This view recovers by itself once access is granted, just tap Refresh.',
             parentFolder: 'Parent Folder',
             directory: 'Directory',
             folder: 'Folder',
@@ -147,6 +149,8 @@
             storageFormat: (free, total) => `المتاح: ${free} / الإجمالي: ${total}`,
             storageHome: 'الرئيسية',
             internalStorage: 'وحدة التخزين الداخلية',
+            permLimitedTitle: 'وصول التخزين محدود',
+            permLimitedBody: 'افتح FluxLink على الهاتف واسمح بالوصول إلى جميع الملفات — حتى ذلك الحين تظهر هنا الملفات الوسائطية المفهرسة فقط. تستعيد هذه الشاشة نفسها تلقائيًا بعد منح الإذن، فقط اضغط تحديث.',
             parentFolder: 'المجلد السابق',
             directory: 'مجلد',
             folder: 'مجلد',
@@ -271,6 +275,7 @@
     let currentPath = null;
     let currentFolderData = null;
     let currentFolderItems = [];
+    let permissionLimitedFlag = false;
     let currentImagesList = [];
     let currentImageIndex = -1;
     let selectedItemsMap = new Map(); // path -> item
@@ -1961,6 +1966,7 @@
                 onHeader(header) {
                     currentPath = header.currentPath;
                     currentFolderData = header;
+                    permissionLimitedFlag = !!header.permissionLimited;
                     setLiveStatus(null);
 
                     // Update Back button visibility (hidden only at storage root)
@@ -2551,6 +2557,19 @@
         grid.appendChild(buildItemCard(item, context));
     }
 
+    /** Explains a permission-limited listing instead of a bare "empty folder" wall. */
+    function permissionLimitedCardHtml() {
+        return `<div class="perm-warning-card perm-warning-solo">
+            <div class="perm-warning-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            </div>
+            <div class="perm-warning-text">
+                <div class="perm-warning-title">${escapeHtml(t.permLimitedTitle)}</div>
+                <div class="perm-warning-body">${escapeHtml(t.permLimitedBody)}</div>
+            </div>
+        </div>`;
+    }
+
     function renderGrid() {
         const grid = document.getElementById('grid');
         if (!grid) return;
@@ -2588,10 +2607,29 @@
         }
 
         if (itemsToRender.length === 0) {
-            grid.innerHTML = searchQuery
-                ? `<div class="loading-spinner">${t.noMatchQuery(escapeHtml(searchQuery))}</div>`
-                : `<div class="loading-spinner">${t.emptyFolder}</div>`;
+            if (searchQuery) {
+                grid.innerHTML = `<div class="loading-spinner">${t.noMatchQuery(escapeHtml(searchQuery))}</div>`;
+            } else if (permissionLimitedFlag) {
+                grid.innerHTML = permissionLimitedCardHtml();
+            } else {
+                grid.innerHTML = `<div class="loading-spinner">${t.emptyFolder}</div>`;
+            }
             return;
+        }
+
+        // Partial-listing notice: scoped storage hides non-media files from us.
+        if (permissionLimitedFlag && currentMediaFilter === 'all' && !searchQuery) {
+            const notice = document.createElement('div');
+            notice.className = 'perm-warning-card';
+            notice.innerHTML = `
+                <div class="perm-warning-icon">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                </div>
+                <div class="perm-warning-text">
+                    <div class="perm-warning-title">${escapeHtml(t.permLimitedTitle)}</div>
+                    <div class="perm-warning-body">${escapeHtml(t.permLimitedBody)}</div>
+                </div>`;
+            grid.appendChild(notice);
         }
 
         // Render Folder & File Items

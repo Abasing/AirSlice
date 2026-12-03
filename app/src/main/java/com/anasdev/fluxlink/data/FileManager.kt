@@ -1,8 +1,12 @@
 package com.anasdev.fluxlink.data
 
 import android.content.Context
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import com.anasdev.fluxlink.domain.model.DirectoryContent
 import com.anasdev.fluxlink.domain.model.FileMetadata
@@ -57,12 +61,17 @@ class FileManager @Inject constructor(
 
         val targetDir = File(targetPath)
         if (!targetDir.exists() || !targetDir.isDirectory || !targetDir.canRead()) {
+            // The directory itself is not reachable; still attempt a MediaStore
+            // reconstruction so the guest sees something meaningful instead of a
+            // bare "empty folder" wall.
+            val fallbackItems = listViaMediaStore(targetDir)
             return DirectoryContent(
                 currentPath = rootPath,
                 parentPath = null,
                 folderName = "Storage",
-                totalItems = 0,
-                items = emptyList(),
+                totalItems = fallbackItems.size,
+                items = fallbackItems,
+                permissionLimited = fallbackItems.isNotEmpty() || !hasFullStorageAccess(),
             )
         }
 
@@ -75,20 +84,93 @@ class FileManager @Inject constructor(
             null
         }
 
-        val rawFiles = targetDir.listFiles() ?: emptyArray()
+        val rawListing = targetDir.listFiles()
+        // A null listing means the OS denied the directory scan outright
+        // (scoped storage without All-Files-Access). Empty can also mean the
+        // same thing on several OEM builds, so both paths fall back to
+        // MediaStore-backed reconstruction.
+        val permissionLimited = rawListing == null
+        val rawFiles = rawListing ?: emptyArray()
         val files = if (showHiddenFiles) rawFiles else rawFiles.filter { !it.name.startsWith(".") }.toTypedArray()
         val itemsList = files.map { buildFileMetadata(it) }.toMutableList()
+
+        if (itemsList.isEmpty()) {
+            val mediaItems = listViaMediaStore(targetDir)
+            if (mediaItems.isNotEmpty()) {
+                itemsList.addAll(mediaItems)
+            }
+        }
+        val limited = permissionLimited || (!hasFullStorageAccess() && itemsList.isNotEmpty())
 
         // Default Sort: Directories first, then files alphabetically
         itemsList.sortWith(compareBy({ !it.isDirectory }, { it.name.lowercase(Locale.ROOT) }))
 
+        val isRoot = canonicalTarget.path == canonicalRoot.path
         return DirectoryContent(
             currentPath = targetDir.absolutePath,
             parentPath = parentPath,
-            folderName = targetDir.name.ifEmpty { "Storage" },
+            folderName = if (isRoot) "Internal Storage" else targetDir.name.ifEmpty { "Storage" },
             totalItems = itemsList.size,
             items = itemsList,
+            permissionLimited = limited,
         )
+    }
+
+    /**
+     * Scoped-storage fallback: when the direct filesystem scan is denied, the
+     * MediaStore index still knows the media files the app holds read
+     * permissions for. Reconstructs a partial, honest listing so guests can
+     * keep browsing instead of hitting an empty wall.
+     */
+    private fun listViaMediaStore(targetDir: File): List<FileMetadata> {
+        return try {
+            val rootPath = getDefaultStoragePath()
+            val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+            } else {
+                MediaStore.Files.getContentUri("external")
+            }
+            val projection = arrayOf(MediaStore.Files.FileColumns.DATA)
+            val items = mutableListOf<FileMetadata>()
+            val targetPrefix = targetDir.absolutePath.trimEnd('/')
+
+            context.contentResolver.query(collection, projection, null, null, null)?.use { cursor ->
+                val dataIdx = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DATA)
+                val seenTopDirs = mutableSetOf<String>()
+                while (cursor.moveToNext()) {
+                    val dataPath = cursor.getString(dataIdx) ?: continue
+                    if (!dataPath.startsWith(targetPrefix)) continue
+                    if (dataPath.length <= targetPrefix.length + 1) continue
+
+                    val remainder = dataPath.substring(targetPrefix.length + 1)
+                    if (targetDir.absolutePath.trimEnd('/') == rootPath.trimEnd('/')) {
+                        // Root listing: surface the top-level folders MediaStore knows.
+                        val topDir = remainder.substringBefore('/')
+                        if (topDir.isNotEmpty() && seenTopDirs.add(topDir)) {
+                            items.add(buildFileMetadata(File(targetDir, topDir)))
+                        }
+                    } else if (!remainder.contains('/')) {
+                        val file = File(dataPath)
+                        if (file.exists()) items.add(buildFileMetadata(file))
+                    }
+                    if (items.size >= 2000) break
+                }
+            }
+            items.sortWith(compareBy({ !it.isDirectory }, { it.name.lowercase(Locale.ROOT) }))
+            items
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    /** All-Files-Access on R+, or the legacy runtime read permission below R. */
+    fun hasFullStorageAccess(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) ==
+                PackageManager.PERMISSION_GRANTED
+        }
     }
 
     /** Builds the shared metadata snapshot for one file, used by listing and search. */
@@ -152,7 +234,8 @@ class FileManager @Inject constructor(
         sb.append("\"currentPath\":\"").append(escapeJson(directoryContent.currentPath)).append("\",")
         sb.append("\"parentPath\":").append(if (directoryContent.parentPath != null) "\"${escapeJson(directoryContent.parentPath)}\"" else "null").append(",")
         sb.append("\"folderName\":\"").append(escapeJson(directoryContent.folderName)).append("\",")
-        sb.append("\"totalItems\":").append(directoryContent.totalItems)
+        sb.append("\"totalItems\":").append(directoryContent.totalItems).append(",")
+        sb.append("\"permissionLimited\":").append(directoryContent.permissionLimited)
         sb.append("}")
         return sb.toString()
     }
