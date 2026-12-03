@@ -7,14 +7,12 @@
 // software, which is exactly what browsers refuse to do for HEVC/x265.
 
 use serde_json::json;
-use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
 
 #[derive(Clone, Debug, Default)]
 pub struct MpvStatus {
@@ -44,7 +42,14 @@ impl MpvPlayer {
     }
 
     /// Spawns mpv for `stream_url` and wires up IPC (Windows named pipe).
-    pub fn launch(mpv_exe: &Path, stream_url: &str, title: &str) -> Result<MpvPlayer, String> {
+    /// `start_sec` resumes a saved timestamp; `hwdec` enables D3D11VA/NVDEC.
+    pub fn launch(
+        mpv_exe: &Path,
+        stream_url: &str,
+        title: &str,
+        start_sec: Option<f64>,
+        hwdec: bool,
+    ) -> Result<MpvPlayer, String> {
         let unique = format!(
             "airslice_mpv_{}_{}",
             std::process::id(),
@@ -65,7 +70,21 @@ impl MpvPlayer {
             .arg("--keep-open=no")
             .arg("--no-border")
             .arg("--volume=85")
-            .arg("--loop=no")
+            .arg("--loop=no");
+        // Hardware decode is the whole point of the native client (HEVC/x265,
+        // 10-bit); keep a clean software fallback when the user disables it.
+        if hwdec {
+            command.arg("--hwdec=auto-safe");
+        } else {
+            command.arg("--hwdec=no");
+        }
+        // Zero-bloat resume: jump straight to the saved timestamp.
+        if let Some(start) = start_sec {
+            if start > 1.0 {
+                command.arg(format!("--start={:.1}", start));
+            }
+        }
+        command
             .arg(stream_url)
             .stdout(Stdio::null())
             .stderr(Stdio::null());

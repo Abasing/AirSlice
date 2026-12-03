@@ -150,6 +150,11 @@ impl AirSliceClient {
         req
     }
 
+    /// Session cookie for authenticated auxiliary requests (thumbnails).
+    pub fn session_cookie(&self) -> Option<String> {
+        self.cookie.lock().ok().and_then(|guard| guard.clone())
+    }
+
     /// Public endpoint; also used to validate the host string before login.
     pub fn server_info(&self) -> Result<ServerInfo, String> {
         let res = self
@@ -261,6 +266,112 @@ impl AirSliceClient {
             urlencoding_escape(path)
         )
     }
+
+    /// Phone-generated webp thumbnail for photo/video cards.
+    pub fn thumbnail_url(&self, path: &str) -> String {
+        format!(
+            "{}/api/thumbnail?path={}",
+            self.base_url,
+            urlencoding_escape(path)
+        )
+    }
+
+    /// On-the-fly ZIP of one or more remote items (phone protocol accepts
+    /// repeated paths; this client passes them space-separated).
+    pub fn zip_url(&self, paths: &[String]) -> String {
+        let joined = paths
+            .iter()
+            .map(|path| urlencoding_escape(path))
+            .collect::<Vec<_>>()
+            .join(",");
+        format!("{}/download-zip?paths={}", self.base_url, joined)
+    }
+
+    /// GET /api/clipboard/status -> {mode, latestId}.
+    pub fn clipboard_status(&self) -> Result<serde_json::Value, String> {
+        let req = self.apply_cookie(
+            self.agent
+                .get(&format!("{}/api/clipboard/status", self.base_url))
+                .timeout(Duration::from_secs(10)),
+        );
+        let res = req.call().map_err(ureq_error_text)?;
+        res.into_json().map_err(|e| format!("Bad clipboard status: {e}"))
+    }
+
+    /// GET /api/clipboard -> {items:[{id,text,source,timestamp}]}
+    pub fn clipboard_items(&self) -> Result<Vec<ClipboardEntry>, String> {
+        let req = self.apply_cookie(
+            self.agent
+                .get(&format!("{}/api/clipboard", self.base_url))
+                .timeout(Duration::from_secs(10)),
+        );
+        let res = req.call().map_err(ureq_error_text)?;
+        let value: serde_json::Value = res
+            .into_json()
+            .map_err(|e| format!("Bad clipboard response: {e}"))?;
+        Ok(value
+            .get("items")
+            .and_then(|items| items.as_array())
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        Some(ClipboardEntry {
+                            id: item.get("id")?.as_u64()?,
+                            text: item
+                                .get("text")
+                                .and_then(|t| t.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            source: item
+                                .get("source")
+                                .and_then(|s| s.as_str())
+                                .unwrap_or("PHONE")
+                                .to_string(),
+                            timestamp: item.get("timestamp").and_then(|t| t.as_u64()).unwrap_or(0),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    /// POST /api/clipboard {"text": ...} — pushes text to the phone session.
+    pub fn clipboard_push(&self, text: &str) -> Result<(), String> {
+        let req = self.apply_cookie(
+            self.agent
+                .post(&format!("{}/api/clipboard", self.base_url))
+                .set("Content-Type", "application/json")
+                .timeout(Duration::from_secs(10)),
+        );
+        let body = serde_json::json!({ "text": text }).to_string();
+        req.send_string(&body)
+            .map(|_| ())
+            .map_err(ureq_error_text)
+    }
+
+    /// DELETE /api/clipboard — clears the phone's shared session history.
+    pub fn clipboard_clear(&self) -> Result<(), String> {
+        let req = self.apply_cookie(
+            self.agent
+                .delete(&format!("{}/api/clipboard", self.base_url))
+                .timeout(Duration::from_secs(10)),
+        );
+        req.call().map(|_| ()).map_err(ureq_error_text)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ClipboardEntry {
+    pub id: u64,
+    pub text: String,
+    pub source: String,
+    pub timestamp: u64,
+}
+
+/// Public wrapper so other modules can build authenticated URLs.
+pub fn escape_url_component(value: &str) -> String {
+    urlencoding_escape(value)
 }
 
 fn ureq_error_text(err: ureq::Error) -> String {

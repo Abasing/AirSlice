@@ -2,15 +2,21 @@
 // A lightweight pure-Rust window with its own seamless title bar; playback is
 // delegated to a bundled mpv.exe so every codec the phone can serve (HEVC/x265,
 // DTS, TrueHD, 10-bit) plays on machines where browsers give up. The app
-// discovers phones on the LAN automatically and updates itself in one click
-// from the official GitHub releases.
+// discovers phones AND other AirSlice PCs on the LAN automatically, hosts
+// scoped folders back to every AirSlice peer ("Share from This PC"), and
+// updates itself in one click from the official GitHub releases.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod api;
 mod app;
 mod discovery;
+mod host;
 mod player;
+mod resume;
+mod settings;
+mod theme;
+mod thumb;
 mod updater;
 
 use eframe::egui;
@@ -32,11 +38,29 @@ fn main() {
     // --apply-update is the child half of the self-update dance: apply the
     // staged files, relaunch and exit before any UI is created.
     let mut args = std::env::args().skip(1);
-    if args.next().as_deref() == Some("--apply-update") {
-        if let Some(stage_dir) = args.next() {
-            updater::apply_update(std::path::Path::new(&stage_dir));
+    let mut share_folder: Option<String> = None;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--apply-update" => {
+                if let Some(stage_dir) = args.next() {
+                    updater::apply_update(std::path::Path::new(&stage_dir));
+                }
+                return;
+            }
+            // Explorer context menu ("Send with AirSlice"): pin the folder and
+            // start hosting right away.
+            "--share" => {
+                if let Some(path) = args.next() {
+                    share_folder = Some(path);
+                }
+            }
+            // Tolerate a bare path being dragged onto the exe.
+            _ => {
+                if std::path::Path::new(&arg).is_dir() && share_folder.is_none() {
+                    share_folder = Some(arg);
+                }
+            }
         }
-        return;
     }
 
     let viewport = egui::ViewportBuilder::default()
@@ -55,10 +79,13 @@ fn main() {
         ..Default::default()
     };
 
+    let launch = app::LaunchOptions { share_folder };
     if let Err(err) = eframe::run_native(
         "AirSlice",
         options,
-        Box::new(|cc| Ok(Box::new(app::AirSliceApp::new(cc)) as Box<dyn eframe::App>)),
+        Box::new(move |cc| {
+            Ok(Box::new(app::AirSliceApp::new(cc, launch)) as Box<dyn eframe::App>)
+        }),
     ) {
         eprintln!("AirSlice failed to start: {err}");
         std::process::exit(1);

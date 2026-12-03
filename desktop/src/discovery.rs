@@ -50,6 +50,9 @@ pub struct DiscoveryHandle {
     phones: Arc<Mutex<Vec<DiscoveredPhone>>>,
     stop_flag: Arc<AtomicBool>,
     probe_socket: Mutex<Option<UdpSocket>>,
+    /// Payload broadcast every 3s while "Share from This PC" is running
+    /// (None = quiet, so private mode sends zero discovery packets).
+    announce: Arc<Mutex<Option<String>>>,
 }
 
 impl DiscoveryHandle {
@@ -57,6 +60,7 @@ impl DiscoveryHandle {
     pub fn start() -> Self {
         let phones = Arc::new(Mutex::new(Vec::<DiscoveredPhone>::new()));
         let stop_flag = Arc::new(AtomicBool::new(false));
+        let announce = Arc::new(Mutex::new(None::<String>));
 
         let listener = UdpSocket::bind(("0.0.0.0", DISCOVERY_PORT));
         if let Ok(socket) = &listener {
@@ -71,13 +75,22 @@ impl DiscoveryHandle {
         if let Ok(socket) = listener {
             let thread_phones = Arc::clone(&phones);
             let thread_stop = Arc::clone(&stop_flag);
+            let thread_announce = Arc::clone(&announce);
             std::thread::spawn(move || {
                 let mut buffer = [0u8; 4096];
                 while !thread_stop.load(Ordering::SeqCst) {
                     match socket.recv_from(&mut buffer) {
                         Ok((read, origin)) => {
                             let text = String::from_utf8_lossy(&buffer[..read]);
-                            if let Ok(announce) = serde_json::from_str::<Announce>(&text) {
+                            let parsed = serde_json::from_str::<Announce>(&text).ok();
+                            // Answer probes directed at us while hosting.
+                            if let Some(payload) = thread_announce.lock().ok().and_then(|a| a.clone()) {
+                                if parsed.as_ref().map(|a| a.r#type.as_str()) == Some("probe") {
+                                    let _ = socket.send_to(payload.as_bytes(), origin);
+                                    continue;
+                                }
+                            }
+                            if let Some(announce) = parsed {
                                 if announce.r#type != "announce" || announce.port == 0 {
                                     continue;
                                 }
@@ -123,10 +136,37 @@ impl DiscoveryHandle {
         // listener's roster via the phone's unicast answers.
         let probe_socket = UdpSocket::bind(("0.0.0.0", 0));
 
+        // The hosting broadcaster: every 3s it re-announces when a payload is
+        // set; when cleared (private mode) it stays completely silent.
+        {
+            let broadcast_announce = Arc::clone(&announce);
+            let broadcast_stop = Arc::clone(&stop_flag);
+            std::thread::spawn(move || {
+                let socket = UdpSocket::bind(("0.0.0.0", 0));
+                let Ok(socket) = socket else { return };
+                loop {
+                    if broadcast_stop.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    if let Ok(payload) = broadcast_announce.lock() {
+                        if let Some(payload) = payload.as_ref() {
+                            let _ = socket.send_to(
+                                payload.as_bytes(),
+                                (MULTICAST_GROUP.parse::<std::net::Ipv4Addr>().unwrap_or([224, 0, 0, 167].into()), DISCOVERY_PORT),
+                            );
+                            let _ = socket.send_to(payload.as_bytes(), ("255.255.255.255", DISCOVERY_PORT));
+                        }
+                    }
+                    std::thread::sleep(Duration::from_secs(3));
+                }
+            });
+        }
+
         Self {
             phones,
             stop_flag,
             probe_socket: Mutex::new(probe_socket.ok()),
+            announce,
         }
     }
 
@@ -157,6 +197,29 @@ impl DiscoveryHandle {
             .unwrap_or_default()
     }
 
+    /// Starts announcing this PC as an AirSlice host (public mode).
+    /// Pass `None` to stop broadcasting (private mode = zero packets).
+    pub fn set_host_announce(&self, name: &str, port: Option<u16>) {
+        let payload = port.map(|port| {
+            let host_name = if name.is_empty() {
+                std::env::var("COMPUTERNAME").unwrap_or_else(|_| "This PC".to_string())
+            } else {
+                name.to_string()
+            };
+            serde_json::json!({
+                "type": "announce",
+                "id": format!("pc-{}", std::process::id()),
+                "name": host_name,
+                "port": port,
+                "platform": "windows",
+            })
+            .to_string()
+        });
+        if let Ok(mut guard) = self.announce.lock() {
+            *guard = payload;
+        }
+    }
+
     pub fn stop(&self) {
         self.stop_flag.store(true, Ordering::SeqCst);
     }
@@ -166,4 +229,17 @@ impl Drop for DiscoveryHandle {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+/// Best-effort LAN IP of this machine (for the host endpoint pill). Falls
+/// back to a loopback-looking address when no interface answers.
+pub fn local_lan_ip() -> String {
+    if let Ok(socket) = UdpSocket::bind(("0.0.0.0", 0)) {
+        if socket.connect(("224.0.0.167", DISCOVERY_PORT)).is_ok() {
+            if let Ok(addr) = socket.local_addr() {
+                return addr.ip().to_string();
+            }
+        }
+    }
+    "127.0.0.1".to_string()
 }
