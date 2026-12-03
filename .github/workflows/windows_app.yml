@@ -96,7 +96,13 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $tag = 'desktop-v0.1.0'
           $headers = @{ 'User-Agent' = 'fluxlink-ci'; 'Authorization' = "Bearer $env:GH_TOKEN"; 'Accept' = 'application/vnd.github+json' }
-          $existing = Invoke-RestMethod -Headers $headers "https://api.github.com/repos/$($env:GITHUB_REPOSITORY)/releases/tags/$tag" -ErrorAction SilentlyContinue
+          $existing = $null
+          try {
+            $existing = Invoke-RestMethod -Headers $headers "https://api.github.com/repos/$($env:GITHUB_REPOSITORY)/releases/tags/$tag"
+          } catch {
+            # 404 simply means the release does not exist yet
+            $existing = $null
+          }
           if ($existing) {
             $releaseId = $existing.id
             foreach ($asset in $existing.assets) {
