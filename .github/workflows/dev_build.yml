@@ -46,6 +46,7 @@ jobs:
       apk_name: ${{ steps.plan.outputs.apk_name }}
       build_android: ${{ steps.plan.outputs.build_android }}
       build_windows: ${{ steps.plan.outputs.build_windows }}
+      body: ${{ steps.plan.outputs.body }}
 
     steps:
       - name: Checkout develop
@@ -135,6 +136,17 @@ jobs:
             rm -rf reused-windows
           done < /tmp/releases.tsv
 
+          # 4. Changelog: the complete title of every commit made since the
+          #    previous development build, in history order — the same format
+          #    the formal release carries, so a dev build says what changed.
+          if [ -n "$LAST_TAG" ]; then
+            CHANGELOG=$(git log --no-merges --format='- %s' "$LAST_TAG..HEAD")
+          else
+            CHANGELOG=$(git log --no-merges --format='- %s' HEAD)
+          fi
+          [ -n "$CHANGELOG" ] || CHANGELOG='- No tracked changes since the previous build.'
+          BODY=$(printf 'Automated development build %s of commit %s.\n\nThis is an unsigned debug APK for testing the latest development state on develop, shipped together with the Windows installer and portable build. Unchanged components are reused from the previous build instead of being rebuilt. Development builds are not stable releases.\n\n### Changelog\n\n%s' "$NEXT" "$GITHUB_SHA" "$CHANGELOG")
+
           {
             echo "next=$NEXT"
             echo "version=$VERSION"
@@ -143,6 +155,9 @@ jobs:
             echo "build_windows=$build_windows"
             echo "reuse_android=$reuse_android"
             echo "reuse_windows=$reuse_windows"
+            echo "body<<BODY_EOF"
+            echo "$BODY"
+            echo "BODY_EOF"
           } >> "$GITHUB_OUTPUT"
           echo "Planned $NEXT: android=$build_android windows=$build_windows"
 
@@ -169,13 +184,10 @@ jobs:
     with:
       tag: ${{ needs.plan.outputs.next }}
       title: Development Build ${{ needs.plan.outputs.next }} (v${{ needs.plan.outputs.version }})
-      body: |
-        Automated development build ${{ needs.plan.outputs.next }} of commit ${{ github.sha }}.
-
-        This is an unsigned debug APK for testing the latest development state on develop, shipped together with the Windows installer and portable build. Unchanged components are reused from the previous build instead of being rebuilt. Development builds are not stable releases.
+      body: ${{ needs.plan.outputs.body }}
       prerelease: 'true'
       make_latest: 'false'
-      generate_notes: 'true'
+      generate_notes: 'false'
       build_android: ${{ needs.plan.outputs.build_android }}
       build_windows: ${{ needs.plan.outputs.build_windows }}
       apk_task: assembleDebug
