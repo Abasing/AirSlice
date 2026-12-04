@@ -416,10 +416,18 @@ class LocalServerEngine @Inject constructor(
 
                     sendNdjsonStreamHeader(outputStream)
                     writeNdjsonLine(outputStream, fileManager.directoryHeaderJson(directoryContent))
+                    var sentItems = 0
                     for (item in directoryContent.items) {
-                        writeNdjsonLine(outputStream, fileManager.itemToJson(item))
+                        try {
+                            writeNdjsonLine(outputStream, fileManager.itemToJson(item))
+                            sentItems++
+                        } catch (e: Exception) {
+                            Log.w("HTTP_TRACE", "[/api/files ITEM DROPPED] '${item.name}': ${e.message}")
+                        }
                     }
-                    writeNdjsonLine(outputStream, "{\"done\":true,\"totalItems\":${directoryContent.totalItems}}")
+                    writeNdjsonLine(outputStream, "{\"done\":true,\"totalItems\":${directoryContent.totalItems},\"sentItems\":$sentItems}")
+                    Log.i("HTTP_TRACE", "[/api/files SENT] computed=${directoryContent.totalItems} sent=$sentItems")
+                    finishNdjsonStream(outputStream)
                 }
 
                 // Recursive progressive search: one match per NDJSON line as the scan runs.
@@ -460,6 +468,7 @@ class LocalServerEngine @Inject constructor(
                         outputStream,
                         "{\"done\":true,\"scannedDirs\":${summary.scannedDirectories},\"matched\":$streamedMatches}"
                     )
+                    finishNdjsonStream(outputStream)
                 }
 
                 "/api/thumbnail" -> withContext(serverDispatchers.thumbnailDispatcher) {
@@ -744,13 +753,19 @@ class LocalServerEngine @Inject constructor(
     private data class BodyPatch(val offset: Long, val bytes: ByteArray)
 
     /**
-     * NDJSON stream preamble: chunked-style live body with no Content-Length, so the
-     * guest browser can parse lines the moment they arrive.
+     * NDJSON stream preamble: proper RFC 7230 chunked transfer encoding, so the
+     * guest browser (and any middlebox on the path) always sees a self-describing
+     * body length. The previous framing relied on connection close to delimit the
+     * body — legal, but exactly the shape HTTP-inspecting antivirus proxies and
+     * some home routers silently truncate after the first flushed segment, which
+     * stranded guests on a header-only listing. Chunked keeps the progressive
+     * per-line writes AND removes the ambiguity.
      */
     private fun sendNdjsonStreamHeader(outputStream: OutputStream) {
         val sb = StringBuilder()
         sb.append("HTTP/1.1 200 OK\r\n")
         sb.append("Content-Type: application/x-ndjson; charset=UTF-8\r\n")
+        sb.append("Transfer-Encoding: chunked\r\n")
         sb.append("Cache-Control: no-cache, no-store, must-revalidate, max-age=0\r\n")
         sb.append("Pragma: no-cache\r\n")
         sb.append("Expires: 0\r\n")
@@ -761,9 +776,19 @@ class LocalServerEngine @Inject constructor(
         outputStream.flush()
     }
 
-    /** Writes one newline-delimited JSON record and pushes it to the client immediately. */
+    /** Writes one NDJSON record as a properly framed HTTP chunk and pushes it out. */
     private fun writeNdjsonLine(outputStream: OutputStream, line: String) {
-        outputStream.write((line + "\n").toByteArray(Charsets.UTF_8))
+        val payload = (line + "\n").toByteArray(Charsets.UTF_8)
+        val chunkHead = Integer.toHexString(payload.size) + "\r\n"
+        outputStream.write(chunkHead.toByteArray(Charsets.US_ASCII))
+        outputStream.write(payload)
+        outputStream.write("\r\n".toByteArray(Charsets.US_ASCII))
+        outputStream.flush()
+    }
+
+    /** Terminates a chunked NDJSON body. */
+    private fun finishNdjsonStream(outputStream: OutputStream) {
+        outputStream.write("0\r\n\r\n".toByteArray(Charsets.US_ASCII))
         outputStream.flush()
     }
 

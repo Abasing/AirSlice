@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.provider.MediaStore
+import android.util.Log
 import android.webkit.MimeTypeMap
 import com.anasdev.airslice.domain.model.DirectoryContent
 import com.anasdev.airslice.domain.model.FileMetadata
@@ -232,7 +233,15 @@ class FileManager @Inject constructor(
             val scopedItems = mutableListOf<FileMetadata>()
             for (path in sharedFolders) {
                 val dir = try { File(path) } catch (_: Exception) { continue }
-                if (probeSharedFolder(dir)) scopedItems.add(buildFileMetadata(dir))
+                // A metadata stat failure (FUSE hiccup) must never zero the whole
+                // scoped listing — fall back to a minimal directory entry built
+                // from the path itself, which the guest can still open.
+                try {
+                    if (probeSharedFolder(dir)) scopedItems.add(buildFileMetadata(dir))
+                } catch (e: Exception) {
+                    Log.w(TAG, "Scoped folder metadata failed for '$path'; using minimal entry: ${e.message}")
+                    scopedItems.add(minimalDirectoryMetadata(path))
+                }
             }
             if (scopedItems.isEmpty()) {
                 for (path in sharedFolders) {
@@ -528,7 +537,29 @@ class FileManager @Inject constructor(
         val matchedFiles: Int,
     )
 
+    /** Minimal directory metadata built from the path alone — the fallback when
+     *  even the stat calls misbehave on an OEM FUSE build. The guest can still
+     *  see and open the folder. */
+    private fun minimalDirectoryMetadata(path: String): FileMetadata {
+        val name = path.trimEnd('/').substringAfterLast('/').ifEmpty { path }
+        return FileMetadata(
+            name = name,
+            path = path,
+            isDirectory = true,
+            sizeBytes = 0L,
+            formattedSize = "Folder",
+            lastModified = 0L,
+            formattedDate = "",
+            lastAccessedMillis = 0L,
+            formattedAccessDate = "",
+            mimeType = "folder",
+            isMediaImage = false,
+            isMediaVideo = false,
+        )
+    }
+
     companion object {
+        private const val TAG = "FileManager"
         private val AUDIO_EXTENSIONS = setOf(
             "mp3", "wav", "m4a", "aac", "flac", "ogg", "oga", "opus", "wma", "amr", "mid", "midi"
         )
