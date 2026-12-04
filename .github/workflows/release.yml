@@ -1,0 +1,296 @@
+name: AirSlice Release Pipeline
+
+# Shared publishing pipeline called by dev_build.yml (develop) and
+# main_release.yml (main). The caller plans the release — which components
+# changed and therefore need a rebuild, which artifacts can be reused from an
+# existing release — and hands over the tag, title and body. Nothing is
+# tagged or published until every requested build has succeeded.
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Release tag to cut (dev-N or vX.Y.Z)'
+        required: true
+        type: string
+      title:
+        description: 'Release title'
+        required: true
+        type: string
+      body:
+        description: 'Release body (markdown)'
+        required: true
+        type: string
+      prerelease:
+        description: 'true marks the release as a prerelease'
+        required: true
+        type: string
+      make_latest:
+        description: 'true marks the release as Latest'
+        required: true
+        type: string
+      generate_notes:
+        description: 'true appends auto-generated release notes'
+        required: true
+        type: string
+      build_android:
+        description: 'true builds the Android APK, false reuses a shipped one'
+        required: true
+        type: string
+      build_windows:
+        description: 'true builds the Windows exe and portable zip, false reuses'
+        required: true
+        type: string
+      apk_task:
+        description: 'Gradle task for the APK (assembleDebug or assembleRelease)'
+        required: true
+        type: string
+      apk_name:
+        description: 'File name for the published APK'
+        required: true
+        type: string
+      run_tests:
+        description: 'true runs the unit test suite before building'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    name: Android APK
+    if: inputs.build_android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      - name: Setup Gradle & build cache
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: wrapper
+
+      - name: Grant executable permission
+        run: chmod +x gradlew
+
+      - name: Run unit tests
+        if: inputs.run_tests == 'true'
+        run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Upload test results on failure
+        if: failure() && inputs.run_tests == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-results-${{ inputs.tag }}
+          path: app/build/reports/tests/testDebugUnitTest/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Decode release keystore
+        if: inputs.apk_task == 'assembleRelease'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > app/release.keystore
+            echo "Release keystore decoded into app/release.keystore"
+          else
+            echo "::warning::KEYSTORE_BASE64 secret is not set; the release APK falls back to debug signing."
+          fi
+
+      - name: Build the APK
+        env:
+          KEYSTORE_FILE: release.keystore
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew ${{ inputs.apk_task }} --stacktrace
+
+      - name: Stage the APK
+        run: |
+          mkdir -p publish
+          out=""
+          if [ "${{ inputs.apk_task }}" = "assembleRelease" ]; then
+            for candidate in \
+              app/build/outputs/apk/release/app-release.apk \
+              app/build/outputs/apk/release/app-release-unsigned.apk; do
+              if [ -f "$candidate" ]; then out="$candidate"; break; fi
+            done
+          else
+            out="app/build/outputs/apk/debug/app-debug.apk"
+          fi
+          if [ -z "$out" ]; then
+            out=$(find app/build/outputs/apk -name '*.apk' | head -1)
+          fi
+          if [ -z "$out" ]; then
+            echo "No APK produced by ${{ inputs.apk_task }}" >&2
+            exit 1
+          fi
+          cp "$out" "publish/${{ inputs.apk_name }}"
+
+      - name: Upload Android artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: built-android
+          path: publish/*
+          if-no-files-found: error
+
+  windows:
+    name: Windows installer & portable
+    if: inputs.build_windows == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            desktop
+            desktop/installer
+
+      - name: Build AirSlice desktop app
+        working-directory: desktop
+        run: cargo build --release
+
+      - name: Fetch bundled mpv
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $headers = @{ 'User-Agent' = 'airslice-ci' }
+          try {
+            $rel = Invoke-RestMethod -Headers $headers 'https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest'
+            $asset = $rel.assets | Where-Object { $_.name -match '^mpv-x86_64-[0-9].*\.7z$' } | Select-Object -First 1
+            if ($asset) {
+              Write-Host "Downloading $($asset.name)"
+              Invoke-WebRequest -Headers $headers -Uri $asset.browser_download_url -OutFile mpv.7z
+              & "C:\Program Files\7-Zip\7z.exe" x mpv.7z -y -ompv_extract | Out-Null
+              $exe = Get-ChildItem -Recurse -Path mpv_extract -Filter mpv.exe | Select-Object -First 1
+              if ($exe) {
+                New-Item -ItemType Directory -Force -Path package | Out-Null
+                Copy-Item $exe.FullName package/mpv.exe
+                Write-Host "Bundled mpv.exe ($([math]::Round($exe.Length/1MB,1)) MB)"
+              } else {
+                Write-Warning 'mpv.exe not found inside the archive'
+              }
+            } else {
+              Write-Warning 'No mpv asset found in the latest release'
+            }
+          } catch {
+            Write-Warning "mpv fetch failed: $_"
+          }
+
+      # The portable zip doubles as the installer's embedded payload: CI builds
+      # it FIRST, then compiles AirSlice-Setup.exe with the zip baked inside
+      # (see desktop/installer/build.rs), so the published setup exe is fully
+      # self-contained — no files "next to the installer" are ever needed.
+      - name: Package portable zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path package | Out-Null
+          Copy-Item desktop/target/release/airslice-desktop.exe package/AirSlice.exe
+          Copy-Item desktop/README.md package/README.md
+          Compress-Archive -Path package/* -DestinationPath AirSlice-Windows.zip -Force
+          Get-ChildItem package | Format-Table Name, Length
+
+      - name: Build self-contained themed installer
+        working-directory: desktop/installer
+        env:
+          AIRSLICE_PAYLOAD: ${{ github.workspace }}/AirSlice-Windows.zip
+        shell: pwsh
+        run: |
+          Write-Host "Embedding payload: $env:AIRSLICE_PAYLOAD"
+          cargo build --release
+          $setup = "target/release/airslice-installer.exe"
+          $zip = "$env:GITHUB_WORKSPACE/AirSlice-Windows.zip"
+          $setupBytes = (Get-Item $setup).Length
+          $zipBytes = (Get-Item $zip).Length
+          Write-Host "Setup exe: $([math]::Round($setupBytes/1MB,1)) MB, payload zip: $([math]::Round($zipBytes/1MB,1)) MB"
+          if ($setupBytes -le $zipBytes) {
+            throw "Installer ($setupBytes bytes) does not contain the payload zip ($zipBytes bytes) — refusing to publish a broken setup."
+          }
+
+      - name: Stage published files
+        shell: pwsh
+        run: |
+          Copy-Item desktop/installer/target/release/airslice-installer.exe AirSlice-Setup.exe
+          Get-Item AirSlice-Setup.exe, AirSlice-Windows.zip | Format-Table Name, Length
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: built-windows
+          path: |
+            AirSlice-Setup.exe
+            AirSlice-Windows.zip
+          if-no-files-found: error
+
+  publish:
+    name: Publish release
+    needs: [android, windows]
+    if: >-
+      always() &&
+      (needs.android.result == 'success' || needs.android.result == 'skipped') &&
+      (needs.windows.result == 'success' || needs.windows.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Collect built and reused artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: '{built-android,built-windows,reused-android,reused-windows}'
+          merge-multiple: true
+          path: publish
+
+      - name: Verify the release is not empty
+        run: |
+          ls -la publish/
+          count=$(find publish -type f | wc -l)
+          if [ "$count" -lt 1 ]; then
+            echo "No artifacts were built or reused — nothing to publish" >&2
+            exit 1
+          fi
+
+      - name: Push the release tag
+        run: |
+          git config user.name "Abasing"
+          git config user.email "zaminpro2.0@gmail.com"
+          git tag "${{ inputs.tag }}"
+          git push origin "refs/tags/${{ inputs.tag }}"
+
+      - name: Publish the release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag }}
+          name: ${{ inputs.title }}
+          body: ${{ inputs.body }}
+          prerelease: ${{ inputs.prerelease == 'true' }}
+          make_latest: ${{ inputs.make_latest }}
+          generate_release_notes: ${{ inputs.generate_notes == 'true' }}
+          files: publish/*
+          fail_on_unmatched_files: true
