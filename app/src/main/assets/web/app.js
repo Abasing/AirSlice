@@ -54,6 +54,8 @@
             serverErrorBody: (status, detail) => `The phone answered with an error${detail ? `: ${detail}` : ` (HTTP ${status})`}. This is not a connection problem — tap Retry to try again.`,
             retryNow: 'Retry',
             streamTruncated: 'The folder listing was cut off mid-transfer — refreshing automatically…',
+            wireCutTitle: 'The listing was cut off in transfer',
+            wireCutBody: (got, want) => `The phone reports ${want} item${want === 1 ? '' : 's'} but only ${got} arrived over the network — something between the phone and this browser is cutting the response (router or antivirus HTTP scanning). AirSlice keeps retrying automatically.`,
             parentFolder: 'Parent Folder',
             todayLabel: 'Today',
             yesterdayLabel: 'Yesterday',
@@ -202,6 +204,8 @@
             serverErrorBody: (status, detail) => `أجاب الهاتف بخطأ${detail ? `: ${detail}` : ` (HTTP ${status})`}. هذه ليست مشكلة اتصال — اضغط إعادة المحاولة للمحاول مجددًا.`,
             retryNow: 'إعادة المحاولة',
             streamTruncated: 'انقطع عرض المجلدات أثناء النقل — سيتم التحديث تلقائيًا…',
+            wireCutTitle: 'انقطعت القائمة أثناء النقل',
+            wireCutBody: (got, want) => `يقول الهاتف إن فيه ${want} عنصر لكن وصل ${got} فقط عبر الشبكة — هناك شيء بين الهاتف والمتصفح يقطع الاستجابة (الراوتر أو فحص HTTP من مضاد الفيروسات). يعيد AirSlice المحاولة تلقائيًا.`,
             parentFolder: 'المجلد السابق',
             todayLabel: 'اليوم',
             yesterdayLabel: 'أمس',
@@ -313,6 +317,10 @@
     // (heartbeat recovery, silent retry) skips the repaint so the view never
     // flickers or blanks while the connection heals.
     let lastPaintedFolderSig = null;
+    // Consecutive completed streams whose done record promised more items than
+    // actually arrived — the signature of a wire-level cut, never an empty phone.
+    let wireCutStrikes = 0;
+    let wireCutLast = null;
     // True once any listing/PIN/approval exchange succeeded this page load —
     // gates the lock button so an already-paired guest never sees the PIN
     // sheet again (it looked like a forced second PIN entry).
@@ -2153,7 +2161,7 @@
         updateBatchBar();
         abortActiveStream();
         activeSearch = null;
-        if (!isRetry) folderRetryAttempt = 0;
+        if (!isRetry) { folderRetryAttempt = 0; wireCutStrikes = 0; }
 
         activeStreamController = new AbortController();
         const signal = activeStreamController.signal;
@@ -2250,7 +2258,28 @@
                     if (paintedCards === 0) appendItemCard(item, {});
                     if (itemCount) itemCount.innerText = t.itemsBadge(streamedItems.length);
                 },
-                onDone() {
+                onDone(record) {
+                    // Truth-in-wire check: the phone's own done record says how many
+                    // items it sent. If fewer arrived than it claims, the response was
+                    // cut in transit — never cache or paint that as an "empty folder".
+                    const reported = Number(record && record.totalItems != null
+                        ? record.totalItems
+                        : (currentFolderData && currentFolderData.totalItems) || 0);
+                    if (reported > streamedItems.length) {
+                        wireCutStrikes++;
+                        wireCutLast = { got: streamedItems.length, want: reported };
+                        if (grid && !cached) {
+                            if (wireCutStrikes >= 3) {
+                                grid.innerHTML = wireCutCardHtml();
+                                wireRetryButton(targetPath, pushHistory);
+                            } else {
+                                grid.innerHTML = `<div class="loading-spinner">${t.streamTruncated}</div>`;
+                            }
+                        }
+                        scheduleFolderRetry(targetPath, pushHistory, true);
+                        return;
+                    }
+                    wireCutStrikes = 0;
                     currentFolderItems = streamedItems;
                     storeFolderCache(targetPath, currentFolderData, streamedItems);
                     if (folderSignature(currentFolderData, streamedItems) === lastPaintedFolderSig) {
@@ -3116,6 +3145,23 @@
                 <div class="perm-warning-title">${escapeHtml(t.emptyListingTitle)}</div>
                 <div class="perm-warning-body">${escapeHtml(t.emptyListingBody)}</div>
                 <div class="diag-table">${diagnosticRowsHtml()}</div>
+            </div>
+            <button id="btn-folder-retry" class="perm-retry-btn">${escapeHtml(t.retryNow)}</button>
+        </div>`;
+    }
+
+    /** Truthful panel for a listing the phone sent but the wire cut short:
+     *  the done record promised more items than the browser actually parsed. */
+    function wireCutCardHtml() {
+        const got = wireCutLast ? wireCutLast.got : 0;
+        const want = wireCutLast ? wireCutLast.want : 0;
+        return `<div class="perm-warning-card perm-warning-solo">
+            <div class="perm-warning-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            </div>
+            <div class="perm-warning-text">
+                <div class="perm-warning-title">${escapeHtml(t.wireCutTitle)}</div>
+                <div class="perm-warning-body">${escapeHtml(t.wireCutBody(got, want))}</div>
             </div>
             <button id="btn-folder-retry" class="perm-retry-btn">${escapeHtml(t.retryNow)}</button>
         </div>`;
