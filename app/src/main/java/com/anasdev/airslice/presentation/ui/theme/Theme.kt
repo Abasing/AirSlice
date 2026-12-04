@@ -106,6 +106,8 @@ fun AirSliceTheme(
  * the dark OLED names restyles itself for free when the user picks light.
  */
 object AppColors {
+    /** The window canvas itself — dark OLED in dark mode, iOS grouped grey in light. */
+    val canvas: Color @Composable get() = LocalAppPalette.current.canvas
     val OledBlack: Color @Composable get() = LocalAppPalette.current.canvas
     val DeepInk: Color @Composable get() = LocalAppPalette.current.deepInk
     val Surface1: Color @Composable get() = LocalAppPalette.current.surface1
