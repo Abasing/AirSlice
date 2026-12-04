@@ -57,7 +57,7 @@
             wireCutTitle: 'The listing was cut off in transfer',
             wireCutBody: (got, want) => `The phone reports ${want} item${want === 1 ? '' : 's'} but only ${got} arrived over the network — something between the phone and this browser is cutting the response (router or antivirus HTTP scanning). AirSlice keeps retrying automatically.`,
             wireCutHostSkipped: (want) => `The phone scanned ${want} item${want === 1 ? '' : 's'} but sent none of them over the network — the listing broke inside the phone itself, not on your network. AirSlice keeps retrying automatically.`,
-            wireCutMalformed: (sent, got, bad, sample) => `${got} of ${sent} listing lines arrived but ${bad} were unreadable — something on the network is rewriting the response. First unreadable line: ${sample}`,
+            wireCutMalformed: (sent, got, bad, sample) => `${bad} of ${sent} listing lines could not be read by this browser${got ? ` (${got} arrived fine)` : ''} — the listing the phone is sending is malformed, not a network problem. Update the AirSlice app on the phone and retry.${sample ? ` First unreadable line: ${sample}` : ''}`,
             wireCutMidCut: (sent, got, want) => `The phone scanned ${want} item${want === 1 ? '' : 's'} and sent ${sent}, but only ${got} arrived — something between the phone and this browser is dropping the middle of the response (router or antivirus HTTP scanning). AirSlice keeps retrying automatically.`,
             parentFolder: 'Parent Folder',
             todayLabel: 'Today',
@@ -210,7 +210,7 @@
             wireCutTitle: 'انقطعت القائمة أثناء النقل',
             wireCutBody: (got, want) => `يقول الهاتف إن فيه ${want} عنصر لكن وصل ${got} فقط عبر الشبكة — هناك شيء بين الهاتف والمتصفح يقطع الاستجابة (الراوتر أو فحص HTTP من مضاد الفيروسات). يعيد AirSlice المحاولة تلقائيًا.`,
             wireCutHostSkipped: (want) => `مسح الهاتف ${want} عنصرًا لكنه لم يرسل أيًّا منها عبر الشبكة — خلل القائمة داخل الهاتف نفسه وليس في شبكتك. يعيد AirSlice المحاولة تلقائيًا.`,
-            wireCutMalformed: (sent, got, bad, sample) => `وصلت ${got} من ${sent} سطرًا لكن ${bad} منها غير قابلة للقراءة — هناك شيء على الشبكة يعيد كتابة الاستجابة. أول سطر غير مقروء: ${sample}`,
+            wireCutMalformed: (sent, got, bad, sample) => `${bad} من ${sent} سطرًا في القائمة لم يستطع المتصفح قراءتها${got ? ` (${got} وصلت سليمة)` : ''} — القائمة المرسلة من الهاتف تالفة وليست مشكلة شبكة. حدّث تطبيق AirSlice على الهاتف وأعد المحاولة.${sample ? ` أول سطر غير مقروء: ${sample}` : ''}`,
             wireCutMidCut: (sent, got, want) => `مسح الهاتف ${want} عنصرًا وأرسل ${sent}، لكن ${got} فقط وصل — هناك شيء بين الهاتف والمتصفح يحذف وسط الاستجابة (الراوتر أو فحص HTTP من مضاد الفيروسات). يعيد AirSlice المحاولة تلقائيًا.`,
             parentFolder: 'المجلد السابق',
             todayLabel: 'اليوم',
@@ -2103,6 +2103,49 @@
         let sawDone = false;
         let parseErrors = 0;
 
+        // One record per newline. A line that fails JSON.parse is a phone-side
+        // format bug (or middlebox framing glue), never the guest's fault —
+        // count it, remember the first sample, keep the stream alive.
+        const handleRecord = (line) => {
+            let record;
+            try {
+                record = JSON.parse(line);
+            } catch (err) {
+                // A middlebox that re-chunks a streamed body can glue chunk-size
+                // framing onto the JSON lines themselves. Strip any leading
+                // hex-size prefix before giving up on the line.
+                let salvaged = null;
+                const repaired = line.replace(/^[0-9a-fA-F]{1,8}\s*\r?\n?/, '');
+                if (repaired !== line && repaired.trim()) {
+                    try { salvaged = JSON.parse(repaired.trim()); } catch (_) { salvaged = null; }
+                }
+                if (salvaged !== null) {
+                    record = salvaged;
+                } else {
+                    parseErrors++;
+                    // Log enough of the line to diagnose producer bugs from the
+                    // guest's devtools — the defect usually hides past the card's
+                    // 160-char preview.
+                    console.warn('Dropping malformed stream line:', line.slice(0, 500));
+                    if (stats) {
+                        stats.parseErrors = parseErrors;
+                        if (!stats.firstMalformed) stats.firstMalformed = line.slice(0, 160);
+                    }
+                    return;
+                }
+            }
+
+            if (record.header) {
+                sawHeader = true;
+                handlers.onHeader(record);
+            }
+            else if (record.done) {
+                sawDone = true;
+                handlers.onDone(record);
+            }
+            else handlers.onItem(record);
+        };
+
         while (true) {
             const { done, value } = await reader.read();
             if (done) break;
@@ -2113,43 +2156,16 @@
                 const line = buffer.slice(0, newlineIndex).trim();
                 buffer = buffer.slice(newlineIndex + 1);
                 if (!line) continue;
-
-                let record;
-                try {
-                    record = JSON.parse(line);
-                } catch (err) {
-                    // A middlebox that re-chunks a streamed body can glue chunk-size
-                    // framing onto the JSON lines themselves. Strip any leading
-                    // hex-size prefix before giving up on the line.
-                    let salvaged = null;
-                    const repaired = line.replace(/^[0-9a-fA-F]{1,8}\s*\r?\n?/, '');
-                    if (repaired !== line && repaired.trim()) {
-                        try { salvaged = JSON.parse(repaired.trim()); } catch (_) { salvaged = null; }
-                    }
-                    if (salvaged !== null) {
-                        record = salvaged;
-                    } else {
-                        parseErrors++;
-                        console.warn('Dropping malformed stream line:', line.slice(0, 120));
-                        if (stats && !stats.firstMalformed) {
-                            stats.parseErrors = parseErrors;
-                            stats.firstMalformed = line.slice(0, 160);
-                        }
-                        continue;
-                    }
-                }
-
-                if (record.header) {
-                    sawHeader = true;
-                    handlers.onHeader(record);
-                }
-                else if (record.done) {
-                    sawDone = true;
-                    handlers.onDone(record);
-                }
-                else handlers.onItem(record);
+                handleRecord(line);
             }
         }
+
+        // Flush the decoder and parse what the body ended with — a record
+        // without a trailing newline (a stripped terminator, a close-delimited
+        // body cut short of one byte) must not silently vanish.
+        buffer += decoder.decode();
+        const tailLine = buffer.trim();
+        if (tailLine) handleRecord(tailLine);
 
         if (stats) {
             stats.parseErrors = parseErrors;

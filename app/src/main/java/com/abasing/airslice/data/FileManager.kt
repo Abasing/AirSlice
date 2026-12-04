@@ -441,7 +441,7 @@ class FileManager @Inject constructor(
         sb.append("\"formattedDate\":\"").append(escapeJson(item.formattedDate)).append("\",")
         sb.append("\"lastAccessedMillis\":").append(item.lastAccessedMillis).append(",")
         sb.append("\"formattedAccessDate\":\"").append(escapeJson(item.formattedAccessDate)).append("\",")
-        sb.append("\"mimeType\":\"").append(escapeJson(item.mimeType)).append(",")
+        sb.append("\"mimeType\":\"").append(escapeJson(item.mimeType)).append("\",")
         sb.append("\"isMediaImage\":").append(item.isMediaImage).append(",")
         sb.append("\"isMediaVideo\":").append(item.isMediaVideo)
         if (dirPath != null) {

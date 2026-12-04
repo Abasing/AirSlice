@@ -70,7 +70,7 @@ jobs:
           NEXT_N=$(( ${LAST_N:-0} + 1 ))
           NEXT="dev-${NEXT_N}"
           VERSION=$(grep -oP 'versionName = "\K[0-9.]+' app/build.gradle.kts)
-          APK_NAME="AirSlice-v${VERSION}-dev.${NEXT_N}-debug.apk"
+          APK_NAME="AirSlice-v${VERSION}-dev.${NEXT_N}-release.apk"
 
           # 2. Which components changed since the previous development build?
           APP_PATHS="app/ gradle/ gradle.properties gradlew settings.gradle.kts build.gradle.kts"
@@ -93,12 +93,17 @@ jobs:
           lc=$(git log -1 --format='%H' -- $APP_PATHS)
           while IFS=$'\t' read -r tag asset_names; do
             [ -n "$tag" ] || continue
-            case "$asset_names" in AirSlice-*-debug.apk) ;; *) continue ;; esac
+            case "$asset_names" in
+              AirSlice-*-debug.apk|AirSlice-*-dev.*-release.apk) ;;
+              *) continue ;;
+            esac
             commit=$(git rev-parse -q --verify "refs/tags/$tag^{commit}" 2>/dev/null) || continue
             git merge-base --is-ancestor "$lc" "$commit" || continue
             mkdir -p reused-android
             if gh release download "$tag" --repo "$REPO" \
-                 --pattern 'AirSlice-*-debug.apk' --dir reused-android --clobber; then
+                 --pattern 'AirSlice-*-debug.apk' \
+                 --pattern 'AirSlice-*-dev.*-release.apk' \
+                 --dir reused-android --clobber; then
               apk_file=$(find reused-android -name '*.apk' | head -1)
               if [ -n "$apk_file" ]; then
                 mv "$apk_file" "reused-android/$APK_NAME"
@@ -145,7 +150,7 @@ jobs:
             CHANGELOG=$(git log --no-merges --format='- %s' HEAD)
           fi
           [ -n "$CHANGELOG" ] || CHANGELOG='- No tracked changes since the previous build.'
-          BODY=$(printf 'Automated development build %s of commit %s.\n\nThis is an unsigned debug APK for testing the latest development state on develop, shipped together with the Windows installer and portable build. Unchanged components are reused from the previous build instead of being rebuilt. Development builds are not stable releases.\n\n### Changelog\n\n%s' "$NEXT" "$GITHUB_SHA" "$CHANGELOG")
+          BODY=$(printf 'Automated development build %s of commit %s.\n\nThis is a minified release APK (R8-shrunk, signed) for testing the latest development state on develop, shipped together with the Windows installer and portable build. It installs as the same app identity as stable releases, so it updates the installed app in place. Unchanged components are reused from the previous build instead of being rebuilt. Development builds are not stable releases.\n\n### Changelog\n\n%s' "$NEXT" "$GITHUB_SHA" "$CHANGELOG")
 
           {
             echo "next=$NEXT"
@@ -190,7 +195,7 @@ jobs:
       generate_notes: 'false'
       build_android: ${{ needs.plan.outputs.build_android }}
       build_windows: ${{ needs.plan.outputs.build_windows }}
-      apk_task: assembleDebug
+      apk_task: assembleRelease
       apk_name: ${{ needs.plan.outputs.apk_name }}
       run_tests: 'true'
     secrets: inherit
