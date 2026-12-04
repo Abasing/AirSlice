@@ -2,8 +2,6 @@
 
 Stream the videos and files on your phone to any browser on the same network. No internet needed, nothing to install on the other side — open the link and watch.
 
-This is a fork of [EngAnasMuhammad/AirSlice](https://github.com/EngAnasMuhammad/AirSlice) (MIT), rebuilt into a proper local media streaming app.
-
 ## What it does
 
 - Your phone hosts the files. Guests open the URL in a browser on a laptop, tablet, or another phone.
@@ -41,5 +39,6 @@ Guests on Windows can skip the browser entirely. `AirSlice.exe` is a native Rust
 Pushes to `develop` run the unit tests and publish a debug APK automatically.
 
 ## License
+This is a fork of [EngAnasMuhammad/AirSlice](https://github.com/EngAnasMuhammad/AirSlice) (MIT), rebuilt into a proper local media streaming app.
 
-MIT, same as the original project.
+MIT, same as the original project. 
