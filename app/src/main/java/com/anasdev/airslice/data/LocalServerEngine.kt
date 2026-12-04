@@ -33,8 +33,6 @@ import java.util.zip.GZIPOutputStream
 import javax.inject.Inject
 import javax.inject.Singleton
 import com.anasdev.airslice.domain.model.AppLanguage
-import com.anasdev.airslice.domain.model.ClipboardItem
-import com.anasdev.airslice.domain.model.ClipboardMode
 import com.anasdev.airslice.domain.repository.SettingsRepository
 import kotlinx.coroutines.flow.first
 
@@ -48,12 +46,11 @@ class LocalServerEngine @Inject constructor(
     private val networkInfoProvider: NetworkInfoProvider,
     private val connectionApprovalManager: ConnectionApprovalManager,
     private val connectedSessionManager: ConnectedSessionManager,
+    private val uploadApprovalManager: UploadApprovalManager,
     private val serverDispatchers: ServerDispatchers,
     private val directBufferPool: DirectBufferPool,
     private val fileAccessTracker: FileAccessTracker,
     private val settingsRepository: SettingsRepository,
-    private val clipboardSessionStore: ClipboardSessionStore,
-    private val clipboardRateLimiter: ClipboardRateLimiter,
     private val hotspotClientTracker: HotspotClientTracker,
     private val mp4TrackAnalyzer: Mp4TrackAnalyzer
 ) {
@@ -91,7 +88,6 @@ class LocalServerEngine @Inject constructor(
         connectedSessionManager = connectedSessionManager,
         connectionApprovalManager = connectionApprovalManager,
         hotspotClientTracker = hotspotClientTracker,
-        clipboardRateLimiter = clipboardRateLimiter,
         activeClientSockets = activeClientSockets
     )
 
@@ -289,7 +285,15 @@ class LocalServerEngine @Inject constructor(
                     }
                     val isRtl = (langTag == "ar")
 
-                    val json = "{\"connectionMode\":\"$modeName\",\"deviceName\":\"$modelName\",\"requirePin\":$reqPin,\"authenticated\":true,\"language\":\"$langTag\",\"isRtl\":$isRtl}"
+                    // Per-device send state, polled by the guest every few seconds so
+                    // the host's "May send files" switch shows up live in the browser.
+                    val normalizedIp = clientIp.trim().removePrefix("::ffff:")
+                    val acceptIncoming = runCatching { settingsRepository.getAcceptIncomingFiles().first() }.getOrDefault(false)
+                    val allowedSenders = runCatching { settingsRepository.getAllowedSenderIps().first() }.getOrDefault(emptySet())
+                    val uploadTrusted = acceptIncoming && normalizedIp in allowedSenders
+                    val uploadAllowed = acceptIncoming && (allowedSenders.isEmpty() || uploadTrusted)
+
+                    val json = "{\"connectionMode\":\"$modeName\",\"deviceName\":\"$modelName\",\"requirePin\":$reqPin,\"authenticated\":true,\"language\":\"$langTag\",\"isRtl\":$isRtl,\"uploadAllowed\":$uploadAllowed,\"uploadTrusted\":$uploadTrusted}"
                     sendJsonResponse(outputStream, json, acceptEncoding = acceptEncoding)
                     return
                 }
@@ -358,7 +362,17 @@ class LocalServerEngine @Inject constructor(
                     securityManager.isCookieAuthenticated(cookieHeader) &&
                     connectedSessionManager.isSessionValid(extractedToken, clientIp)
 
-            if (isAuthenticated) {
+            // Session registration only happens for REAL guest traffic: a valid
+            // session cookie, or the initial page load / server-info probe when
+            // the PIN is disabled (guest has no cookie yet at that point). Random
+            // LAN noise — SSDP/WS-Discovery/port scans against the open port —
+            // never completes a handshake and must not appear as phantom
+            // "rapidly connecting devices" in the host UI.
+            val hasValidCookie = extractedToken != null && securityManager.isCookieAuthenticated(cookieHeader)
+            val isPinlessBootTraffic = !isPinRequired &&
+                (rawPath == "/" || rawPath == "/index.html" || rawPath == "/api/server-info" ||
+                 rawPath == "/auth/check-approval")
+            if (isAuthenticated && (hasValidCookie || isPinlessBootTraffic)) {
                 val activeToken = if (!extractedToken.isNullOrBlank()) extractedToken else securityManager.sessionToken
                 connectedSessionManager.registerSession(activeToken, clientIp, userAgent)
             }
@@ -402,10 +416,18 @@ class LocalServerEngine @Inject constructor(
 
                     sendNdjsonStreamHeader(outputStream)
                     writeNdjsonLine(outputStream, fileManager.directoryHeaderJson(directoryContent))
+                    var sentItems = 0
                     for (item in directoryContent.items) {
-                        writeNdjsonLine(outputStream, fileManager.itemToJson(item))
+                        try {
+                            writeNdjsonLine(outputStream, fileManager.itemToJson(item))
+                            sentItems++
+                        } catch (e: Exception) {
+                            Log.w("HTTP_TRACE", "[/api/files ITEM DROPPED] '${item.name}': ${e.message}")
+                        }
                     }
-                    writeNdjsonLine(outputStream, "{\"done\":true,\"totalItems\":${directoryContent.totalItems}}")
+                    writeNdjsonLine(outputStream, "{\"done\":true,\"totalItems\":${directoryContent.totalItems},\"sentItems\":$sentItems}")
+                    Log.i("HTTP_TRACE", "[/api/files SENT] computed=${directoryContent.totalItems} sent=$sentItems")
+                    finishNdjsonStream(outputStream)
                 }
 
                 // Recursive progressive search: one match per NDJSON line as the scan runs.
@@ -446,6 +468,7 @@ class LocalServerEngine @Inject constructor(
                         outputStream,
                         "{\"done\":true,\"scannedDirs\":${summary.scannedDirectories},\"matched\":$streamedMatches}"
                     )
+                    finishNdjsonStream(outputStream)
                 }
 
                 "/api/thumbnail" -> withContext(serverDispatchers.thumbnailDispatcher) {
@@ -619,9 +642,81 @@ class LocalServerEngine @Inject constructor(
                     }
                 }
 
-                // Chunked Streaming File Upload
+                // Guest -> host file transfer: two-step, host-approved. The guest
+                // first asks (/api/upload-request), the host sees a live
+                // notification and approves or denies, and only then may the
+                // actual bytes flow (/api/upload?requestId=...). A bare upload
+                // without an approved request is rejected — a guest can never
+                // just drop a file on the host.
+                "/api/upload-request" -> withContext(serverDispatchers.fastUiDispatcher) {
+                    if (!method.equals("POST", ignoreCase = true)) {
+                        sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"POST required\"}", 405, "Method Not Allowed", acceptEncoding)
+                        return@withContext
+                    }
+                    val acceptIncoming = try {
+                        settingsRepository.getAcceptIncomingFiles().first()
+                    } catch (_: Exception) { false }
+                    if (!acceptIncoming) {
+                        sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"The host is not accepting files\"}", 403, "Forbidden", acceptEncoding)
+                        return@withContext
+                    }
+                    val allowedSenders = try {
+                        settingsRepository.getAllowedSenderIps().first()
+                    } catch (_: Exception) { emptySet() }
+                    val normalizedIp = clientIp.trim().removePrefix("::ffff:")
+                    if (allowedSenders.isNotEmpty() && normalizedIp !in allowedSenders) {
+                        // Host hand-picked who may send: anyone else is denied outright.
+                        sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"The host did not allow this device to send files\"}", 403, "Forbidden", acceptEncoding)
+                        return@withContext
+                    }
+                    val fileName = queryParams["filename"]?.takeIf { it.isNotBlank() } ?: "upload"
+                    val sizeBytes = queryParams["size"]?.toLongOrNull() ?: contentLength
+                    val request = uploadApprovalManager.createRequest(clientIp, fileName, sizeBytes)
+                    // A host hand-picked sender bypasses the per-file approval tap:
+                    // the request is created and approved in one step so the guest's
+                    // transfer starts immediately, while everyone else still waits
+                    // for the live host notification.
+                    if (normalizedIp in allowedSenders) {
+                        uploadApprovalManager.approve(request.requestId)
+                    }
+                    connectedSessionManager.updateClientActivity(
+                        clientIp,
+                        ClientActivityType.UPLOADING,
+                        fileName
+                    )
+                    Log.i("HTTP_TRACE", "[UPLOAD REQUEST] '$fileName' ($sizeBytes bytes) from $clientIp -> requestId ${request.requestId}")
+                    sendJsonResponse(
+                        outputStream,
+                        "{\"success\":true,\"requestId\":\"${request.requestId}\"}",
+                        acceptEncoding = acceptEncoding
+                    )
+                }
+
+                "/api/upload-status" -> withContext(serverDispatchers.fastUiDispatcher) {
+                    val requestId = queryParams["requestId"] ?: ""
+                    val status = uploadApprovalManager.statusOf(requestId)
+                    sendJsonResponse(
+                        outputStream,
+                        "{\"status\":\"${status.name}\"}",
+                        acceptEncoding = acceptEncoding
+                    )
+                }
+
+                // Chunked Streaming File Upload — only with a host-approved request
                 "/api/upload" -> withContext(serverDispatchers.heavyTransferDispatcher) {
                     if (method.equals("POST", ignoreCase = true)) {
+                        val requestId = queryParams["requestId"] ?: ""
+                        val approved = try {
+                            uploadApprovalManager.consumeIfApproved(requestId, clientIp)
+                        } catch (_: Exception) { false }
+                        if (!approved) {
+                            sendJsonResponse(
+                                outputStream,
+                                "{\"success\":false,\"error\":\"Upload was not approved by the host\"}",
+                                403, "Forbidden", acceptEncoding
+                            )
+                            return@withContext
+                        }
                         val targetDir = queryParams["dir"]
                         val fileName = queryParams["filename"] ?: "uploaded_file"
                         connectedSessionManager.updateClientActivity(
@@ -633,43 +728,8 @@ class LocalServerEngine @Inject constructor(
                     }
                 }
 
-                // Shared Clipboard Manager Endpoints
-                "/api/clipboard/status" -> withContext(serverDispatchers.fastUiDispatcher) {
-                    val currentMode = when (clipboardSessionStore.mode.value) {
-                        ClipboardMode.OFF -> "OFF"
-                        ClipboardMode.RECEIVE_ONLY -> "RECEIVE_ONLY"
-                        ClipboardMode.TWO_WAY -> "TWO_WAY"
-                    }
-                    val latestId = clipboardSessionStore.getLatestId()
-                    val json = "{\"mode\":\"$currentMode\",\"latestId\":$latestId}"
-                    sendJsonResponse(outputStream, json, acceptEncoding = acceptEncoding)
-                }
-
-                "/api/clipboard" -> withContext(serverDispatchers.fastUiDispatcher) {
-                    handleClipboardEndpoint(
-                        method = method,
-                        inputStream = inputStream,
-                        outputStream = outputStream,
-                        contentLength = contentLength,
-                        queryParams = queryParams,
-                        acceptEncoding = acceptEncoding,
-                        clientIp = clientIp
-                    )
-                }
-
                 else -> {
-                    if (rawPath.startsWith("/api/clipboard/")) {
-                        withContext(serverDispatchers.fastUiDispatcher) {
-                            handleClipboardItemDelete(
-                                method = method,
-                                rawPath = rawPath,
-                                outputStream = outputStream,
-                                acceptEncoding = acceptEncoding
-                            )
-                        }
-                    } else {
-                        send404Response(outputStream, "Endpoint not found")
-                    }
+                    send404Response(outputStream, "Endpoint not found")
                 }
             }
 
@@ -693,13 +753,19 @@ class LocalServerEngine @Inject constructor(
     private data class BodyPatch(val offset: Long, val bytes: ByteArray)
 
     /**
-     * NDJSON stream preamble: chunked-style live body with no Content-Length, so the
-     * guest browser can parse lines the moment they arrive.
+     * NDJSON stream preamble: proper RFC 7230 chunked transfer encoding, so the
+     * guest browser (and any middlebox on the path) always sees a self-describing
+     * body length. The previous framing relied on connection close to delimit the
+     * body — legal, but exactly the shape HTTP-inspecting antivirus proxies and
+     * some home routers silently truncate after the first flushed segment, which
+     * stranded guests on a header-only listing. Chunked keeps the progressive
+     * per-line writes AND removes the ambiguity.
      */
     private fun sendNdjsonStreamHeader(outputStream: OutputStream) {
         val sb = StringBuilder()
         sb.append("HTTP/1.1 200 OK\r\n")
         sb.append("Content-Type: application/x-ndjson; charset=UTF-8\r\n")
+        sb.append("Transfer-Encoding: chunked\r\n")
         sb.append("Cache-Control: no-cache, no-store, must-revalidate, max-age=0\r\n")
         sb.append("Pragma: no-cache\r\n")
         sb.append("Expires: 0\r\n")
@@ -710,9 +776,19 @@ class LocalServerEngine @Inject constructor(
         outputStream.flush()
     }
 
-    /** Writes one newline-delimited JSON record and pushes it to the client immediately. */
+    /** Writes one NDJSON record as a properly framed HTTP chunk and pushes it out. */
     private fun writeNdjsonLine(outputStream: OutputStream, line: String) {
-        outputStream.write((line + "\n").toByteArray(Charsets.UTF_8))
+        val payload = (line + "\n").toByteArray(Charsets.UTF_8)
+        val chunkHead = Integer.toHexString(payload.size) + "\r\n"
+        outputStream.write(chunkHead.toByteArray(Charsets.US_ASCII))
+        outputStream.write(payload)
+        outputStream.write("\r\n".toByteArray(Charsets.US_ASCII))
+        outputStream.flush()
+    }
+
+    /** Terminates a chunked NDJSON body. */
+    private fun finishNdjsonStream(outputStream: OutputStream) {
+        outputStream.write("0\r\n\r\n".toByteArray(Charsets.US_ASCII))
         outputStream.flush()
     }
 
@@ -1404,12 +1480,11 @@ class LocalServerEngine @Inject constructor(
 
         _serverStatus.value = ServerStatus.STOPPING
 
-        // 1. Wipe all active session tokens, PINs, and clipboard state
+        // 1. Wipe all active session tokens and PINs
         securityManager.clearSessions()
         connectionApprovalManager.clearPendingRequest()
         connectedSessionManager.clearAllSessions()
-        clipboardSessionStore.reset()
-        clipboardRateLimiter.reset()
+        uploadApprovalManager.clearAll()
         hotspotClientTracker.reset()
 
         try {
@@ -1447,152 +1522,6 @@ class LocalServerEngine @Inject constructor(
 
     fun hasConnectedHotspotClient(hotspotIp: String?, hotspotInterfaceName: String?): Boolean {
         return hotspotClientTracker.hasConnectedHotspotClient(hotspotIp, hotspotInterfaceName)
-    }
-
-    private fun handleClipboardEndpoint(
-        method: String,
-        inputStream: InputStream,
-        outputStream: OutputStream,
-        contentLength: Long,
-        queryParams: Map<String, String>,
-        acceptEncoding: String?,
-        clientIp: String?
-    ) {
-        val currentMode = clipboardSessionStore.mode.value
-
-        when {
-            method.equals("GET", ignoreCase = true) -> {
-                if (currentMode == ClipboardMode.OFF) {
-                    val jsonError = "{\"success\":false,\"error\":\"Clipboard sharing is OFF on the host device\"}"
-                    sendJsonResponse(outputStream, jsonError, 403, "Forbidden", acceptEncoding)
-                    return
-                }
-
-                val sinceId = queryParams["since"]?.toLongOrNull()
-                val items = clipboardSessionStore.getItems(sinceId)
-                val json = formatClipboardItemsJson(items)
-                sendJsonResponse(outputStream, json, acceptEncoding = acceptEncoding)
-            }
-
-            method.equals("POST", ignoreCase = true) -> {
-                if (currentMode == ClipboardMode.OFF) {
-                    val jsonError = "{\"success\":false,\"error\":\"Clipboard sharing is OFF on the host device\"}"
-                    sendJsonResponse(outputStream, jsonError, 403, "Forbidden", acceptEncoding)
-                    return
-                }
-
-                // Length Required check
-                if (contentLength <= 0) {
-                    val jsonError = "{\"success\":false,\"error\":\"Length Required\"}"
-                    sendJsonResponse(outputStream, jsonError, 411, "Length Required", acceptEncoding)
-                    return
-                }
-
-                // Rate limiting (12 req / 10s per client)
-                val ipKey = clientIp ?: "unknown"
-                if (!clipboardRateLimiter.isAllowed(ipKey)) {
-                    val jsonError = "{\"success\":false,\"error\":\"Too Many Requests\"}"
-                    sendJsonResponse(outputStream, jsonError, 429, "Too Many Requests", acceptEncoding)
-                    return
-                }
-
-                // Hard byte cap to prevent OOM
-                if (contentLength > ClipboardSessionStore.MAX_ITEM_BYTES + 1024L) {
-                    val jsonError = "{\"success\":false,\"error\":\"Payload exceeds 64 KB limit\"}"
-                    sendJsonResponse(outputStream, jsonError, 413, "Payload Too Large", acceptEncoding)
-                    return
-                }
-
-                val bodyBytes = readExactBytes(inputStream, contentLength.toInt())
-                val bodyText = String(bodyBytes, Charsets.UTF_8)
-                val text = extractJsonField(bodyText, "text")
-
-                if (text.isNullOrBlank()) {
-                    val jsonError = "{\"success\":false,\"error\":\"Missing or blank 'text' in JSON body\"}"
-                    sendJsonResponse(outputStream, jsonError, 400, "Bad Request", acceptEncoding)
-                    return
-                }
-
-                if (text.toByteArray(Charsets.UTF_8).size > ClipboardSessionStore.MAX_ITEM_BYTES) {
-                    val jsonError = "{\"success\":false,\"error\":\"Text exceeds 64 KB limit\"}"
-                    sendJsonResponse(outputStream, jsonError, 413, "Payload Too Large", acceptEncoding)
-                    return
-                }
-
-                val createdItem = clipboardSessionStore.addItem(text, ClipboardSessionStore.SOURCE_WEB)
-                if (createdItem != null) {
-                    val json = "{\"success\":true,\"item\":${formatSingleClipboardItemJson(createdItem)}}"
-                    sendJsonResponse(outputStream, json, 201, "Created", acceptEncoding)
-                } else {
-                    val jsonError = "{\"success\":false,\"error\":\"Failed to store clipboard item\"}"
-                    sendJsonResponse(outputStream, jsonError, 400, "Bad Request", acceptEncoding)
-                }
-            }
-
-            method.equals("DELETE", ignoreCase = true) -> {
-                if (currentMode == ClipboardMode.OFF) {
-                    val jsonError = "{\"success\":false,\"error\":\"Clipboard sharing is OFF on the host device\"}"
-                    sendJsonResponse(outputStream, jsonError, 403, "Forbidden", acceptEncoding)
-                    return
-                }
-                clipboardSessionStore.clearFromWeb()
-                val jsonSuccess = "{\"success\":true,\"message\":\"Clipboard history cleared\"}"
-                sendJsonResponse(outputStream, jsonSuccess, acceptEncoding = acceptEncoding)
-            }
-
-            else -> {
-                sendJsonResponse(outputStream, "{\"error\":\"Method Not Allowed\"}", 405, "Method Not Allowed", acceptEncoding)
-            }
-        }
-    }
-
-    private fun handleClipboardItemDelete(
-        method: String,
-        rawPath: String,
-        outputStream: OutputStream,
-        acceptEncoding: String?
-    ) {
-        val currentMode = clipboardSessionStore.mode.value
-        if (currentMode == ClipboardMode.OFF) {
-            val jsonError = "{\"success\":false,\"error\":\"Clipboard sharing is OFF on the host device\"}"
-            sendJsonResponse(outputStream, jsonError, 403, "Forbidden", acceptEncoding)
-            return
-        }
-
-        if (method.equals("DELETE", ignoreCase = true)) {
-            val idStr = rawPath.substringAfter("/api/clipboard/").trim()
-            val id = idStr.toLongOrNull()
-            if (id == null) {
-                sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Invalid clipboard item ID\"}", 400, "Bad Request", acceptEncoding)
-                return
-            }
-
-            val removed = clipboardSessionStore.removeItem(id)
-            if (removed) {
-                sendJsonResponse(outputStream, "{\"success\":true,\"message\":\"Item removed\"}", acceptEncoding = acceptEncoding)
-            } else {
-                sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Item not found\"}", 404, "Not Found", acceptEncoding)
-            }
-        } else {
-            sendJsonResponse(outputStream, "{\"error\":\"Method Not Allowed\"}", 405, "Method Not Allowed", acceptEncoding)
-        }
-    }
-
-    private fun formatClipboardItemsJson(items: List<ClipboardItem>): String {
-        val sb = StringBuilder()
-        sb.append("{\"items\":[")
-        for (i in items.indices) {
-            sb.append(formatSingleClipboardItemJson(items[i]))
-            if (i < items.size - 1) {
-                sb.append(",")
-            }
-        }
-        sb.append("]}")
-        return sb.toString()
-    }
-
-    private fun formatSingleClipboardItemJson(item: ClipboardItem): String {
-        return "{\"id\":${item.id},\"text\":\"${escapeJson(item.text)}\",\"source\":\"${item.source}\",\"timestamp\":${item.timestamp}}"
     }
 
     fun escapeJson(str: String): String {

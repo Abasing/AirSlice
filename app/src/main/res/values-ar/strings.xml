@@ -1,6 +1,9 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="notification_permission_required">يلزم الحصول على إذن الإشعارات لتشغيل خدمة الخادم في الخلفية.</string>
     <string name="storage_permission_required">يلزم الحصول على إذن الوصول إلى جميع الملفات لمشاركة الملفات المحلية.</string>
+    <string name="storage_scan_unhealthy_title">إذن التخزين لا يسري مفعوله</string>
+    <string name="storage_scan_unhealthy_body">الوصول إلى جميع الملفات مفعّل، لكن أندرويد ما زال يرفض مسح المجلدات في هذه الجلسة — سيشاهد الضيوف مجلدات فارغة. أوقف الخادم ثم شغّله من جديد (وإذا استمرت المشكلة أعد تشغيل الهاتف مرة واحدة).</string>
+    <string name="restart_server_action">إعادة تشغيل الخادم</string>
     <string name="connect_wifi_or_hotspot_prompt">يرجى الاتصال بشبكة Wi-Fi أو تشغيل نقطة الاتصال المحمولة لبدء تشغيل الخادم.</string>
     <string name="copied_toast_format">تم نسخ %1$s إلى الحافظة!</string>
     <string name="server_url_label">رابط الخادم</string>
@@ -12,6 +15,13 @@
     <string name="connection_request_message">يرغب %1$s (%2$s) في الوصول إلى ملفاتك.</string>
     <string name="approve_one_tap">موافقة (بضغطة واحدة)</string>
     <string name="deny">رفض</string>
+    <!-- Incoming file approval (host must accept guest uploads) -->
+    <string name="incoming_file_title">ملف وارد</string>
+    <string name="incoming_file_message">الملف "%1$s" من %2$s يريد الحفظ في هاتفك. هل تقبل هذا الملف؟</string>
+    <string name="accept_file">قبول الملف</string>
+    <!-- Per-device send permission -->
+    <string name="may_send_files">يمكنه إرسال ملفات</string>
+    <string name="cannot_send_files">لا يمكنه إرسال ملفات</string>
     <string name="network_server_status_title">حالة الشبكة والخادم</string>
     <string name="active_interface_endpoint_label">الواجهة الفعالة ونقطة الاتصال</string>
     <string name="offline">غير متصل</string>
@@ -24,10 +34,6 @@
     <string name="topology_offline_route">لا توجد واجهة شبكة نشطة</string>
     <string name="guidance_wifi_tip">تلميح: لنقل مباشر وسريع دون ازدحام شبكة الراوتر، يمكنك تفعيل نقطة اتصال الهاتف (يفضل تردد 5 جيجاهرتز).</string>
     <string name="close">إغلاق</string>
-    <string name="exit_dialog_title">الخادم قيد التشغيل</string>
-    <string name="exit_dialog_message">خادم الملفات المحلي نشط حالياً. هل ترغب في إبقائه يعمل في الخلفية لمواصلة نقل الملفات، أم إيقاف الخادم والخروج؟</string>
-    <string name="run_in_background">تشغيل في الخلفية</string>
-    <string name="stop_and_exit">إيقاف والخروج</string>
     <string name="open_hotspot_settings">فتح إعدادات نقطة الاتصال</string>
     <string name="hotspot_turbo_mode_active">وضع نقطة الاتصال السريع نشط</string>
     <string name="wifi_router_mode">وضع راوتر Wi-Fi</string>
@@ -81,6 +87,8 @@
 
     <string name="require_pin_title">طلب رمز PIN عند الاتصال</string>
     <string name="require_pin_desc">طلب رمز PIN مكون من 4 أرقام للدخول عبر المتصفح</string>
+    <string name="accept_incoming_title">قبول الملفات من الزوار</string>
+    <string name="accept_incoming_desc">يجب على الزائر أن يطلب، وأن توافق على كل ملف وارد قبل حفظه</string>
     <string name="show_hidden_title">إظهار الملفات المخفية</string>
     <string name="show_hidden_desc">إظهار الملفات والمجلدات التي تبدأ بـ \".\"</string>
     <string name="shared_folders_title">المجلدات المشتركة</string>
@@ -95,7 +103,6 @@
     <string name="keep_screen_on_title">إبقاء الشاشة قيد التشغيل</string>
     <string name="keep_screen_on_desc">منع الشاشة من الإيقاف أثناء تشغيل الخادم</string>
 
-    <string name="developer_title">نسخة معدلة من</string>
     <string name="github_title">المستودع الرسمي (GitHub)</string>
 
     <string name="theme_dialog_title">اختر مظهر التطبيق</string>
@@ -115,38 +122,6 @@
     <string name="back">رجوع</string>
     <string name="app_features">نقل لاسلكي سريع و مباشر • يعمل دون اتصال بالإنترنت</string>
 
-    <!-- Shared Clipboard Manager -->
-    <string name="clipboard_section_title">الحافظة المشتركة</string>
-    <string name="clipboard_mode_off">إيقاف</string>
-    <string name="clipboard_mode_receive">استلام</string>
-    <string name="clipboard_mode_twoway">اتجاهان</string>
-    <string name="clipboard_desc_off">مشاركة الحافظة معطلة</string>
-    <string name="clipboard_desc_receive">من الويب إلى الهاتف فقط (المتصفح لا يمكنه قراءة حافظة هاتفك)</string>
-    <string name="clipboard_desc_twoway">مزامنة كاملة بين الهاتف والمتصفح</string>
-    <string name="clipboard_send_phone_action">إرسال حافظة الهاتف</string>
-    <string name="clipboard_custom_input_hint">اكتب نصاً لمشاركته مع المتصفح…</string>
-    <string name="clipboard_send_text_button">إرسال</string>
-    <string name="clipboard_clear_action">مسح</string>
-    <string name="clipboard_privacy_note">محفوظة في الذاكرة العشوائية (RAM) فقط — تُمسح عند إيقاف الخادم</string>
-    <string name="clipboard_empty_history">لا توجد عناصر في الحافظة لهذه الجلسة</string>
-    <string name="clipboard_source_phone">الهاتف</string>
-    <string name="clipboard_source_web">المتصفح</string>
-    <string name="clipboard_copied_toast">تم النسخ إلى الحافظة</string>
-    <string name="clipboard_web_received_title">تم استلام نص جديد من الويب</string>
-    <string name="clipboard_copy_action">نسخ</string>
-    <string name="clipboard_channel_name">حافظة AirSlice</string>
-    <string name="clipboard_channel_desc">إشعارات استلام النصوص من المتصفح</string>
-    <string name="clipboard_sent_to_web">تم الإرسال إلى متصفح AirSlice</string>
-    <string name="clipboard_skipped_sensitive">تم تخطي محتوى حساس من الحافظة</string>
-    <string name="clipboard_empty">الحافظة فارغة</string>
-    <string name="clipboard_too_large">النص يتجاوز الحد الأقصى (64 كيلوبايت)</string>
-    <string name="clipboard_sharing_disabled">مشاركة الحافظة متوقفة</string>
-    <string name="clipboard_already_synced">المحتوى متزامن بالفعل</string>
-    <string name="clipboard_notification_send_action">إرسال الحافظة</string>
-    <string name="clipboard_share_sheet_received">تم استلام نص للمشاركة مع AirSlice</string>
-    <string name="clipboard_share_enable_prompt">مشاركة الحافظة معطلة حالياً. هل ترغب في تفعيل المزامنة بالإتجاهين للإرسال؟</string>
-    <string name="clipboard_share_server_stopped">يرجى تشغيل الخادم أولاً للمشاركة مع الأجهزة المتصلة</string>
-    <string name="clipboard_enable_and_send">تفعيل وإرسال</string>
     <string name="standby">في الانتظار</string>
     <string name="start_broadcast">بدء البث</string>
     <string name="broadcast_subtitle">بث الوسائط من هاتفك إلى أي متصفح عبر اتصالك المحلي.</string>
@@ -172,4 +147,5 @@
     <string name="guest_empty_folder">هذا المجلد فارغ</string>
     <string name="guest_listing_error">تعذر تحميل محتويات المجلد</string>
     <string name="guest_retry">إعادة المحاولة</string>
+    <string name="server_still_running_toast">يعمل خادم إرسال الملفات في الخلفية — أوقفه من الإشعار</string>
 </resources>

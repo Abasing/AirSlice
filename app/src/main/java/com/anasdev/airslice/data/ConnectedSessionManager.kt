@@ -30,6 +30,20 @@ class ConnectedSessionManager @Inject constructor() {
         val now = System.currentTimeMillis()
 
         val existing = sessionsMap[normalizedIp]
+        // Emit-dedupe: heartbeats, thumbnails and streams re-register the SAME
+        // client every few seconds. Activity-only changes are written to the map
+        // SILENTLY — the connected list re-renders on its own one-second ticker,
+        // so emitting here recomposed the host UI on every single request and
+        // made the device list look like connection churn.
+        if (existing != null &&
+            existing.sessionId == token &&
+            existing.deviceAndBrowser == summary
+        ) {
+            if (now - existing.lastActiveMillis > 500L) {
+                sessionsMap[normalizedIp] = existing.copy(lastActiveMillis = now)
+            }
+            return
+        }
         val updatedClient = if (existing == null) {
             ConnectedClient(
                 sessionId = token,
@@ -41,6 +55,7 @@ class ConnectedSessionManager @Inject constructor() {
         } else {
             existing.copy(
                 sessionId = token,
+                deviceAndBrowser = summary,
                 lastActiveMillis = now
             )
         }
@@ -51,9 +66,14 @@ class ConnectedSessionManager @Inject constructor() {
     fun isSessionValid(token: String, clientIp: String): Boolean {
         val normalizedIp = normalizeIp(clientIp)
         val client = sessionsMap[normalizedIp] ?: return false
-        val updated = client.copy(lastActiveMillis = System.currentTimeMillis())
-        sessionsMap[normalizedIp] = updated
-        emitStateFlow()
+        // The cookie token must belong to the session registered for this IP —
+        // a stale token after a handover must not ride on another device's entry.
+        if (client.sessionId != token) return false
+        // Activity refresh stays silent: a StateFlow emission per request made
+        // the host UI churn while guests simply browsed.
+        if (System.currentTimeMillis() - client.lastActiveMillis > 500L) {
+            sessionsMap[normalizedIp] = client.copy(lastActiveMillis = System.currentTimeMillis())
+        }
         return true
     }
 

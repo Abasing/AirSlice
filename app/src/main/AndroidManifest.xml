@@ -43,31 +43,11 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Android Share Sheet: text/plain receiver -->
-            <intent-filter>
-                <action android:name="android.intent.action.SEND" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="text/plain" />
-            </intent-filter>
         </activity>
-
-        <!-- Notification Quick-Action Transparent Trampoline -->
-        <activity
-            android:name=".presentation.ClipboardPushActivity"
-            android:exported="false"
-            android:theme="@style/Theme.AirSlice.Transparent"
-            android:excludeFromRecents="true"
-            android:noHistory="true"
-            android:launchMode="singleInstance" />
 
         <!-- Guest Mode: browse and stream from another AirSlice device on the network -->
         <activity
             android:name=".presentation.ui.screens.GuestActivity"
-            android:exported="false" />
-
-        <!-- Fallback Notification Broadcast Receiver for OEM background copy blocks -->
-        <receiver
-            android:name=".data.ClipboardCopyReceiver"
             android:exported="false" />
 
         <service

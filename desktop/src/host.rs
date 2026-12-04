@@ -53,16 +53,6 @@ struct HostInner {
     config: Mutex<HostConfig>,
     stats: Mutex<HostStats>,
     port: Mutex<u16>,
-    // RAM-only shared clipboard (symmetric with the phone's session store).
-    clipboard: Mutex<Vec<ClipboardItem>>,
-    clipboard_seq: AtomicU64,
-}
-
-pub struct ClipboardItem {
-    pub id: u64,
-    pub text: String,
-    pub source: String,
-    pub timestamp: u64,
 }
 
 #[derive(Clone)]
@@ -109,8 +99,6 @@ impl HostEngine {
                 started_at: Some(Instant::now()),
             }),
             port: Mutex::new(port),
-            clipboard: Mutex::new(Vec::new()),
-            clipboard_seq: AtomicU64::new(1),
         });
 
         // Keep the canonical roots alongside the listener thread via a
@@ -371,81 +359,6 @@ fn handle_connection(
             b"{\"success\":false,\"error\":\"No thumbnail service on PC hosts\"}".to_vec(),
             true,
         ),
-        ("GET", "/api/clipboard/status") => {
-            let body = "{\"mode\":\"TWO_WAY\",\"latestId\":1}".to_string();
-            simple_response(
-                &mut stream,
-                200,
-                "OK",
-                "application/json; charset=utf-8",
-                body.into_bytes(),
-                false,
-            )
-        }
-        ("GET", "/api/clipboard") => {
-            let body = clipboard_json(&inner);
-            simple_response(
-                &mut stream,
-                200,
-                "OK",
-                "application/json; charset=utf-8",
-                body.into_bytes(),
-                false,
-            )
-        }
-        ("POST", "/api/clipboard") => {
-            let text = serde_json::from_slice::<serde_json::Value>(&request.body)
-                .ok()
-                .and_then(|value| value.get("text").and_then(|t| t.as_str()).map(str::to_string));
-            match text {
-                Some(text) if !text.trim().is_empty() && text.len() <= 64 * 1024 => {
-                    let id = inner.clipboard_seq.fetch_add(1, Ordering::SeqCst);
-                    if let Ok(mut items) = inner.clipboard.lock() {
-                        items.push(ClipboardItem {
-                            id,
-                            text,
-                            source: "PC".into(),
-                            timestamp: SystemTime::now()
-                                .duration_since(UNIX_EPOCH)
-                                .map(|d| d.as_millis() as u64)
-                                .unwrap_or(0),
-                        });
-                        if items.len() > 100 {
-                            items.remove(0);
-                        }
-                    }
-                    simple_response(
-                        &mut stream,
-                        201,
-                        "Created",
-                        "application/json; charset=utf-8",
-                        b"{\"success\":true}".to_vec(),
-                        false,
-                    )
-                }
-                _ => simple_response(
-                    &mut stream,
-                    400,
-                    "Bad Request",
-                    "application/json; charset=utf-8",
-                    b"{\"success\":false,\"error\":\"Missing text\"}".to_vec(),
-                    true,
-                ),
-            }
-        }
-        ("DELETE", "/api/clipboard") => {
-            if let Ok(mut items) = inner.clipboard.lock() {
-                items.clear();
-            }
-            simple_response(
-                &mut stream,
-                200,
-                "OK",
-                "application/json; charset=utf-8",
-                b"{\"success\":true}".to_vec(),
-                false,
-            )
-        }
         (_, p) if p.is_empty() || p == "/" || p == "/index.html" => {
             let html = index_html(&config);
             simple_response(
@@ -1224,25 +1137,6 @@ fn percent_decode(value: &str) -> String {
         }
     }
     String::from_utf8_lossy(&out).to_string()
-}
-
-fn clipboard_json(inner: &Arc<HostInner>) -> String {
-    let items = inner.clipboard.lock().map(|items| {
-        let parts: Vec<String> = items
-            .iter()
-            .map(|item| {
-                format!(
-                    "{{\"id\":{},\"text\":\"{}\",\"source\":\"{}\",\"timestamp\":{}}}",
-                    item.id,
-                    json_escape(&item.text),
-                    item.source,
-                    item.timestamp
-                )
-            })
-            .collect();
-        format!("{{\"items\":[{}]}}", parts.join(","))
-    });
-    items.unwrap_or_else(|_| "{\"items\":[]}".to_string())
 }
 
 // ---------------------------------------------------------------------------

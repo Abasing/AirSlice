@@ -9,15 +9,53 @@
             subtitleTrackLabel: 'Subtitle Track',
             audioTrackLabel: 'Audio Track',
             upload: 'Upload',
+            uploadAskingHost: 'Asking the host to accept this file…',
+            uploadHostApproved: 'Host approved — uploading…',
+            uploadDeniedByHost: 'The host declined this file',
+            uploadsBlockedByHost: 'The host is not accepting files — allow this device on the phone first',
+            uploadApprovalTimeout: 'The host did not respond in time',
             downloadFolder: 'Download Folder',
             downloadFolderTooltip: 'Download current folder as a compressed ZIP file',
             searchPlaceholder: 'Filter files in current folder…',
             storageLoading: 'Loading storage…',
             storageFormat: (free, total) => `Free: ${free} / Total: ${total}`,
             storageHome: 'Storage Home',
-            internalStorage: 'Internal Storage',
+            internalStorage: 'Internal',
             permLimitedTitle: 'Phone storage access is limited',
             permLimitedBody: 'Open AirSlice on the phone and allow All Files Access — until then only media files the phone has indexed appear here. This view recovers by itself once access is granted, just tap Refresh.',
+            storageLockedTitle: 'Phone storage is locked',
+            storageLockedBody: 'AirSlice on the phone does not have All Files Access, so no folders can be listed. On the phone: open AirSlice → allow the storage permission (All Files Access) → stop the server and start it again, then refresh this page.',
+            scanBlockedTitle: 'The phone refused the folder scan',
+            scanBlockedBody: 'Storage permission is granted, but Android denied the actual scan (an OEM storage quirk that appears on some devices). On the phone: stop the AirSlice server and start it again, then refresh this page. If it persists, restart the phone once — the permission then binds properly.',
+            emptyListingTitle: 'The phone sent an empty listing',
+            emptyListingBody: 'The phone answered the folder request with zero items. AirSlice keeps rescanning automatically — if files still do not appear, check the phone app: is the server running, and does its own dashboard show files?',
+            diagHost: 'Served by',
+            diagScan: 'Host scan self-check',
+            diagAccess: 'Host storage access',
+            diagShared: 'Host shared folders',
+            diagFolder: 'Requested folder',
+            diagOk: 'healthy',
+            diagBroken: 'broken',
+            diagGranted: 'granted',
+            diagNotGranted: 'NOT granted',
+            diagNone: 'none (whole storage)',
+            diagCount: (n) => `${n} folder${n === 1 ? '' : 's'}`,
+            diagCode: 'Host diagnostic code',
+            probesTitle: 'Shared folder check',
+            probeOk: 'readable',
+            probeStatOnly: 'visible to stat only',
+            probeDenied: 'BLOCKED by the system',
+            probeInvalid: 'invalid path',
+            alreadyPaired: (device) => `Already paired with ${device} — no PIN needed`,
+            pairingClose: 'Close',
+            scopeInvalidTitle: 'Shared folders are gone',
+            scopeInvalidBody: 'The phone is sharing selected folders, but none of them can be read anymore (renamed, moved, or storage was remounted). Open AirSlice on the phone → Settings → Shared folders and re-pick them, then refresh this page.',
+            serverErrorTitle: 'The phone could not open this folder',
+            serverErrorBody: (status, detail) => `The phone answered with an error${detail ? `: ${detail}` : ` (HTTP ${status})`}. This is not a connection problem — tap Retry to try again.`,
+            retryNow: 'Retry',
+            streamTruncated: 'The folder listing was cut off mid-transfer — refreshing automatically…',
+            wireCutTitle: 'The listing was cut off in transfer',
+            wireCutBody: (got, want) => `The phone reports ${want} item${want === 1 ? '' : 's'} but only ${got} arrived over the network — something between the phone and this browser is cutting the response (router or antivirus HTTP scanning). AirSlice keeps retrying automatically.`,
             parentFolder: 'Parent Folder',
             todayLabel: 'Today',
             yesterdayLabel: 'Yesterday',
@@ -86,32 +124,6 @@
             hoursAgo: (h) => `${h}h ago`,
             daysAgo: (d) => `${d}d ago`,
             recently: 'recently',
-            clipboardNavBtn: 'Clipboard',
-            clipboardTitle: 'Shared Clipboard',
-            clipboardOffBadge: 'Off',
-            clipboardReceiveBadge: 'Receive Only',
-            clipboardTwoWayBadge: 'Two-Way',
-            clipboardOffNotice: 'Clipboard sharing is OFF on the phone. Enable Receive Only or Two-Way in AirSlice to use it.',
-            clipboardReceiveNotice: 'Send to Phone Only — phone clipboard history is hidden.',
-            clipboardTwoWayNotice: 'Two-Way Sync Active — sharing both Phone & Web clips.',
-            sendTextToPhone: 'Send Text to Phone',
-            typeToSharePlaceholder: 'Type or paste text to send to phone...',
-            ctrlEnterToSend: 'Press Ctrl+Enter to send',
-            sendToPhoneBtn: 'Send',
-            sessionHistory: 'Session History',
-            noClipboardItems: 'No clipboard items in this session',
-            clearClipboardBtn: 'Clear All',
-            copiedText: 'Copied',
-            copyBtnText: 'Copy',
-            deleteBtnText: '✕',
-            sourcePhone: 'Phone',
-            sourceWeb: 'Web',
-            byteLimitExceeded: 'Text exceeds 64 KB limit',
-            byteLimitWarning: 'Approaching 64 KB limit',
-            tooManyRequests: 'Too many requests. Please wait a few seconds.',
-            clipboardEmptyError: 'Please enter some text to send',
-            clipboardSharingOffError: 'Clipboard sharing is OFF on the phone',
-            clipboardRamNote: 'Kept in RAM only — cleared when the server stops',
             folderLoadFailed: (msg) => `Couldn't load this folder: ${msg}`,
             folderLoadHint: 'Check that the server is still running on the phone and that you are on the same connection, then retry.',
             retryLoad: 'Retry',
@@ -147,15 +159,53 @@
             subtitleTrackLabel: 'مسار الترجمة',
             audioTrackLabel: 'مسار الصوت',
             upload: 'رفع',
+            uploadAskingHost: 'بانتظار موافقة الهاتف على استلام الملف…',
+            uploadHostApproved: 'وافق الهاتف — جارٍ الإرسال…',
+            uploadDeniedByHost: 'رفض الهاتف هذا الملف',
+            uploadsBlockedByHost: 'الهاتف لا يقبل الملفات — اسمح لهذا الجهاز من الهاتف أولًا',
+            uploadApprovalTimeout: 'لم يستجب الهاتف في الوقت المناسب',
             downloadFolder: 'تحميل المجلد',
             downloadFolderTooltip: 'تحميل المجلد الحالي كملف مضغوط ZIP',
             searchPlaceholder: 'ابحث في المجلد الحالي…',
             storageLoading: 'جارٍ تحميل السعة التخزينية…',
             storageFormat: (free, total) => `المتاح: ${free} / الإجمالي: ${total}`,
             storageHome: 'الرئيسية',
-            internalStorage: 'وحدة التخزين الداخلية',
+            internalStorage: 'داخلي',
             permLimitedTitle: 'وصول التخزين محدود',
             permLimitedBody: 'افتح AirSlice على الهاتف واسمح بالوصول إلى جميع الملفات — حتى ذلك الحين تظهر هنا الملفات الوسائطية المفهرسة فقط. تستعيد هذه الشاشة نفسها تلقائيًا بعد منح الإذن، فقط اضغط تحديث.',
+            storageLockedTitle: 'ذاكرة الهاتف مقفلة',
+            storageLockedBody: 'لا يملك تطبيق AirSlice على الهاتف إذن الوصول إلى جميع الملفات، لذلك لا يمكن عرض أي مجلدات. على الهاتف: افتح AirSlice → اسمح بإذن التخزين (الوصول إلى جميع الملفات) → أوقف الخادم وشغّله من جديد، ثم حدّث هذه الصفحة.',
+            scanBlockedTitle: 'رفض الهاتف قراءة المجلدات',
+            scanBlockedBody: 'إذن التخزين ممنوح، لكن أندرويد رفض عملية المسح الفعلية (مشكلة معروفة في بعض هواتف الشركات المصنّعة). على الهاتف: أوقف خادم AirSlice وشغّله من جديد، ثم حدّث هذه الصفحة. إذا استمرت المشكلة أعد تشغيل الهاتف مرة واحدة حتى يثبت الإذن بشكل صحيح.',
+            emptyListingTitle: 'أرسل الهاتف قائمة فارغة',
+            emptyListingBody: 'أجاب الهاتف على طلب المجلد دون أي ملفات. يعيد AirSlice المسح تلقائيًا — إذا لم تظهر الملفات بعد، تحقق من تطبيق الهاتف: هل الخادم يعمل، وهل تظهر الملفات في لوحته؟',
+            diagHost: 'الخادم',
+            diagScan: 'فحص الذاكرة على الهاتف',
+            diagAccess: 'وصول التخزين على الهاتف',
+            diagShared: 'المجلدات المشتركة',
+            diagFolder: 'المجلد المطلوب',
+            diagOk: 'سليم',
+            diagBroken: 'معطّل',
+            diagGranted: 'ممنوح',
+            diagNotGranted: 'غير ممنوح',
+            diagNone: 'لا شيء (الذاكرة كاملة)',
+            diagCount: (n) => `${n} مجلد`,
+            diagCode: 'رمز تشخيص الهاتف',
+            probesTitle: 'فحص المجلدات المشتركة',
+            probeOk: 'قابل للقراءة',
+            probeStatOnly: 'ظاهر بالفحص فقط',
+            probeDenied: 'محجوب من النظام',
+            probeInvalid: 'مسار غير صالح',
+            alreadyPaired: (device) => `مرتبط بالفعل مع ${device} — لا حاجة إلى رمز PIN`,
+            pairingClose: 'إغلاق',
+            scopeInvalidTitle: 'المجلدات المشتركة لم تعد متوفرة',
+            scopeInvalidBody: 'الهاتف يشارك مجلدات محددة، لكن لم يعد بإمكانه قراءة أيٍّ منها (أعيدت تسميتها أو نُقلت أو أعيد تحميل الذاكرة). افتح AirSlice على الهاتف → الإعدادات → المجلدات المشتركة وأعد اختيارها، ثم حدّث هذه الصفحة.',
+            serverErrorTitle: 'لم يتمكن الهاتف من فتح هذا المجلد',
+            serverErrorBody: (status, detail) => `أجاب الهاتف بخطأ${detail ? `: ${detail}` : ` (HTTP ${status})`}. هذه ليست مشكلة اتصال — اضغط إعادة المحاولة للمحاول مجددًا.`,
+            retryNow: 'إعادة المحاولة',
+            streamTruncated: 'انقطع عرض المجلدات أثناء النقل — سيتم التحديث تلقائيًا…',
+            wireCutTitle: 'انقطعت القائمة أثناء النقل',
+            wireCutBody: (got, want) => `يقول الهاتف إن فيه ${want} عنصر لكن وصل ${got} فقط عبر الشبكة — هناك شيء بين الهاتف والمتصفح يقطع الاستجابة (الراوتر أو فحص HTTP من مضاد الفيروسات). يعيد AirSlice المحاولة تلقائيًا.`,
             parentFolder: 'المجلد السابق',
             todayLabel: 'اليوم',
             yesterdayLabel: 'أمس',
@@ -224,32 +274,6 @@
             hoursAgo: (h) => `منذ ${h} ساعة`,
             daysAgo: (d) => `منذ ${d} يوم`,
             recently: 'مؤخراً',
-            clipboardNavBtn: 'الحافظة',
-            clipboardTitle: 'الحافظة المشتركة',
-            clipboardOffBadge: 'معطل',
-            clipboardReceiveBadge: 'استقبال فقط',
-            clipboardTwoWayBadge: 'مزامنة ثنائية',
-            clipboardOffNotice: 'مشاركة الحافظة معطلة على الهاتف. قم بتفعيل "استقبال فقط" أو "مزامنة ثنائية" من التطبيق.',
-            clipboardReceiveNotice: 'إرسال للهاتف فقط — نصوص حافظة الهاتف مخفية.',
-            clipboardTwoWayNotice: 'المزامنة الثنائية نشطة — مشاركة نصوص الهاتف والمتصفح معاً.',
-            sendTextToPhone: 'إرسال نص إلى الهاتف',
-            typeToSharePlaceholder: 'اكتب أو الصق نصاً لإرساله للهاتف...',
-            ctrlEnterToSend: 'اضغط Ctrl+Enter للإرسال',
-            sendToPhoneBtn: 'إرسال',
-            sessionHistory: 'سجل الحافظة',
-            noClipboardItems: 'لا توجد عناصر في حافظة هذه الجلسة',
-            clearClipboardBtn: 'مسح الكل',
-            copiedText: 'تم النسخ',
-            copyBtnText: 'نسخ',
-            deleteBtnText: '✕',
-            sourcePhone: 'الهاتف',
-            sourceWeb: 'المتصفح',
-            byteLimitExceeded: 'حجم النص يتجاوز حد 64 كيلوبايت',
-            byteLimitWarning: 'تقترب من الحد الأقصى (64 كيلوبايت)',
-            tooManyRequests: 'طلبات كثيرة جداً. يرجى الانتظار بضع ثوانٍ.',
-            clipboardEmptyError: 'يرجى كتابة نص للإرسال',
-            clipboardSharingOffError: 'مشاركة الحافظة معطلة على الهاتف',
-            clipboardRamNote: 'محفوظة في الذاكرة العشوائية (RAM) فقط — تُحذف عند إيقاف الخادم',
             folderLoadFailed: (msg) => `تعذر تحميل هذا المجلد: ${msg}`,
             folderLoadHint: 'تأكد من أن الخادم لا يزال يعمل على الهاتف ومن أنك متصل بنفس الشبكة، ثم أعد المحاولة.',
             retryLoad: 'إعادة المحاولة',
@@ -286,6 +310,21 @@
     let currentFolderData = null;
     let currentFolderItems = [];
     let permissionLimitedFlag = false;
+    // Live per-device send state, refreshed with every server-info poll so the
+    // host's "May send files" switch reaches the guest within seconds.
+    let hostUploadAllowed = true;
+    // Signature of what the grid last painted: an identical revalidation
+    // (heartbeat recovery, silent retry) skips the repaint so the view never
+    // flickers or blanks while the connection heals.
+    let lastPaintedFolderSig = null;
+    // Consecutive completed streams whose done record promised more items than
+    // actually arrived — the signature of a wire-level cut, never an empty phone.
+    let wireCutStrikes = 0;
+    let wireCutLast = null;
+    // True once any listing/PIN/approval exchange succeeded this page load —
+    // gates the lock button so an already-paired guest never sees the PIN
+    // sheet again (it looked like a forced second PIN entry).
+    let hasEverAuthenticated = false;
     let folderCacheReady = false;
     let currentImagesList = [];
     let currentImageIndex = -1;
@@ -406,27 +445,6 @@
         if (dragTitle) dragTitle.innerText = t.dropOverlayTitle;
         if (dragDesc) dragDesc.innerText = t.dropOverlaySubtitle;
 
-        // Translate clipboard modal elements
-        const btnClipboardToggle = document.getElementById('btn-clipboard-toggle');
-        const clipboardTitle = document.getElementById('clipboard-title');
-        const lblComposerTitle = document.getElementById('lbl-composer-title');
-        const clipboardInput = document.getElementById('clipboard-input');
-        const clipboardComposerHint = document.getElementById('clipboard-composer-hint');
-        const btnClipboardSend = document.getElementById('btn-clipboard-send');
-        const btnClipboardClearAll = document.getElementById('btn-clipboard-clear-all');
-        const clipboardHistoryTitle = document.getElementById('clipboard-history-title');
-        const clipboardFooterNote = document.getElementById('clipboard-footer-note');
-
-        if (btnClipboardToggle) btnClipboardToggle.innerHTML = navIconSvg('clipboard') + `<span>${escapeHtml(t.clipboardNavBtn)}</span>`;
-        if (clipboardTitle) clipboardTitle.innerText = t.clipboardTitle;
-        if (lblComposerTitle) lblComposerTitle.innerText = t.sendTextToPhone;
-        if (clipboardInput) clipboardInput.placeholder = (currentClipboardMode === 'OFF' ? t.clipboardOffNotice : t.typeToSharePlaceholder);
-        if (clipboardComposerHint) clipboardComposerHint.innerText = t.ctrlEnterToSend;
-        if (btnClipboardSend) btnClipboardSend.innerText = t.sendToPhoneBtn;
-        if (btnClipboardClearAll) btnClipboardClearAll.innerText = t.clearClipboardBtn;
-        if (clipboardHistoryTitle) clipboardHistoryTitle.innerText = t.sessionHistory;
-        if (clipboardFooterNote) clipboardFooterNote.innerText = t.clipboardRamNote;
-        updateClipboardModeUI(currentClipboardMode);
     }
 
     document.addEventListener('DOMContentLoaded', () => {
@@ -436,7 +454,6 @@
         initLightbox();
         initDragAndDrop();
         initConfirmZipModal();
-        initClipboardModal();
         startHeartbeat();
         loadInitialData();
     });
@@ -448,14 +465,39 @@
         const btnZipCurrent = document.getElementById('btn-zip-current');
         const btnUploadFile = document.getElementById('btn-upload-file');
 
-        // Header lock button: opens the pairing sheet (prototype top-right button)
+        // Header lock button: opens the pairing sheet (prototype top-right button).
+        // When the guest is ALREADY paired this must not reopen the PIN sheet —
+        // reopening it looked like the server was demanding a second PIN.
         const btnPairing = document.getElementById('btn-pairing');
         if (btnPairing) {
             btnPairing.addEventListener('click', () => {
                 const loginModal = document.getElementById('login-modal');
+                if (hasEverAuthenticated) {
+                    showInfoToast(t.alreadyPaired(serverInfoDeviceName()), 3000);
+                    return;
+                }
                 if (loginModal) loginModal.classList.remove('hidden');
             });
         }
+
+        // Pairing sheet dismissal: X button, overlay click and Esc — the sheet
+        // previously trapped the guest once opened from the lock button.
+        const btnPairingClose = document.getElementById('btn-pairing-close');
+        if (btnPairingClose) {
+            btnPairingClose.addEventListener('click', closePairingModal);
+        }
+        const loginModalOverlay = document.getElementById('login-modal');
+        if (loginModalOverlay) {
+            loginModalOverlay.addEventListener('click', (e) => {
+                if (e.target === loginModalOverlay) closePairingModal();
+            });
+        }
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                const modal = document.getElementById('login-modal');
+                if (modal && !modal.classList.contains('hidden')) closePairingModal();
+            }
+        });
 
         // Spotlight shortcut: Ctrl/Cmd+K focuses the filter capsule
         document.addEventListener('keydown', (e) => {
@@ -499,6 +541,10 @@
 
         if (btnUploadFile && filePicker) {
             btnUploadFile.addEventListener('click', () => {
+                if (!hostUploadAllowed) {
+                    showInfoToast(t.uploadsBlockedByHost, 4000);
+                    return;
+                }
                 filePicker.click();
             });
 
@@ -898,6 +944,36 @@
         });
     }
 
+    let serverRequirePin = true;
+    let lastKnownDeviceName = '';
+
+    function serverInfoDeviceName() {
+        return lastKnownDeviceName || (currentFolderData && currentFolderData.deviceName) || 'AirSlice';
+    }
+
+    function closePairingModal() {
+        const modal = document.getElementById('login-modal');
+        if (modal) modal.classList.add('hidden');
+        // Stop any in-flight one-tap approval poll so the button resets cleanly
+        if (pollingTimer) { clearInterval(pollingTimer); pollingTimer = null; }
+        const statusText = document.getElementById('approval-status-text');
+        if (statusText) statusText.classList.add('hidden');
+    }
+
+    /** Pushes the host's per-device send state into the dock: the Upload
+     *  button visibly disables and any attempted send (button, drag-drop)
+     *  explains why up front instead of failing after the fact. Polled with
+     *  the heartbeat, so a flip on the phone lands here within seconds. */
+    function applyUploadState(data) {
+        if (!data || typeof data !== 'object') return;
+        if (typeof data.uploadAllowed === 'boolean') hostUploadAllowed = data.uploadAllowed;
+        const btn = document.getElementById('btn-upload-file');
+        if (btn) {
+            btn.classList.toggle('dock-btn-disabled', !hostUploadAllowed);
+            btn.title = hostUploadAllowed ? '' : t.uploadsBlockedByHost;
+        }
+    }
+
     async function loadServerInfo() {
         const connBadge = document.getElementById('conn-badge');
 
@@ -905,6 +981,9 @@
             const res = await fetch('/api/server-info');
             if (res.ok) {
                 const data = await res.json();
+                serverRequirePin = !!data.requirePin;
+                if (data.deviceName) lastKnownDeviceName = data.deviceName;
+                applyUploadState(data);
 
                 // Apply language and text direction from server/app preference
                 if (data.language) {
@@ -976,6 +1055,7 @@
                     if (data.status === 'APPROVED') {
                         clearInterval(pollingTimer);
                         pollingTimer = null;
+                        hasEverAuthenticated = true;
 
                         if (statusText) statusText.innerText = t.approved;
 
@@ -1807,8 +1887,41 @@
         await loadFolder(currentPath);
     }
 
+    /** Asks the host for permission to send one file, polling until the host
+     *  approves/denies (or a timeout lapses). Resolves {ok, requestId, error}. */
+    async function requestUploadApproval(file) {
+        try {
+            const params = `filename=${encodeURIComponent(file.name)}&size=${file.size}`;
+            const res = await fetch(`/api/upload-request?${params}`, { method: 'POST' });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                return { ok: false, error: data.error || `HTTP ${res.status}` };
+            }
+            if (!data.requestId) {
+                return { ok: false, error: 'No approval id returned' };
+            }
+
+            // Poll the approval status: the host card is live on the phone.
+            const deadline = Date.now() + 60000;
+            while (Date.now() < deadline) {
+                await new Promise(r => setTimeout(r, 900));
+                const st = await fetch(`/api/upload-status?requestId=${encodeURIComponent(data.requestId)}`);
+                const sd = await st.json().catch(() => ({}));
+                if (sd.status === 'APPROVED') return { ok: true, requestId: data.requestId };
+                if (sd.status === 'DENIED') return { ok: false, error: t.uploadDeniedByHost };
+            }
+            return { ok: false, error: t.uploadApprovalTimeout };
+        } catch (err) {
+            return { ok: false, error: err.message };
+        }
+    }
+
     function uploadSingleFile(file) {
-        return new Promise((resolve) => {
+        if (!hostUploadAllowed) {
+            showInfoToast(t.uploadsBlockedByHost, 4000);
+            return Promise.resolve();
+        }
+        return new Promise(async (resolve) => {
             const toast = document.getElementById('upload-toast');
             const filenameEl = document.getElementById('upload-filename');
             const speedEl = document.getElementById('upload-speed');
@@ -1817,11 +1930,23 @@
             if (toast) toast.classList.remove('hidden');
             if (filenameEl) filenameEl.innerText = file.name;
             if (barEl) barEl.style.width = '0%';
-            if (speedEl) speedEl.innerText = 'Starting upload...';
+            if (speedEl) speedEl.innerText = t.uploadAskingHost;
+
+            // The host must approve the transfer before any byte leaves the browser
+            const approval = await requestUploadApproval(file);
+            if (!approval.ok) {
+                if (speedEl) speedEl.innerText = approval.error || t.uploadFailed;
+                if (barEl) barEl.style.width = '0%';
+                showInfoToast(approval.error || t.uploadFailed, 4000);
+                setTimeout(() => { if (toast) toast.classList.add('hidden'); }, 2500);
+                resolve();
+                return;
+            }
+            if (speedEl) speedEl.innerText = t.uploadHostApproved;
 
             const xhr = new XMLHttpRequest();
             const targetDirParam = currentPath ? `&dir=${encodeURIComponent(currentPath)}` : '';
-            const uploadUrl = `/api/upload?filename=${encodeURIComponent(file.name)}${targetDirParam}`;
+            const uploadUrl = `/api/upload?requestId=${encodeURIComponent(approval.requestId)}&filename=${encodeURIComponent(file.name)}${targetDirParam}`;
 
             const startTime = Date.now();
             let lastLoaded = 0;
@@ -1894,8 +2019,28 @@
         });
     }
 
+    /**
+     * PIN-less pairing handshake: when the host disabled the PIN requirement the
+     * server still expects every guest to carry the session cookie, so we grab
+     * one once at boot. This keeps the host's connected-device list accurate
+     * (one stable session per browser instead of an entry per request) and lets
+     * the server ignore random LAN probes that never complete the handshake.
+     * With the PIN enabled the endpoint answers without a cookie and we simply
+     * fall through to the normal pairing sheet.
+     */
+    async function ensureGuestSession() {
+        if (!serverRequirePin) {
+            try {
+                await fetch('/auth/check-approval', { cache: 'no-store' });
+            } catch (err) {
+                console.log('Guest handshake skipped:', err);
+            }
+        }
+    }
+
     async function loadInitialData() {
         await loadServerInfo();
+        await ensureGuestSession();
         await loadStorageStats();
         // Check if browser was loaded or refreshed with a specific ?dir= URL
         const urlParams = new URLSearchParams(window.location.search);
@@ -1941,11 +2086,16 @@
         }
     }
 
-    /** Reads a newline-delimited JSON body, invoking handlers as records arrive. */
+    /** Reads a newline-delimited JSON body, invoking handlers as records arrive.
+     *  A stream that ends without its final {done:true} record — the classic
+     *  USB-tether truncation — now throws instead of silently looking empty. */
     async function consumeNdjsonStream(response, handlers) {
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
+        let sawHeader = false;
+        let sawDone = false;
+        let parseErrors = 0;
 
         while (true) {
             const { done, value } = await reader.read();
@@ -1962,14 +2112,47 @@
                 try {
                     record = JSON.parse(line);
                 } catch (err) {
+                    parseErrors++;
+                    console.warn('Dropping malformed stream line:', line.slice(0, 120));
                     continue;
                 }
 
-                if (record.header) handlers.onHeader(record);
-                else if (record.done) handlers.onDone(record);
+                if (record.header) {
+                    sawHeader = true;
+                    handlers.onHeader(record);
+                }
+                else if (record.done) {
+                    sawDone = true;
+                    handlers.onDone(record);
+                }
                 else handlers.onItem(record);
             }
         }
+
+        if (!sawHeader || !sawDone) {
+            const err = new Error(sawHeader ? t.streamTruncated : 'Listing stream never started');
+            err.truncated = true;
+            err.parseErrors = parseErrors;
+            throw err;
+        }
+        if (parseErrors > 0) {
+            console.warn(`Folder stream carried ${parseErrors} malformed line(s)`);
+        }
+    }
+
+    /** Cheap identity of a painted listing: folder, diagnostic state, active
+     *  filter and item paths/mtimes. Same signature = already on screen. */
+    function folderSignature(header, items) {
+        const h = header || {};
+        const parts = [
+            h.currentPath || '',
+            h.permissionLimited ? 'L' : '-',
+            h.diagnostic || '',
+            currentMediaFilter,
+            searchQuery || '',
+        ];
+        for (const it of (items || [])) parts.push(`${it.path}|${it.lastModified || 0}|${it.sizeBytes || 0}`);
+        return parts.join('\u0001');
     }
 
     async function loadFolder(targetPath, pushHistory = true, isRetry = false) {
@@ -1978,7 +2161,7 @@
         updateBatchBar();
         abortActiveStream();
         activeSearch = null;
-        if (!isRetry) folderRetryAttempt = 0;
+        if (!isRetry) { folderRetryAttempt = 0; wireCutStrikes = 0; }
 
         activeStreamController = new AbortController();
         const signal = activeStreamController.signal;
@@ -1995,7 +2178,11 @@
             renderCachedFolder(cached, pushHistory, btnNavBack);
         }
 
-        if (grid && !cached) {
+        // A grid already showing cards for this view is NEVER blanked: the new
+        // listing buffers and swaps in atomically when it arrives, so silent
+        // retries and reconnects cannot flash the page empty.
+        const paintedCards = grid ? grid.querySelectorAll('.item-card').length : 0;
+        if (grid && !cached && paintedCards === 0) {
             grid.innerHTML = `<div class="loading-spinner">${t.scanningFolder}</div>`;
         }
         if (itemCount && !cached) itemCount.innerText = t.itemsBadge(0);
@@ -2012,14 +2199,32 @@
             const res = await fetch(url, { signal });
 
             if (res.status === 401) {
+                // Session lost (token rotated, server restart): re-pairing is
+                // legitimate now, so the lock button opens the sheet again.
+                hasEverAuthenticated = false;
                 if (modal) modal.classList.remove('hidden');
                 return;
             }
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            if (!res.ok) {
+                // Surface the server's actual error text — a boundary rejection or
+                // internal failure must never masquerade as an empty folder.
+                let detail = '';
+                try {
+                    const body = await res.json();
+                    detail = body && body.error ? body.error : '';
+                } catch (_) { /* body was not JSON */ }
+                if (grid) {
+                    grid.innerHTML = folderProblemCardHtml(res.status, detail);
+                    wireRetryButton(targetPath, pushHistory);
+                }
+                if (itemCount) itemCount.innerText = t.itemsBadge(0);
+                return;
+            }
 
             if (modal) modal.classList.add('hidden');
             folderRetryAttempt = 0;
             setOnline(true);
+            hasEverAuthenticated = true;
 
             await consumeNdjsonStream(res, {
                 onHeader(header) {
@@ -2041,25 +2246,66 @@
                     }
 
                     updateBreadcrumbs(header.currentPath);
-                    // While revalidating over an already-painted cache the grid
+                    // While revalidating over an already-painted view the grid
                     // is left untouched — no flash, no reset.
-                    if (grid && !cached) grid.innerHTML = '';
+                    if (grid && !cached && paintedCards === 0) grid.innerHTML = '';
                 },
                 onItem(item) {
                     streamedItems.push(item);
                     if (seenPaths && seenPaths.has(item.path)) return;
-                    appendItemCard(item, {});
+                    // Progressive paint only for a genuinely fresh folder; a
+                    // painted view buffers and swaps atomically on completion.
+                    if (paintedCards === 0) appendItemCard(item, {});
                     if (itemCount) itemCount.innerText = t.itemsBadge(streamedItems.length);
                 },
-                onDone() {
+                onDone(record) {
+                    // Truth-in-wire check: the phone's own done record says how many
+                    // items it sent. If fewer arrived than it claims, the response was
+                    // cut in transit — never cache or paint that as an "empty folder".
+                    const reported = Number(record && record.totalItems != null
+                        ? record.totalItems
+                        : (currentFolderData && currentFolderData.totalItems) || 0);
+                    if (reported > streamedItems.length) {
+                        wireCutStrikes++;
+                        wireCutLast = { got: streamedItems.length, want: reported };
+                        if (grid && !cached) {
+                            if (wireCutStrikes >= 3) {
+                                grid.innerHTML = wireCutCardHtml();
+                                wireRetryButton(targetPath, pushHistory);
+                            } else {
+                                grid.innerHTML = `<div class="loading-spinner">${t.streamTruncated}</div>`;
+                            }
+                        }
+                        scheduleFolderRetry(targetPath, pushHistory, true);
+                        return;
+                    }
+                    wireCutStrikes = 0;
                     currentFolderItems = streamedItems;
                     storeFolderCache(targetPath, currentFolderData, streamedItems);
-                    renderGrid();
+                    if (folderSignature(currentFolderData, streamedItems) === lastPaintedFolderSig) {
+                        // The screen already shows exactly this listing — keep it.
+                        setLiveStatus(null);
+                    } else {
+                        renderGrid();
+                    }
                 }
             });
 
         } catch (err) {
             if (err.name === 'AbortError') return;
+
+            if (err.truncated) {
+                // The phone IS reachable but the listing stream died halfway — a
+                // transfer glitch, not an outage. Retry quietly without tripping
+                // the offline banner machinery, keeping whatever is on screen
+                // (cached paint or the truncation notice) until the retry lands.
+                if (grid && !cached) {
+                    grid.innerHTML = `<div class="loading-spinner">${t.streamTruncated}</div>`;
+                }
+                scheduleFolderRetry(targetPath, pushHistory, !!grid);
+                return;
+            }
+
             noteFetchFailure();
             if (!cached) {
                 // Offline fallback: paint the last known content of this folder
@@ -2074,6 +2320,28 @@
         }
     }
 
+    /** Honest problem card: the phone answered with an error for this folder. */
+    function folderProblemCardHtml(status, detail) {
+        const safeDetail = detail ? escapeHtml(String(detail)) : '';
+        return `<div class="perm-warning-card perm-warning-solo">
+            <div class="perm-warning-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+            </div>
+            <div class="perm-warning-text">
+                <div class="perm-warning-title">${escapeHtml(t.serverErrorTitle)}</div>
+                <div class="perm-warning-body">${escapeHtml(t.serverErrorBody(status, safeDetail))}</div>
+            </div>
+            <button id="btn-folder-retry" class="perm-retry-btn">${escapeHtml(t.retryNow)}</button>
+        </div>`;
+    }
+
+    function wireRetryButton(targetPath, pushHistory) {
+        const btn = document.getElementById('btn-folder-retry');
+        if (btn) {
+            btn.addEventListener('click', () => loadFolder(targetPath, pushHistory, true));
+        }
+    }
+
     /**
      * Silent self-healing: a failed folder load retries with growing backoff and
      * never asks the user to click anything — the view recovers on its own as soon
@@ -2082,7 +2350,8 @@
     function scheduleFolderRetry(targetPath, pushHistory, keepGrid = false) {
         folderRetryAttempt++;
         const grid = document.getElementById('grid');
-        if (grid && !keepGrid) {
+        const painted = grid && grid.querySelector('.item-card');
+        if (grid && !keepGrid && !painted) {
             grid.innerHTML = `<div class="loading-spinner">${t.reconnectingAttempt(folderRetryAttempt)}</div>`;
         } else {
             setLiveStatus(t.reconnectingAttempt(folderRetryAttempt));
@@ -2166,6 +2435,7 @@
             clearTimeout(timeout);
             if (!res.ok) throw new Error('status ' + res.status);
             heartbeatFailures = 0;
+            applyUploadState(await res.json().catch(() => ({})));
             if (offlineMode) {
                 setOnline(true);
                 // Seamlessly restore what the user had open — the current folder
@@ -2801,16 +3071,99 @@
         grid.appendChild(buildItemCard(item, context));
     }
 
+    /** Picks the honest explainer for a permission-limited listing. */
+    function storageProblemCopy(header) {
+        const diagnostic = (header && header.diagnostic) || '';
+        const granted = !header || header.storageAccessGranted !== false;
+        if (!granted) {
+            return { title: t.storageLockedTitle, body: t.storageLockedBody };
+        }
+        if (diagnostic === 'scope_invalid') {
+            return { title: t.scopeInvalidTitle, body: t.scopeInvalidBody };
+        }
+        if (diagnostic === 'scan_denied' || diagnostic === 'root_fallback' || diagnostic === 'unreachable') {
+            return { title: t.scanBlockedTitle, body: t.scanBlockedBody };
+        }
+        return { title: t.permLimitedTitle, body: t.permLimitedBody };
+    }
+
+    /** Host state rows shared by both explainer panels: which phone answered,
+     *  what it self-reports and — with scoped sharing — exactly which shared
+     *  folders it could and could not resolve, probe by probe. */
+    function diagnosticRowsHtml() {
+        const h = currentFolderData || {};
+        const rows = [
+            [t.diagHost, h.deviceName || 'Android'],
+            [t.diagScan, h.hostScanHealthy === false ? t.diagBroken : t.diagOk],
+            [t.diagAccess, h.storageAccessGranted === false ? t.diagNotGranted : t.diagGranted],
+            [t.diagShared, h.sharedFolderCount > 0 ? t.diagCount(h.sharedFolderCount) : t.diagNone],
+            [t.diagFolder, h.currentPath || '/'],
+            [t.diagCode, h.diagnostic || '-'],
+        ];
+        const probeLabels = {
+            ok: t.probeOk,
+            stat_only: t.probeStatOnly,
+            denied: t.probeDenied,
+            invalid: t.probeInvalid,
+        };
+        if (Array.isArray(h.sharedFolderProbes) && h.sharedFolderProbes.length > 0) {
+            rows.push([t.probesTitle, '']);
+            for (const p of h.sharedFolderProbes) {
+                rows.push([p.path, probeLabels[p.probe] || p.probe || '-']);
+            }
+        }
+        return rows.map(([k, v]) =>
+            `<div class="diag-row"><span class="diag-key">${escapeHtml(String(k))}</span><span class="diag-val">${escapeHtml(String(v))}</span></div>`
+        ).join('');
+    }
+
     /** Explains a permission-limited listing instead of a bare "empty folder" wall. */
     function permissionLimitedCardHtml() {
+        const copy = storageProblemCopy(currentFolderData);
         return `<div class="perm-warning-card perm-warning-solo">
             <div class="perm-warning-icon">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
             </div>
             <div class="perm-warning-text">
-                <div class="perm-warning-title">${escapeHtml(t.permLimitedTitle)}</div>
-                <div class="perm-warning-body">${escapeHtml(t.permLimitedBody)}</div>
+                <div class="perm-warning-title">${escapeHtml(copy.title)}</div>
+                <div class="perm-warning-body">${escapeHtml(copy.body)}</div>
+                <div class="diag-table">${diagnosticRowsHtml()}</div>
             </div>
+            <button id="btn-folder-retry" class="perm-retry-btn">${escapeHtml(t.retryNow)}</button>
+        </div>`;
+    }
+
+    /** Truthful diagnostic panel for an empty-but-healthy-looking listing.
+     *  Shows which host answered and its self-reported scan state, so a phone
+     *  whose scan is broken is visible instantly instead of a bare dead end. */
+    function emptyListingDiagnosticHtml() {
+        return `<div class="perm-warning-card perm-warning-solo">
+            <div class="perm-warning-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="12"/><line x1="11" y1="15" x2="11.01" y2="15"/></svg>
+            </div>
+            <div class="perm-warning-text">
+                <div class="perm-warning-title">${escapeHtml(t.emptyListingTitle)}</div>
+                <div class="perm-warning-body">${escapeHtml(t.emptyListingBody)}</div>
+                <div class="diag-table">${diagnosticRowsHtml()}</div>
+            </div>
+            <button id="btn-folder-retry" class="perm-retry-btn">${escapeHtml(t.retryNow)}</button>
+        </div>`;
+    }
+
+    /** Truthful panel for a listing the phone sent but the wire cut short:
+     *  the done record promised more items than the browser actually parsed. */
+    function wireCutCardHtml() {
+        const got = wireCutLast ? wireCutLast.got : 0;
+        const want = wireCutLast ? wireCutLast.want : 0;
+        return `<div class="perm-warning-card perm-warning-solo">
+            <div class="perm-warning-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            </div>
+            <div class="perm-warning-text">
+                <div class="perm-warning-title">${escapeHtml(t.wireCutTitle)}</div>
+                <div class="perm-warning-body">${escapeHtml(t.wireCutBody(got, want))}</div>
+            </div>
+            <button id="btn-folder-retry" class="perm-retry-btn">${escapeHtml(t.retryNow)}</button>
         </div>`;
     }
 
@@ -2820,6 +3173,7 @@
 
         grid.innerHTML = '';
         setLiveStatus(null);
+        lastPaintedFolderSig = folderSignature(currentFolderData, currentFolderItems);
 
         const data = currentFolderData || {};
         let itemsToRender = currentFolderItems || [];
@@ -2855,6 +3209,14 @@
                 grid.innerHTML = `<div class="loading-spinner">${t.noMatchQuery(escapeHtml(searchQuery))}</div>`;
             } else if (permissionLimitedFlag) {
                 grid.innerHTML = permissionLimitedCardHtml();
+                wireRetryButton(currentPath, false);
+            } else if (!data.parentPath) {
+                // Root-level empty listing: never a bare dead end. A real phone's
+                // storage root always has content, so this state carries the full
+                // diagnostic panel plus an automatic self-heal rescan.
+                grid.innerHTML = emptyListingDiagnosticHtml();
+                wireRetryButton(currentPath, false);
+                scheduleFolderRetry(currentPath || null, false, !!grid);
             } else {
                 grid.innerHTML = `<div class="loading-spinner">${t.emptyFolder}</div>`;
             }
@@ -2863,6 +3225,7 @@
 
         // Partial-listing notice: scoped storage hides non-media files from us.
         if (permissionLimitedFlag && currentMediaFilter === 'all' && !searchQuery) {
+            const copy = storageProblemCopy(currentFolderData);
             const notice = document.createElement('div');
             notice.className = 'perm-warning-card';
             notice.innerHTML = `
@@ -2870,8 +3233,8 @@
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
                 </div>
                 <div class="perm-warning-text">
-                    <div class="perm-warning-title">${escapeHtml(t.permLimitedTitle)}</div>
-                    <div class="perm-warning-body">${escapeHtml(t.permLimitedBody)}</div>
+                    <div class="perm-warning-title">${escapeHtml(copy.title)}</div>
+                    <div class="perm-warning-body">${escapeHtml(copy.body)}</div>
                 </div>`;
             grid.appendChild(notice);
         }
@@ -2958,8 +3321,15 @@
         }
 
         const downloadTitle = item.isDirectory ? t.downloadFolderTooltip : t.downloadFile;
+        // Selection checkbox lives with the download button in the footer action
+        // group (revealed on hover, always visible while selected) — no more
+        // floating check square on the thumbnail. Folder cards drop their inline
+        // download button; the context menu and batch ZIP cover folders.
+        const checkboxHtml = `<input type="checkbox" class="card-checkbox" ${isSelected ? 'checked' : ''} aria-label="Select item">`;
+        const downloadHtml = item.isDirectory
+            ? ''
+            : `<a class="btn-card-download" href="/api/download?path=${encodeURIComponent(item.path)}" target="_blank" title="${escapeHtml(downloadTitle)}">${ICON_SVGS.download}</a>`;
         card.innerHTML = `
-            <input type="checkbox" class="card-checkbox" ${isSelected ? 'checked' : ''} aria-label="Select item">
             <div class="thumb-wrapper">${previewHtml}${playOverlayHtml}${badgeHtml}</div>
             <div class="card-footer">
                 <div class="card-footer-text">
@@ -2967,7 +3337,7 @@
                     ${locationHtml}
                     <div class="item-sub">${escapeHtml(subtitleText)}</div>
                 </div>
-                <a class="btn-card-download${item.isDirectory ? ' is-folder' : ''}" href="${item.isDirectory ? '#' : `/api/download?path=${encodeURIComponent(item.path)}`}" target="${item.isDirectory ? '_self' : '_blank'}" title="${escapeHtml(downloadTitle)}">${ICON_SVGS.download}</a>
+                <div class="card-actions">${checkboxHtml}${downloadHtml}</div>
             </div>
         `;
 
@@ -2996,17 +3366,9 @@
             }
         });
 
-        // Per-card download: files stream straight down, folders confirm a ZIP first
+        // Per-card download (files only): streams straight down
         const downloadBtn = card.querySelector('.btn-card-download');
-        if (downloadBtn && item.isDirectory) {
-            downloadBtn.addEventListener('click', (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                showConfirmZipModal(item.name, () => {
-                    triggerZipDownload(item.path);
-                });
-            });
-        } else if (downloadBtn) {
+        if (downloadBtn) {
             downloadBtn.addEventListener('click', (e) => {
                 e.stopPropagation();
             });
@@ -3035,11 +3397,17 @@
         const parts = fullPath.split('/').filter(p => p.length > 0);
         let accumulatedPath = '';
 
-        const homeCrumb = document.createElement('span');
-        homeCrumb.className = (parts.length === 0 && !options.inactiveTail) ? 'crumb active' : 'crumb';
-        homeCrumb.innerText = t.storageHome;
-        homeCrumb.addEventListener('click', () => options.clickHandler ? options.clickHandler(null) : loadFolder(null));
-        container.appendChild(homeCrumb);
+        // The storage root reads simply as "Internal" — "Storage Home /
+        // Internal Storage" named the same thing twice. Deeper trails keep the
+        // Storage Home crumb in front of the Internal level.
+        const atStorageRoot = fullPath === '/storage/emulated/0';
+        if (!atStorageRoot) {
+            const homeCrumb = document.createElement('span');
+            homeCrumb.className = 'crumb';
+            homeCrumb.innerText = t.storageHome;
+            homeCrumb.addEventListener('click', () => options.clickHandler ? options.clickHandler(null) : loadFolder(null));
+            container.appendChild(homeCrumb);
+        }
 
         parts.forEach((part, index) => {
             accumulatedPath += '/' + part;
@@ -3115,6 +3483,7 @@
             if (data.success) {
                 loginError.innerText = '';
                 pinInput.value = '';
+                hasEverAuthenticated = true;
                 const modal = document.getElementById('login-modal');
                 if (modal) modal.classList.add('hidden');
 
@@ -3154,7 +3523,6 @@
         code: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>',
         file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>',
         download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
-        clipboard: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>',
         upload: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>',
         zip: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
         lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
@@ -3203,652 +3571,6 @@
     }
 
     // ==========================================================================
-    // 📋 SHARED CLIPBOARD MANAGER MODULE
-    // ==========================================================================
-    let isClipboardModalOpen = false;
-    let clipboardPollTimer = null;
-    let isClipboardFetching = false;
-    let lastClipboardLatestId = 0;
-    let clipboardItemsCache = [];
-    let currentClipboardMode = 'OFF';
-
-    function initClipboardModal() {
-        const btnClipboardToggle = document.getElementById('btn-clipboard-toggle');
-        const modal = document.getElementById('clipboard-modal');
-        const btnClose = document.getElementById('btn-clipboard-close');
-        const btnSend = document.getElementById('btn-clipboard-send');
-        const btnClearAll = document.getElementById('btn-clipboard-clear-all');
-        const textarea = document.getElementById('clipboard-input');
-
-        if (btnClipboardToggle) {
-            btnClipboardToggle.addEventListener('click', () => {
-                openClipboardModal();
-            });
-        }
-
-        if (btnClose) {
-            btnClose.addEventListener('click', () => {
-                closeClipboardModal();
-            });
-        }
-
-        if (modal) {
-            modal.addEventListener('click', (e) => {
-                if (e.target === modal) {
-                    closeClipboardModal();
-                }
-            });
-        }
-
-        // Close on Escape
-        document.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape' && isClipboardModalOpen) {
-                closeClipboardModal();
-            }
-        });
-
-        // Textarea byte counting & Ctrl+Enter shortcut
-        if (textarea) {
-            textarea.addEventListener('input', () => {
-                updateByteCounter();
-            });
-
-            textarea.addEventListener('keydown', (e) => {
-                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                    e.preventDefault();
-                    sendClipboardText();
-                }
-            });
-        }
-
-        if (btnSend) {
-            btnSend.addEventListener('click', () => {
-                sendClipboardText();
-            });
-        }
-
-        if (btnClearAll) {
-            btnClearAll.addEventListener('click', async () => {
-                await clearAllClipboardItems();
-            });
-        }
-
-        // Auto-pause polling when tab is hidden, resume immediately when returning
-        document.addEventListener('visibilitychange', () => {
-            if (document.visibilityState === 'visible' && isClipboardModalOpen) {
-                pollClipboardTick();
-                startClipboardPolling();
-            } else {
-                stopClipboardPolling();
-            }
-        });
-    }
-
-    async function openClipboardModal() {
-        const modal = document.getElementById('clipboard-modal');
-        if (!modal) return;
-        modal.classList.remove('hidden');
-        isClipboardModalOpen = true;
-
-        const errorEl = document.getElementById('clipboard-composer-error');
-        if (errorEl) errorEl.classList.add('hidden');
-        updateByteCounter();
-
-        // Immediate full fetch + status sync on open
-        await fullRefreshClipboard();
-
-        const textarea = document.getElementById('clipboard-input');
-        if (textarea && currentClipboardMode !== 'OFF') {
-            textarea.focus();
-        }
-
-        startClipboardPolling();
-    }
-
-    function closeClipboardModal() {
-        const modal = document.getElementById('clipboard-modal');
-        if (!modal) return;
-        modal.classList.add('hidden');
-        isClipboardModalOpen = false;
-        stopClipboardPolling();
-    }
-
-    let consecutivePollFailures = 0;
-
-    function startClipboardPolling() {
-        stopClipboardPolling();
-        if (!isClipboardModalOpen || document.visibilityState !== 'visible') return;
-
-        const delay = consecutivePollFailures > 0 ? Math.min(10000, 2000 + consecutivePollFailures * 1500) : 2000;
-        clipboardPollTimer = setTimeout(async () => {
-            if (isClipboardModalOpen && document.visibilityState === 'visible') {
-                await pollClipboardTick();
-                startClipboardPolling();
-            }
-        }, delay);
-    }
-
-    function stopClipboardPolling() {
-        if (clipboardPollTimer) {
-            clearTimeout(clipboardPollTimer);
-            clipboardPollTimer = null;
-        }
-    }
-
-    function updateByteCounter() {
-        const textarea = document.getElementById('clipboard-input');
-        const counterEl = document.getElementById('clipboard-byte-counter');
-        const btnSend = document.getElementById('btn-clipboard-send');
-        const errorEl = document.getElementById('clipboard-composer-error');
-        if (!textarea || !counterEl) return;
-
-        const val = textarea.value;
-        const bytes = new TextEncoder().encode(val).length;
-        const maxBytes = 65536; // 64 KB
-        const warningThreshold = 58982; // 90% of 64 KB
-
-        if (bytes > maxBytes) {
-            counterEl.textContent = `${bytes.toLocaleString()} / 64 KB`;
-            counterEl.className = 'byte-counter exceeded';
-            if (btnSend) btnSend.disabled = true;
-            if (errorEl) {
-                errorEl.textContent = t.byteLimitExceeded;
-                errorEl.classList.remove('hidden');
-            }
-        } else if (bytes > warningThreshold) {
-            counterEl.textContent = `${bytes.toLocaleString()} / 64 KB`;
-            counterEl.className = 'byte-counter warning';
-            if (btnSend) btnSend.disabled = (currentClipboardMode === 'OFF' || val.trim().length === 0);
-            if (errorEl) {
-                errorEl.textContent = t.byteLimitWarning;
-                errorEl.classList.remove('hidden');
-            }
-        } else {
-            // Clean character count without 64 KB label during normal typing
-            counterEl.textContent = val.length.toLocaleString();
-            counterEl.className = 'byte-counter';
-            if (btnSend) btnSend.disabled = (currentClipboardMode === 'OFF' || val.trim().length === 0);
-            if (errorEl && (errorEl.textContent === t.byteLimitWarning || errorEl.textContent === t.byteLimitExceeded)) {
-                errorEl.classList.add('hidden');
-            }
-        }
-    }
-
-    function updateClipboardModeUI(mode) {
-        const badge = document.getElementById('clipboard-mode-badge');
-        const banner = document.getElementById('clipboard-status-banner');
-        const bannerIcon = document.getElementById('clipboard-status-icon');
-        const bannerText = document.getElementById('clipboard-status-text');
-        const composer = document.getElementById('clipboard-composer');
-        const textarea = document.getElementById('clipboard-input');
-        const btnSend = document.getElementById('btn-clipboard-send');
-        const btnClearAll = document.getElementById('btn-clipboard-clear-all');
-
-        const dockDot = document.getElementById('dock-clipboard-dot');
-        if (dockDot) dockDot.hidden = (mode === 'OFF');
-
-        if (!badge || !banner) return;
-
-        badge.className = 'clipboard-badge';
-        banner.className = 'clipboard-status-banner';
-
-        if (mode === 'OFF') {
-            badge.classList.add('badge-off');
-            badge.textContent = t.clipboardOffBadge;
-
-            banner.classList.add('banner-off');
-            if (bannerIcon) bannerIcon.innerHTML = ICON_SVGS.lock;
-            if (bannerText) bannerText.textContent = t.clipboardOffNotice;
-
-            if (composer) composer.classList.add('disabled');
-            if (textarea) {
-                textarea.disabled = true;
-                textarea.placeholder = t.clipboardOffNotice;
-            }
-            if (btnSend) btnSend.disabled = true;
-            if (btnClearAll) btnClearAll.classList.add('hidden');
-        } else if (mode === 'RECEIVE_ONLY') {
-            badge.classList.add('badge-receive');
-            badge.textContent = t.clipboardReceiveBadge;
-
-            banner.classList.add('banner-receive');
-            if (bannerIcon) bannerIcon.innerHTML = ICON_SVGS.download;
-            if (bannerText) bannerText.textContent = t.clipboardReceiveNotice;
-
-            if (composer) composer.classList.remove('disabled');
-            if (textarea) {
-                textarea.disabled = false;
-                textarea.placeholder = t.typeToSharePlaceholder;
-            }
-            updateByteCounter();
-        } else {
-            // TWO_WAY
-            badge.classList.add('badge-twoway');
-            badge.textContent = t.clipboardTwoWayBadge;
-
-            banner.classList.add('banner-twoway');
-            if (bannerIcon) bannerIcon.innerHTML = ICON_SVGS.zap;
-            if (bannerText) bannerText.textContent = t.clipboardTwoWayNotice;
-
-            if (composer) composer.classList.remove('disabled');
-            if (textarea) {
-                textarea.disabled = false;
-                textarea.placeholder = t.typeToSharePlaceholder;
-            }
-            updateByteCounter();
-        }
-    }
-
-    async function fullRefreshClipboard() {
-        if (isClipboardFetching) return;
-        isClipboardFetching = true;
-        try {
-            // 1. Fetch Status
-            const statusRes = await fetch('/api/clipboard/status', { cache: 'no-store' });
-            if (statusRes.status === 401) {
-                const loginModal = document.getElementById('login-modal');
-                if (loginModal) loginModal.classList.remove('hidden');
-                return;
-            }
-            if (!statusRes.ok) {
-                clipboardItemsCache = [];
-                lastClipboardLatestId = 0;
-                renderClipboardItems();
-                return;
-            }
-
-            const status = await statusRes.json();
-            currentClipboardMode = status.mode;
-            updateClipboardModeUI(status.mode);
-
-            if (status.mode === 'OFF') {
-                clipboardItemsCache = [];
-                lastClipboardLatestId = 0;
-                renderClipboardItems();
-                return;
-            }
-
-            // 2. Full items fetch
-            const itemsRes = await fetch('/api/clipboard', { cache: 'no-store' });
-            if (itemsRes.status === 401) {
-                const loginModal = document.getElementById('login-modal');
-                if (loginModal) loginModal.classList.remove('hidden');
-                return;
-            }
-            if (itemsRes.ok) {
-                const data = await itemsRes.json();
-                clipboardItemsCache = data.items || [];
-                lastClipboardLatestId = status.latestId || (clipboardItemsCache.reduce((max, it) => Math.max(max, it.id), 0));
-                renderClipboardItems();
-            }
-        } catch (_) {
-            // Network error / server unreachable: immediately clear in-memory list and DOM
-            clipboardItemsCache = [];
-            lastClipboardLatestId = 0;
-            renderClipboardItems();
-        } finally {
-            isClipboardFetching = false;
-        }
-    }
-
-    async function pollClipboardTick() {
-        if (isClipboardFetching) return;
-        isClipboardFetching = true;
-
-        try {
-            const statusRes = await fetch('/api/clipboard/status', { cache: 'no-store' });
-            if (statusRes.status === 401) {
-                const loginModal = document.getElementById('login-modal');
-                if (loginModal) loginModal.classList.remove('hidden');
-                return;
-            }
-            if (statusRes.ok) {
-                consecutivePollFailures = 0;
-            } else {
-                consecutivePollFailures++;
-                if (clipboardItemsCache.length > 0) {
-                    clipboardItemsCache = [];
-                    lastClipboardLatestId = 0;
-                }
-                renderClipboardItems();
-                return;
-            }
-
-            const status = await statusRes.json();
-            const newMode = status.mode;
-            const latestId = status.latestId || 0;
-
-            const modeChanged = (newMode !== currentClipboardMode);
-            currentClipboardMode = newMode;
-            updateClipboardModeUI(newMode);
-
-            if (newMode === 'OFF') {
-                if (clipboardItemsCache.length > 0) {
-                    clipboardItemsCache = [];
-                    lastClipboardLatestId = 0;
-                    renderClipboardItems();
-                }
-                return;
-            }
-
-            if (latestId === 0) {
-                if (clipboardItemsCache.length > 0) {
-                    clipboardItemsCache = [];
-                    lastClipboardLatestId = 0;
-                    renderClipboardItems();
-                }
-                return;
-            }
-
-            if (modeChanged && newMode === 'RECEIVE_ONLY') {
-                clipboardItemsCache = clipboardItemsCache.filter(item => item.source === 'WEB');
-                renderClipboardItems();
-            }
-
-            if (latestId > lastClipboardLatestId) {
-                const sinceParam = lastClipboardLatestId > 0 ? `?since=${lastClipboardLatestId}` : '';
-                const itemsRes = await fetch(`/api/clipboard${sinceParam}`, { cache: 'no-store' });
-                if (itemsRes.ok) {
-                    const data = await itemsRes.json();
-                    const newItems = data.items || [];
-                    mergeClipboardItems(newItems);
-                    lastClipboardLatestId = latestId;
-                }
-            }
-        } catch (_) {
-            consecutivePollFailures++;
-            // Network error / server stopped: immediately clear in-memory list and DOM
-            if (clipboardItemsCache.length > 0) {
-                clipboardItemsCache = [];
-                lastClipboardLatestId = 0;
-            }
-            renderClipboardItems();
-        } finally {
-            isClipboardFetching = false;
-        }
-    }
-
-    function mergeClipboardItems(newItems) {
-        if (!newItems || newItems.length === 0) return;
-        const existingIds = new Set(clipboardItemsCache.map(i => i.id));
-        const additions = newItems.filter(i => !existingIds.has(i.id));
-
-        if (additions.length > 0) {
-            clipboardItemsCache = [...clipboardItemsCache, ...additions];
-            renderClipboardItems();
-        }
-    }
-
-    function renderClipboardItems() {
-        const list = document.getElementById('clipboard-items-list');
-        const countBadge = document.getElementById('clipboard-item-count');
-        const btnClearAll = document.getElementById('btn-clipboard-clear-all');
-        if (!list) return;
-
-        const visibleItems = (currentClipboardMode === 'RECEIVE_ONLY')
-            ? clipboardItemsCache.filter(it => it.source === 'WEB')
-            : (currentClipboardMode === 'OFF' ? [] : clipboardItemsCache);
-
-        if (countBadge) {
-            countBadge.textContent = t.itemsBadge(visibleItems.length);
-        }
-
-        if (btnClearAll) {
-            if (visibleItems.length > 0 && currentClipboardMode !== 'OFF') {
-                btnClearAll.classList.remove('hidden');
-            } else {
-                btnClearAll.classList.add('hidden');
-            }
-        }
-
-        list.innerHTML = '';
-
-        if (visibleItems.length === 0) {
-            const emptyEl = document.createElement('div');
-            emptyEl.className = 'clipboard-empty-state';
-            emptyEl.textContent = (consecutivePollFailures > 0) ? t.serverOfflineNotice : t.noClipboardItems;
-            list.appendChild(emptyEl);
-            return;
-        }
-
-        // Newest items first
-        const sorted = [...visibleItems].sort((a, b) => b.id - a.id);
-
-        sorted.forEach(item => {
-            const card = document.createElement('div');
-            card.className = 'clipboard-item-card';
-            card.dataset.id = item.id;
-
-            const header = document.createElement('div');
-            header.className = 'item-card-header';
-
-            const badge = document.createElement('span');
-            const isPhone = (item.source === 'PHONE');
-            badge.className = `item-source-badge ${isPhone ? 'item-badge-phone' : 'item-badge-web'}`;
-            badge.textContent = isPhone ? t.sourcePhone : t.sourceWeb;
-
-            const timeSpan = document.createElement('span');
-            timeSpan.className = 'item-timestamp';
-            const date = new Date(item.timestamp);
-            timeSpan.textContent = date.toLocaleTimeString([], { hour12: false });
-
-            const actions = document.createElement('div');
-            actions.className = 'item-card-actions';
-
-            const copyBtn = document.createElement('button');
-            copyBtn.className = 'btn-item-action btn-item-copy';
-            copyBtn.title = t.copyBtnText;
-            copyBtn.textContent = t.copyBtnText;
-            copyBtn.addEventListener('click', async () => {
-                const success = await copyTextToClipboard(item.text);
-                if (success) {
-                    copyBtn.textContent = t.copiedText;
-                    copyBtn.classList.add('copied');
-                    setTimeout(() => {
-                        copyBtn.textContent = t.copyBtnText;
-                        copyBtn.classList.remove('copied');
-                    }, 1500);
-                }
-            });
-
-            const deleteBtn = document.createElement('button');
-            deleteBtn.className = 'btn-item-action btn-item-delete';
-            deleteBtn.title = 'Delete';
-            deleteBtn.textContent = '✕';
-            deleteBtn.addEventListener('click', async () => {
-                await deleteClipboardItem(item.id);
-            });
-
-            actions.appendChild(copyBtn);
-            actions.appendChild(deleteBtn);
-
-            header.appendChild(badge);
-            header.appendChild(timeSpan);
-            header.appendChild(actions);
-
-            const body = document.createElement('div');
-            body.className = 'item-card-body';
-            // STRICT XSS PREVENTION: textContent only, never innerHTML
-            body.textContent = item.text;
-
-            card.appendChild(header);
-            card.appendChild(body);
-            list.appendChild(card);
-        });
-    }
-
-    async function sendClipboardText() {
-        const textarea = document.getElementById('clipboard-input');
-        const errorEl = document.getElementById('clipboard-composer-error');
-        const btnSend = document.getElementById('btn-clipboard-send');
-        if (!textarea) return;
-
-        const val = textarea.value.trim();
-        if (!val) {
-            if (errorEl) {
-                errorEl.textContent = t.clipboardEmptyError;
-                errorEl.classList.remove('hidden');
-            }
-            return;
-        }
-
-        const bytes = new TextEncoder().encode(val).length;
-        if (bytes > 65536) {
-            if (errorEl) {
-                errorEl.textContent = t.byteLimitExceeded;
-                errorEl.classList.remove('hidden');
-            }
-            return;
-        }
-
-        if (btnSend) btnSend.disabled = true;
-
-        try {
-            const res = await fetch('/api/clipboard', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ text: val })
-            });
-
-            if (res.status === 401) {
-                const loginModal = document.getElementById('login-modal');
-                if (loginModal) loginModal.classList.remove('hidden');
-                return;
-            }
-
-            if (res.status === 403) {
-                if (errorEl) {
-                    errorEl.textContent = t.clipboardSharingOffError;
-                    errorEl.classList.remove('hidden');
-                }
-                return;
-            }
-
-            if (res.status === 413) {
-                if (errorEl) {
-                    errorEl.textContent = t.byteLimitExceeded;
-                    errorEl.classList.remove('hidden');
-                }
-                return;
-            }
-
-            if (res.status === 429) {
-                if (errorEl) {
-                    errorEl.textContent = t.tooManyRequests;
-                    errorEl.classList.remove('hidden');
-                }
-                return;
-            }
-
-            if (res.ok || res.status === 201) {
-                textarea.value = '';
-                updateByteCounter();
-                if (errorEl) errorEl.classList.add('hidden');
-                await fullRefreshClipboard();
-            } else {
-                const errJson = await res.json().catch(() => ({}));
-                if (errorEl) {
-                    errorEl.textContent = errJson.error || 'Failed to send clipboard text';
-                    errorEl.classList.remove('hidden');
-                }
-            }
-        } catch (err) {
-            if (errorEl) {
-                errorEl.textContent = t.connectionError(err.message);
-                errorEl.classList.remove('hidden');
-            }
-        } finally {
-            if (btnSend) {
-                btnSend.disabled = (currentClipboardMode === 'OFF' || textarea.value.trim().length === 0);
-            }
-        }
-    }
-
-    async function deleteClipboardItem(id) {
-        try {
-            const res = await fetch(`/api/clipboard/${id}`, {
-                method: 'DELETE'
-            });
-
-            if (res.status === 401) {
-                const loginModal = document.getElementById('login-modal');
-                if (loginModal) loginModal.classList.remove('hidden');
-                return;
-            }
-
-            if (res.ok) {
-                clipboardItemsCache = clipboardItemsCache.filter(it => it.id !== id);
-                renderClipboardItems();
-            }
-        } catch (_) {
-            // Ignore
-        }
-    }
-
-    async function clearAllClipboardItems() {
-        try {
-            const res = await fetch('/api/clipboard', {
-                method: 'DELETE'
-            });
-
-            if (res.status === 401) {
-                const loginModal = document.getElementById('login-modal');
-                if (loginModal) loginModal.classList.remove('hidden');
-                return;
-            }
-
-            if (res.ok) {
-                clipboardItemsCache = [];
-                lastClipboardLatestId = 0;
-                renderClipboardItems();
-            }
-        } catch (_) {
-            // Ignore
-        }
-    }
-
-    async function copyTextToClipboard(text) {
-        if (navigator.clipboard && window.isSecureContext) {
-            try {
-                await navigator.clipboard.writeText(text);
-                return true;
-            } catch (_) {
-                // Fallback
-            }
-        }
-
-        const textArea = document.createElement('textarea');
-        textArea.value = text;
-        textArea.readOnly = true;
-        textArea.style.position = 'fixed';
-        textArea.style.top = '0';
-        textArea.style.left = '0';
-        textArea.style.width = '2em';
-        textArea.style.height = '2em';
-        textArea.style.padding = '0';
-        textArea.style.border = 'none';
-        textArea.style.outline = 'none';
-        textArea.style.boxShadow = 'none';
-        textArea.style.background = 'transparent';
-        textArea.style.opacity = '0';
-        textArea.style.fontSize = '16px';
-
-        document.body.appendChild(textArea);
-        try {
-            textArea.focus();
-            textArea.select();
-            textArea.setSelectionRange(0, text.length);
-            const successful = document.execCommand('copy');
-            return successful;
-        } catch (_) {
-            return false;
-        } finally {
-            if (document.body.contains(textArea)) {
-                document.body.removeChild(textArea);
-            }
-        }
-    }
-
     function escapeHtml(str) {
         if (!str) return '';
         return str.replace(/&/g, '&amp;')

@@ -7,15 +7,21 @@ import com.anasdev.airslice.data.LocalServerEngine
 import com.anasdev.airslice.data.SecurityManager
 import com.anasdev.airslice.domain.model.ServerStatus
 import com.anasdev.airslice.domain.repository.ServerRepository
+import com.anasdev.airslice.domain.repository.SettingsRepository
 import com.anasdev.airslice.service.ServerForegroundService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
 class ServerRepositoryImpl @Inject constructor(
     private val localServerEngine: LocalServerEngine,
-    private val securityManager: SecurityManager
+    private val securityManager: SecurityManager,
+    private val settingsRepository: SettingsRepository
 ) : ServerRepository {
 
     override val serverStatus: StateFlow<ServerStatus>
@@ -34,10 +40,18 @@ class ServerRepositoryImpl @Inject constructor(
         get() = securityManager.sessionToken
 
     override fun startServer(context: Context) {
-        val intent = Intent(context, ServerForegroundService::class.java).apply {
-            action = ServerForegroundService.ACTION_START_SERVER
+        // The user-configured port must reach the service: without EXTRA_PORT the
+        // service silently fell back to the build default, so a port set in
+        // Settings never applied and the displayed URL disagreed with the
+        // listener that actually bound.
+        CoroutineScope(Dispatchers.IO).launch {
+            val port = try { settingsRepository.getServerPort().first() } catch (_: Exception) { 8080 }
+            val intent = Intent(context, ServerForegroundService::class.java).apply {
+                action = ServerForegroundService.ACTION_START_SERVER
+                putExtra(ServerForegroundService.EXTRA_PORT, port)
+            }
+            ContextCompat.startForegroundService(context, intent)
         }
-        ContextCompat.startForegroundService(context, intent)
     }
 
     override fun stopServer(context: Context) {

@@ -1,6 +1,5 @@
 package com.anasdev.airslice.presentation
 
-import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.setContent
@@ -18,6 +17,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.core.os.LocaleListCompat
+import androidx.core.view.WindowCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.anasdev.airslice.domain.model.AppLanguage
 import com.anasdev.airslice.domain.model.AppTheme
@@ -36,8 +36,6 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-
-        handleIncomingShareIntent(intent)
 
         setContent {
             val settingsViewModel: SettingsViewModel = hiltViewModel()
@@ -71,6 +69,12 @@ class MainActivity : AppCompatActivity() {
                 AppTheme.SYSTEM -> isSystemInDarkTheme()
             }
 
+            // Status bar icons follow the app theme, not the system theme —
+            // otherwise picking Light leaves dark icons on a light canvas.
+            val windowInsetsController = WindowCompat.getInsetsController(window, window.decorView)
+            windowInsetsController.isAppearanceLightStatusBars = !isDarkTheme
+            windowInsetsController.isAppearanceLightNavigationBars = !isDarkTheme
+
             AirSliceTheme(darkTheme = isDarkTheme) {
                 Surface(
                     modifier = Modifier
@@ -78,24 +82,6 @@ class MainActivity : AppCompatActivity() {
                         .background(MaterialTheme.colorScheme.background)
                 ) {
                     AppNavigation()
-                }
-            }
-        }
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        handleIncomingShareIntent(intent)
-    }
-
-    private fun handleIncomingShareIntent(incomingIntent: Intent?) {
-        if (incomingIntent?.action == Intent.ACTION_SEND && incomingIntent.type == "text/plain") {
-            val sharedText = incomingIntent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim()
-            if (!sharedText.isNullOrBlank()) {
-                val byteSize = sharedText.toByteArray(Charsets.UTF_8).size
-                if (byteSize <= com.anasdev.airslice.data.ClipboardSessionStore.MAX_ITEM_BYTES) {
-                    homeViewModel.handleSharedTextReceived(sharedText)
                 }
             }
         }

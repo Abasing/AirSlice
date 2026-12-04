@@ -12,15 +12,13 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.anasdev.airslice.BuildConfig
 import com.anasdev.airslice.R
-import com.anasdev.airslice.data.AndroidClipboardBridge
-import com.anasdev.airslice.data.ClipboardSessionStore
+import com.anasdev.airslice.presentation.MainActivity
 import com.anasdev.airslice.data.DiscoveryBroadcaster
 import com.anasdev.airslice.data.LocalServerEngine
 import com.anasdev.airslice.data.LockManager
 import com.anasdev.airslice.data.NetworkInfoProvider
-import com.anasdev.airslice.domain.model.ClipboardMode
-import com.anasdev.airslice.presentation.ClipboardPushActivity
-import com.anasdev.airslice.presentation.MainActivity
+import com.anasdev.airslice.data.UploadApprovalManager
+import com.anasdev.airslice.domain.model.PendingUploadRequest
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,15 +44,12 @@ class ServerForegroundService : Service() {
     lateinit var discoveryBroadcaster: DiscoveryBroadcaster
 
     @Inject
-    lateinit var clipboardSessionStore: ClipboardSessionStore
-
-    @Inject
-    lateinit var clipboardBridge: AndroidClipboardBridge
+    lateinit var uploadApprovalManager: UploadApprovalManager
 
     private val serviceScope = CoroutineScope(Dispatchers.IO + Job())
     private var networkMonitorJob: Job? = null
     private var reconnectJob: Job? = null
-    private var clipboardModeObserverJob: Job? = null
+    private var uploadApprovalObserverJob: Job? = null
     private var urlChangeConfirmJob: Job? = null
 
     @Volatile
@@ -115,46 +110,76 @@ class ServerForegroundService : Service() {
         // 4. Acquire CPU Wake Lock and Wi-Fi Lock
         lockManager.acquireLocks()
 
-        // 5. Wire incoming Web -> Phone clipboard bridge callback
-        clipboardSessionStore.onItemAddedFromWeb = { item ->
-            serviceScope.launch {
-                clipboardBridge.handleIncomingWebClipboard(item)
-            }
-        }
-
-        // 6. Start HTTP Server Engine
+        // 5. Start HTTP Server Engine
         val started = localServerEngine.startServer(networkState.selectedPort)
         if (!started) {
             handleStopServer()
             return
         }
 
-        // 7. Announce the server on the LAN (UDP + mDNS) so peers find it instantly
+        // 6. Announce the server on the LAN (UDP + mDNS) so peers find it instantly
         discoveryBroadcaster.start(networkState.selectedPort)
 
-        // 8. Reset stop flag and monitor network & clipboard mode
+        // 7. Reset stop flag and monitor the network
         isUserStopping = false
         startNetworkMonitoring(networkState.selectedPort)
-        startClipboardModeMonitoring()
+        startUploadApprovalMonitoring()
     }
 
-    private fun startClipboardModeMonitoring() {
-        clipboardModeObserverJob?.cancel()
-        clipboardModeObserverJob = serviceScope.launch {
-            clipboardSessionStore.mode.collectLatest {
-                if (currentActiveServerUrl.isNotEmpty() && !isUserStopping) {
-                    val updatedNotification = buildServerNotification(currentActiveServerUrl)
-                    val notificationManager = getSystemService(NOTIFICATION_SERVICE) as? NotificationManager
-                    notificationManager?.notify(NOTIFICATION_ID, updatedNotification)
+    /** Live notification the moment a guest asks to send a file. Tapping it
+     *  opens the dashboard where the Approve / Deny dialog is waiting. */
+    private fun startUploadApprovalMonitoring() {
+        uploadApprovalObserverJob?.cancel()
+        uploadApprovalObserverJob = serviceScope.launch {
+            uploadApprovalManager.pendingRequest.collectLatest { request ->
+                val notificationManager = getSystemService(NOTIFICATION_SERVICE) as? NotificationManager
+                if (request != null) {
+                    val openAppIntent = Intent(this@ServerForegroundService, MainActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    }
+                    val openAppPendingIntent = PendingIntent.getActivity(
+                        this@ServerForegroundService,
+                        3,
+                        openAppIntent,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                    val sizeText = if (request.sizeBytes > 0) " (${formatNotificationSize(request.sizeBytes)})" else ""
+                    val incomingNotification = NotificationCompat.Builder(this@ServerForegroundService, CHANNEL_ID)
+                        .setContentTitle("Incoming file request")
+                        .setContentText("${request.fileName}$sizeText from ${request.clientIp} • Tap to approve")
+                        .setStyle(NotificationCompat.BigTextStyle()
+                            .bigText("\"${request.fileName}\"$sizeText from ${request.clientIp}. Tap to approve or deny this transfer."))
+                        .setSmallIcon(R.drawable.ic_server_notification)
+                        .setContentIntent(openAppPendingIntent)
+                        .setOngoing(false)
+                        .setAutoCancel(true)
+                        .setPriority(NotificationCompat.PRIORITY_HIGH)
+                        .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+                        .build()
+                    notificationManager?.notify(INCOMING_FILE_NOTIFICATION_ID, incomingNotification)
+                } else {
+                    notificationManager?.cancel(INCOMING_FILE_NOTIFICATION_ID)
                 }
             }
+        }
+    }
+
+    private fun formatNotificationSize(bytes: Long): String {
+        return when {
+            bytes >= 1_000_000_000 -> String.format(java.util.Locale.US, "%.1f GB", bytes / 1e9)
+            bytes >= 1_000_000 -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1e6)
+            bytes >= 1_000 -> String.format(java.util.Locale.US, "%.0f KB", bytes / 1e3)
+            else -> "$bytes B"
         }
     }
 
     private fun startNetworkMonitoring(activePort: Int) {
         networkMonitorJob?.cancel()
         networkMonitorJob = serviceScope.launch {
-            networkInfoProvider.observeNetworkState().collectLatest { state ->
+            // The flow always reports the port the server is actually bound to, so
+            // the URL can never flap to a phantom alternate port and trigger a
+            // bogus session teardown.
+            networkInfoProvider.observeNetworkState(activePort).collectLatest { state ->
                 if (state.isConnected && state.selectedIpAddress != null) {
                     // Network is healthy / recovered!
                     reconnectJob?.cancel()
@@ -171,10 +196,13 @@ class ServerForegroundService : Service() {
                         currentActiveServerUrl = newUrl
                     } else if (currentActiveServerUrl != newUrl) {
                         // Candidate handover: only tear sessions down once the new URL is still
-                        // reported after a short settle delay. A transient mode flicker (e.g. a
-                        // hotspot client briefly leaving the detection window) must not kill
-                        // guest streams or rotate pairing tokens.
-                        if (urlChangeConfirmJob?.isActive != true) {
+                        // reported after a short settle delay AND the host IP truly changed.
+                        // A cosmetic URL difference (same IP, port or label churn) or a
+                        // transient mode flicker must never rotate pairing tokens or rip
+                        // guest sockets away mid-transfer.
+                        val currentIp = currentActiveServerUrl.substringAfter("://").substringBefore(":")
+                        val ipActuallyChanged = state.selectedIpAddress != currentIp
+                        if (ipActuallyChanged && urlChangeConfirmJob?.isActive != true) {
                             urlChangeConfirmJob = serviceScope.launch {
                                 delay(URL_CHANGE_SETTLE_MS)
                                 if (isUserStopping) return@launch
@@ -182,6 +210,7 @@ class ServerForegroundService : Service() {
                                 val confirmedUrl = confirmed.serverUrl
                                     ?: "http://${confirmed.selectedIpAddress}:$activePort"
                                 if (confirmed.selectedIpAddress != null &&
+                                    confirmed.selectedIpAddress != currentIp &&
                                     confirmedUrl == newUrl &&
                                     confirmedUrl != currentActiveServerUrl
                                 ) {
@@ -200,7 +229,12 @@ class ServerForegroundService : Service() {
                     val notificationManager = getSystemService(NOTIFICATION_SERVICE) as? NotificationManager
                     notificationManager?.notify(NOTIFICATION_ID, activeNotification)
                 } else if (!isUserStopping && reconnectJob == null) {
-                    // Connection lost: initiate exponential backoff reconnection
+                    // Connection lost: keep listening (the server socket is bound to
+                    // 0.0.0.0 and does not depend on any interface), notify the user
+                    // with a reconnecting badge, and flip back to RUNNING as soon as
+                    // any interface returns. The server is never auto-stopped here —
+                    // killing a healthy listener because USB/Wi-Fi blipped used to
+                    // drop every guest session.
                     startReconnectionBackoff(activePort)
                 }
             }
@@ -213,11 +247,10 @@ class ServerForegroundService : Service() {
             localServerEngine.setReconnectingStatus(true)
 
             val backoffDelays = listOf(2_000L, 4_000L, 8_000L, 16_000L)
-            var reconnected = false
+            val totalAttempts = backoffDelays.size
 
             for ((index, delayMs) in backoffDelays.withIndex()) {
                 val attempt = index + 1
-                val totalAttempts = backoffDelays.size
 
                 val reconnectNotification = buildReconnectingNotification(attempt, totalAttempts)
                 val notificationManager = getSystemService(NOTIFICATION_SERVICE) as? NotificationManager
@@ -229,19 +262,23 @@ class ServerForegroundService : Service() {
 
                 val currentState = networkInfoProvider.getNetworkState(overridePort = activePort)
                 if (currentState.isConnected && currentState.selectedIpAddress != null) {
-                    reconnected = true
                     localServerEngine.setReconnectingStatus(false)
 
                     currentActiveServerUrl = currentState.serverUrl ?: "http://${currentState.selectedIpAddress}:$activePort"
                     val activeNotification = buildServerNotification(currentActiveServerUrl)
                     notificationManager?.notify(NOTIFICATION_ID, activeNotification)
-                    break
+                    return@launch
                 }
             }
 
-            if (!reconnected && !isUserStopping) {
-                // All backoff attempts exhausted (total 30 seconds): shut down server safely
-                handleStopServer()
+            // All backoff attempts exhausted: keep the server RUNNING and keep the
+            // reconnecting badge up. The HTTP listener is bound to the wildcard
+            // address and stays fully functional; the moment an interface comes
+            // back the network observer flips the status automatically.
+            if (!isUserStopping) {
+                val stillWaiting = buildReconnectingNotification(totalAttempts, totalAttempts)
+                val notificationManager = getSystemService(NOTIFICATION_SERVICE) as? NotificationManager
+                notificationManager?.notify(NOTIFICATION_ID, stillWaiting)
             }
 
             reconnectJob = null
@@ -251,29 +288,24 @@ class ServerForegroundService : Service() {
     private fun handleStopServer() {
         isUserStopping = true
 
-        // 1. Unregister clipboard web-write callback & clear echo state
-        clipboardSessionStore.onItemAddedFromWeb = null
-        clipboardBridge.clearEchoGuard()
-        clipboardBridge.cancelPendingNotifications()
-
-        // 2. Cancel observers & jobs
+        // 1. Cancel observers & jobs
         networkMonitorJob?.cancel()
         networkMonitorJob = null
         reconnectJob?.cancel()
         reconnectJob = null
-        clipboardModeObserverJob?.cancel()
-        clipboardModeObserverJob = null
+        uploadApprovalObserverJob?.cancel()
+        uploadApprovalObserverJob = null
 
-        // 3. Stop server engine safely (flushes & closes all open sockets, wipes RAM clipboard store)
+        // 2. Stop server engine safely (flushes & closes all open sockets)
         localServerEngine.stopServer("Stop Requested")
 
-        // 3b. Stop LAN discovery announcements together with the HTTP listener
+        // 2b. Stop LAN discovery announcements together with the HTTP listener
         discoveryBroadcaster.stop()
 
-        // 4. Release CPU & Wi-Fi Locks
+        // 3. Release CPU & Wi-Fi Locks
         lockManager.releaseLocks()
 
-        // 5. Remove notification & stop service
+        // 4. Remove notification & stop service
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -324,24 +356,6 @@ class ServerForegroundService : Service() {
                 "Stop Server",
                 stopPendingIntent
             )
-
-        // Dynamically include "Send Clipboard" action only in TWO_WAY mode
-        if (clipboardSessionStore.mode.value == ClipboardMode.TWO_WAY) {
-            val sendClipboardIntent = Intent(this, ClipboardPushActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-            }
-            val sendClipboardPendingIntent = PendingIntent.getActivity(
-                this,
-                2,
-                sendClipboardIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            builder.addAction(
-                R.drawable.ic_server_notification,
-                getString(R.string.clipboard_notification_send_action),
-                sendClipboardPendingIntent
-            )
-        }
 
         return builder.build()
     }
@@ -399,5 +413,6 @@ class ServerForegroundService : Service() {
 
         val CHANNEL_ID = BuildConfig.NOTIFICATION_CHANNEL_ID
         val NOTIFICATION_ID = BuildConfig.NOTIFICATION_ID
+        const val INCOMING_FILE_NOTIFICATION_ID = 1002
     }
 }

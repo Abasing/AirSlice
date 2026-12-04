@@ -23,7 +23,6 @@ class HostUrlChangeTest {
     private lateinit var connectedSessionManager: ConnectedSessionManager
     private lateinit var connectionApprovalManager: ConnectionApprovalManager
     private lateinit var hotspotClientTracker: HotspotClientTracker
-    private lateinit var clipboardRateLimiter: ClipboardRateLimiter
     private lateinit var activeClientSockets: MutableSet<Socket>
     private lateinit var hostUrlChangeHandler: HostUrlChangeHandler
 
@@ -43,6 +42,10 @@ class HostUrlChangeTest {
         override suspend fun setKeepScreenOn(keepScreenOn: Boolean) {}
         override fun getSharedFolders(): Flow<Set<String>> = emptyFlow()
         override suspend fun setSharedFolders(folders: Set<String>) {}
+        override fun getAcceptIncomingFiles(): Flow<Boolean> = emptyFlow()
+        override suspend fun setAcceptIncomingFiles(accept: Boolean) {}
+        override fun getAllowedSenderIps(): Flow<Set<String>> = emptyFlow()
+        override suspend fun setAllowedSenderIps(ips: Set<String>) {}
     }
 
     @Before
@@ -51,7 +54,6 @@ class HostUrlChangeTest {
         connectedSessionManager = ConnectedSessionManager()
         connectionApprovalManager = ConnectionApprovalManager()
         hotspotClientTracker = HotspotClientTracker()
-        clipboardRateLimiter = ClipboardRateLimiter()
         activeClientSockets = Collections.newSetFromMap(ConcurrentHashMap())
 
         hostUrlChangeHandler = HostUrlChangeHandler(
@@ -59,7 +61,6 @@ class HostUrlChangeTest {
             connectedSessionManager = connectedSessionManager,
             connectionApprovalManager = connectionApprovalManager,
             hotspotClientTracker = hotspotClientTracker,
-            clipboardRateLimiter = clipboardRateLimiter,
             activeClientSockets = activeClientSockets
         )
     }

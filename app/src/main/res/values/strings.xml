@@ -1,6 +1,9 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="notification_permission_required">Notification permission is required to run the background server service.</string>
     <string name="storage_permission_required">All Files Access permission is required to serve local files.</string>
+    <string name="storage_scan_unhealthy_title">Storage grant is not taking effect</string>
+    <string name="storage_scan_unhealthy_body">All Files Access is on, but Android is still refusing folder scans for this session — guests would see empty folders. Stop the server and start it again (restart the phone once if it persists).</string>
+    <string name="restart_server_action">Restart Server</string>
     <string name="connect_wifi_or_hotspot_prompt">Please connect to Wi-Fi or turn on Mobile Hotspot to start the server.</string>
     <string name="copied_toast_format">Copied %1$s to clipboard!</string>
     <string name="server_url_label">Server URL</string>
@@ -12,6 +15,13 @@
     <string name="connection_request_message">%1$s (%2$s) wants to access your files.</string>
     <string name="approve_one_tap">Approve (1-Tap)</string>
     <string name="deny">Deny</string>
+    <!-- Incoming file approval (host must accept guest uploads) -->
+    <string name="incoming_file_title">Incoming File</string>
+    <string name="incoming_file_message">"%1$s" from %2$s wants to be saved on your phone. Accept this file?</string>
+    <string name="accept_file">Accept File</string>
+    <!-- Per-device send permission -->
+    <string name="may_send_files">May send files</string>
+    <string name="cannot_send_files">Cannot send files</string>
     <string name="network_server_status_title">Network &amp; Server Status</string>
     <string name="active_interface_endpoint_label">Active Interface &amp; Endpoint</string>
     <string name="offline">Offline</string>
@@ -26,10 +36,6 @@
     <string name="topology_offline_route">No active network interface</string>
     <string name="guidance_wifi_tip">Tip: For faster direct transfers without router congestion, you can enable phone hotspot (5 GHz preferred).</string>
     <string name="close">Close</string>
-    <string name="exit_dialog_title">Server is Running</string>
-    <string name="exit_dialog_message">The local file server is currently active. Would you like to keep it running in the background to continue file transfers, or stop the server and exit?</string>
-    <string name="run_in_background">Run in Background</string>
-    <string name="stop_and_exit">Stop and Exit</string>
     <string name="open_hotspot_settings">Open Hotspot Settings</string>
     <string name="hotspot_turbo_mode_active">Hotspot Turbo Mode Active</string>
     <string name="usb_tethering_mode_active">USB Tethering Mode Active</string>
@@ -76,7 +82,7 @@
     <string name="section_appearance">Appearance &amp; Language</string>
     <string name="section_security">Security &amp; Access</string>
     <string name="section_server_files">Server &amp; File Preferences</string>
-    <string name="section_about">About &amp; Developer</string>
+    <string name="section_about">About</string>
 
     <string name="theme_setting_title">App Theme</string>
     <string name="theme_setting_desc">Select Light, Dark, or System Default theme</string>
@@ -85,6 +91,8 @@
 
     <string name="require_pin_title">Require PIN on Connection</string>
     <string name="require_pin_desc">Require 4-digit PIN for web browser access</string>
+    <string name="accept_incoming_title">Accept Files from Guests</string>
+    <string name="accept_incoming_desc">Guests must ask and you approve every incoming file before it is saved</string>
     <string name="show_hidden_title">Show Hidden Files</string>
     <string name="show_hidden_desc">Display files and folders starting with \".\"</string>
     <string name="shared_folders_title">Shared Folders</string>
@@ -99,8 +107,6 @@
     <string name="keep_screen_on_title">Keep Screen On</string>
     <string name="keep_screen_on_desc">Prevent screen sleep while server is running</string>
 
-    <string name="developer_title">Forked from</string>
-    <string name="developer_name" translatable="false">EngAnasMuhammad/AirSlice</string>
     <string name="github_title">GitHub Repository</string>
     <string name="github_url_display" translatable="false">github.com/Abasing/AirSlice</string>
 
@@ -121,38 +127,6 @@
     <string name="back">Back</string>
     <string name="app_features">Fast Direct Wireless Transfer • Offline First</string>
 
-    <!-- Shared Clipboard Manager -->
-    <string name="clipboard_section_title">Shared Clipboard</string>
-    <string name="clipboard_mode_off">Off</string>
-    <string name="clipboard_mode_receive">Receive</string>
-    <string name="clipboard_mode_twoway">Two-Way</string>
-    <string name="clipboard_desc_off">Clipboard sharing is disabled</string>
-    <string name="clipboard_desc_receive">Web → Phone only (Browser cannot read phone)</string>
-    <string name="clipboard_desc_twoway">Phone ↔ Web full sync</string>
-    <string name="clipboard_send_phone_action">Send Phone Clipboard</string>
-    <string name="clipboard_custom_input_hint">Type text to share with Web…</string>
-    <string name="clipboard_send_text_button">Send</string>
-    <string name="clipboard_clear_action">Clear</string>
-    <string name="clipboard_privacy_note">Kept in RAM only — cleared when server stops</string>
-    <string name="clipboard_empty_history">No clipboard items in this session</string>
-    <string name="clipboard_source_phone">Phone</string>
-    <string name="clipboard_source_web">Web</string>
-    <string name="clipboard_copied_toast">Copied to clipboard</string>
-    <string name="clipboard_web_received_title">New Web Clipboard Content</string>
-    <string name="clipboard_copy_action">Copy</string>
-    <string name="clipboard_channel_name">AirSlice Clipboard</string>
-    <string name="clipboard_channel_desc">Notifications for incoming web clipboard items</string>
-    <string name="clipboard_sent_to_web">Sent to AirSlice Web</string>
-    <string name="clipboard_skipped_sensitive">Skipped sensitive clipboard content</string>
-    <string name="clipboard_empty">Clipboard is empty</string>
-    <string name="clipboard_too_large">Clipboard text exceeds 64 KB limit</string>
-    <string name="clipboard_sharing_disabled">Clipboard sharing is OFF</string>
-    <string name="clipboard_already_synced">Content already synced</string>
-    <string name="clipboard_notification_send_action">Send Clipboard</string>
-    <string name="clipboard_share_sheet_received">Text shared with AirSlice</string>
-    <string name="clipboard_share_enable_prompt">Clipboard sharing is currently OFF. Turn on Two-Way to send?</string>
-    <string name="clipboard_share_server_stopped">Start the server first to share with connected devices</string>
-    <string name="clipboard_enable_and_send">Enable &amp; Send</string>
     <string name="standby">Standby</string>
     <string name="start_broadcast">Start Broadcast</string>
     <string name="broadcast_subtitle">Stream media from your phone to any browser on your local link.</string>
@@ -178,4 +152,5 @@
     <string name="guest_empty_folder">This folder is empty</string>
     <string name="guest_listing_error">Could not load folder contents</string>
     <string name="guest_retry">Retry</string>
+    <string name="server_still_running_toast">The file server keeps running in the background — stop it from the notification</string>
 </resources>

@@ -2,14 +2,14 @@
 //
 // Layout mirrors the approved prototype: a seamless 42px title bar with live
 // pills (connection, host, visibility), a Fluent nav rail (Stream & Media /
-// File Relay / This PC Host / Shared Clipboard / Settings), a 16:9 media grid
+// File Relay / This PC Host / Settings), a 16:9 media grid
 // with thumbnails and 2px progress hairlines, and a dynamic-island dock pill
 // (top or right edge, per Settings) that keeps playback state visible.
 //
 // Backend rules are unchanged: every network/player action runs on worker
 // threads publishing into AppShared, so the UI thread never blocks.
 
-use crate::api::{parse_ndjson_line, AirSliceClient, ClipboardEntry, FileItem, FolderHeader, NdjsonRecord, ServerInfo, StorageInfo};
+use crate::api::{parse_ndjson_line, AirSliceClient, FileItem, FolderHeader, NdjsonRecord, ServerInfo, StorageInfo};
 use crate::discovery::{DiscoveryHandle, DiscoveredPhone};
 use crate::host::{HostConfig, HostEngine};
 use crate::player::{resolve_mpv_exe, MpvPlayer};
@@ -36,7 +36,6 @@ enum NavTab {
     Stream,
     Relay,
     Host,
-    Clipboard,
     Settings,
 }
 
@@ -70,10 +69,6 @@ pub struct AppShared {
     generation: u64,
     pending_initial_load: bool,
     update_state: UpdateUiState,
-    // Shared clipboard cache (worker-published, UI-rendered).
-    clip_entries: Vec<ClipboardEntry>,
-    clip_status: Option<String>,
-    clip_busy: bool,
 }
 
 impl AppShared {
@@ -104,9 +99,6 @@ impl AppShared {
             generation: 0,
             pending_initial_load: false,
             update_state: UpdateUiState::Idle,
-            clip_entries: Vec::new(),
-            clip_status: None,
-            clip_busy: false,
         }
     }
 }
@@ -137,8 +129,6 @@ pub struct AirSliceApp {
     sort_mode: usize, // 0 name / 1 size
     sort_asc: bool,
     selection: HashSet<String>,
-    // Clipboard view bookkeeping (results live in AppShared).
-    last_clip_fetch: Instant,
     // Resume toast ("Resumed at 24:18 • Start Over").
     resume_toast: Option<(String, String, Instant)>, // (message, host|path, at)
     // Dock pill ("dynamic island").
@@ -148,8 +138,6 @@ pub struct AirSliceApp {
     host_path_input: String,
     // Settings port field edit buffer.
     port_input: String,
-    // Clipboard send box.
-    clip_input: String,
     last_resume_write: Instant,
 }
 
@@ -175,13 +163,11 @@ impl AirSliceApp {
             sort_mode: 0,
             sort_asc: true,
             selection: HashSet::new(),
-            last_clip_fetch: Instant::now() - Duration::from_secs(10),
             resume_toast: None,
             docked: false,
             dock_saved: None,
             host_path_input: String::new(),
             port_input: String::new(),
-            clip_input: String::new(),
             last_resume_write: Instant::now(),
         };
         app.port_input = app.settings.host_port.to_string();
@@ -915,14 +901,6 @@ impl eframe::App for AirSliceApp {
             }
         }
 
-        // Clipboard view auto-refreshes every 5 seconds.
-        if screen == Screen::Browse
-            && self.nav == NavTab::Clipboard
-            && self.last_clip_fetch.elapsed() >= Duration::from_secs(5)
-        {
-            self.fetch_clipboard();
-        }
-
         let needs_initial_load = self
             .shared
             .lock()
@@ -977,7 +955,6 @@ impl eframe::App for AirSliceApp {
                 match self.nav {
                     NavTab::Stream | NavTab::Relay => self.ui_media_view(ctx),
                     NavTab::Host => self.ui_host(ctx),
-                    NavTab::Clipboard => self.ui_clipboard(ctx),
                     NavTab::Settings => self.ui_settings(ctx),
                 }
             }
@@ -1541,7 +1518,6 @@ impl AirSliceApp {
                     (NavTab::Stream, IconGlyph::Stream, ACCENT, "Stream & Media"),
                     (NavTab::Relay, IconGlyph::Folder, SKY, "File Relay"),
                     (NavTab::Host, IconGlyph::Monitor, GREEN, "This PC (Host)"),
-                    (NavTab::Clipboard, IconGlyph::Clipboard, KIND_AUDIO, "Shared Clipboard"),
                 ] {
                     if self.rail_item(ui, tab, glyph, tint, label) {
                         switch_to = Some(tab);
@@ -2759,241 +2735,6 @@ impl AirSliceApp {
 }
 
 // ---------------------------------------------------------------------------
-// Shared Clipboard (phone session; RAM-only, mirrors the web UI)
-// ---------------------------------------------------------------------------
-
-impl AirSliceApp {
-    fn fetch_clipboard(&mut self) {
-        self.last_clip_fetch = Instant::now();
-        let Some(client) = self.shared.lock().ok().and_then(|s| s.client.clone()) else {
-            return;
-        };
-        if let Ok(mut state) = self.shared.lock() {
-            state.clip_busy = true;
-        }
-        let shared = Arc::clone(&self.shared);
-        self.spawn(move || {
-            let status = client
-                .clipboard_status()
-                .ok()
-                .and_then(|value| value.get("mode").and_then(|m| m.as_str()).map(str::to_string));
-            let items = client.clipboard_items();
-            if let Ok(mut state) = shared.lock() {
-                state.clip_busy = false;
-                state.clip_status = status;
-                match items {
-                    Ok(items) => state.clip_entries = items,
-                    Err(err) => {
-                        if state.clip_entries.is_empty() {
-                            state.clip_status = Some(format!("Unavailable: {err}"));
-                        }
-                    }
-                }
-            }
-        });
-    }
-
-    fn push_clipboard(&mut self, text: String) {
-        if text.trim().is_empty() {
-            return;
-        }
-        let Some(client) = self.shared.lock().ok().and_then(|s| s.client.clone()) else {
-            return;
-        };
-        self.set_status("Sending to phone…");
-        let shared = Arc::clone(&self.shared);
-        self.spawn(move || match client.clipboard_push(&text) {
-            Ok(()) => {
-                if let Ok(mut state) = shared.lock() {
-                    state.status_line = Some(("Sent to phone clipboard".to_string(), Instant::now()));
-                }
-            }
-            Err(err) => {
-                if let Ok(mut state) = shared.lock() {
-                    state.status_line = Some((format!("Send failed: {err}"), Instant::now()));
-                }
-            }
-        });
-    }
-
-    fn ui_clipboard(&mut self, ctx: &egui::Context) {
-        let mut send_pressed = false;
-        let mut clear_pressed = false;
-        egui::CentralPanel::default()
-            .frame(egui::Frame::default().fill(BG_CANVAS).inner_margin(egui::Margin::same(18.0)))
-            .show(ctx, |ui| {
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.vertical(|ui| {
-                                ui.label(egui::RichText::new("Shared Clipboard").size(17.0).strong().color(TEXT_MAIN));
-                                ui.label(
-                                    egui::RichText::new("Instant zero-cloud text sync between this PC and the phone")
-                                        .size(11.5)
-                                        .color(TEXT_DIM),
-                                );
-                            });
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if let Ok(state) = self.shared.lock() {
-                                    let label = match state.clip_status.as_deref() {
-                                        Some("TWO_WAY") => "Two-way sync active",
-                                        Some("RECEIVE_ONLY") => "Phone: receive only",
-                                        Some("OFF") => "Clipboard sharing OFF on phone",
-                                        Some(other) => other,
-                                        None => "Checking phone…",
-                                    };
-                                    let (dot, text) = if state.clip_status.as_deref() == Some("OFF") {
-                                        (AMBER, AMBER)
-                                    } else {
-                                        (GREEN, TEXT_MAIN)
-                                    };
-                                    ui.label(egui::RichText::new(label).size(11.5).strong().color(text).background_color(dot.gamma_multiply(0.12)));
-                                }
-                            });
-                        });
-                        ui.add_space(10.0);
-
-                        card(ui, |ui| {
-                            ui.label(
-                                egui::RichText::new("PUSH TEXT TO PHONE CLIPBOARD")
-                                    .size(10.5)
-                                    .strong()
-                                    .color(TEXT_FAINT),
-                            );
-                            ui.add_space(4.0);
-                            ui.add(
-                                egui::TextEdit::multiline(&mut self.clip_input)
-                                    .hint_text("Paste a stream link, a code, or a command snippet…")
-                                    .desired_rows(3)
-                                    .desired_width(ui.available_width()),
-                            );
-                            ui.add_space(6.0);
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    egui::RichText::new("Shortcut: Ctrl+Enter")
-                                        .size(10.5)
-                                        .color(TEXT_FAINT),
-                                );
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if ui
-                                        .add(
-                                            egui::Button::new(
-                                                egui::RichText::new("Send to Phone")
-                                                    .size(12.0)
-                                                    .strong()
-                                                    .color(egui::Color32::from_rgb(9, 9, 11)),
-                                            )
-                                            .fill(WHITE)
-                                            .stroke(egui::Stroke::NONE)
-                                            .rounding(egui::Rounding::same(999.0))
-                                            .min_size(egui::vec2(0.0, 30.0)),
-                                        )
-                                        .clicked()
-                                    {
-                                        send_pressed = true;
-                                    }
-                                });
-                            });
-                            if ui.input(|i| i.key_pressed(egui::Key::Enter))
-                                && ui.input(|i| i.modifiers.ctrl)
-                            {
-                                send_pressed = true;
-                            }
-                        });
-
-                        ui.add_space(12.0);
-                        ui.horizontal(|ui| {
-                            section_label(ui, "Session history");
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui
-                                    .add(
-                                        egui::Button::new(egui::RichText::new("Clear session").size(11.0).color(RED))
-                                            .fill(RED.gamma_multiply(0.12))
-                                            .rounding(egui::Rounding::same(999.0)),
-                                    )
-                                    .clicked()
-                                {
-                                    clear_pressed = true;
-                                }
-                                if self
-                                    .shared
-                                    .lock()
-                                    .map(|s| s.clip_busy)
-                                    .unwrap_or(false)
-                                {
-                                    ui.add(egui::Spinner::new().size(13.0));
-                                }
-                            });
-                        });
-                        ui.add_space(6.0);
-                        let entries = self
-                            .shared
-                            .lock()
-                            .ok()
-                            .map(|s| s.clip_entries.clone())
-                            .unwrap_or_default();
-                        if entries.is_empty() {
-                            ui.label(
-                                egui::RichText::new("No clipboard items yet — anything sent from the phone or this PC shows up here.")
-                                    .size(11.5)
-                                    .color(TEXT_FAINT),
-                            );
-                        } else {
-                            for entry in entries {
-                                let time = if entry.timestamp > 0 {
-                                    system_time_label(entry.timestamp)
-                                } else {
-                                    String::new()
-                                };
-                                egui::Frame::default()
-                                    .fill(SURFACE_1)
-                                    .stroke(egui::Stroke::new(1.0_f32, HAIRLINE))
-                                    .rounding(egui::Rounding::same(12.0))
-                                    .inner_margin(egui::Margin::symmetric(14.0, 8.0))
-                                    .show(ui, |ui| {
-                                        ui.horizontal(|ui| {
-                                            let source_color = if entry.source == "PC" { SKY } else { GREEN };
-                                            ui.label(
-                                                egui::RichText::new(entry.source.to_uppercase())
-                                                    .size(9.5)
-                                                    .strong()
-                                                    .color(source_color)
-                                                    .background_color(source_color.gamma_multiply(0.14)),
-                                            );
-                                            ui.label(egui::RichText::new(time).size(10.5).color(TEXT_FAINT));
-                                        });
-                                        ui.add(
-                                            egui::Label::new(
-                                                egui::RichText::new(&entry.text).size(12.5).color(TEXT_MAIN),
-                                            )
-                                            .truncate(),
-                                        )
-                                        .on_hover_text(&entry.text);
-                                    });
-                                ui.add_space(6.0);
-                            }
-                        }
-                    });
-            });
-        if send_pressed {
-            let text = self.clip_input.clone();
-            self.push_clipboard(text);
-        }
-        if clear_pressed {
-            let Some(client) = self.shared.lock().ok().and_then(|s| s.client.clone()) else {
-                return;
-            };
-            self.spawn(move || {
-                let _ = client.clipboard_clear();
-            });
-            self.set_status("Session cleared on the phone");
-            self.fetch_clipboard();
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Settings & diagnostics
 // ---------------------------------------------------------------------------
 
@@ -3300,23 +3041,6 @@ fn pretty_connection(mode: &str) -> &'static str {
         "PC_HOST" => "PC share",
         _ => "Wi-Fi",
     }
-}
-
-fn system_time_label(millis: u64) -> String {
-    let seconds = (millis / 1000) as i64;
-    let days = seconds.div_euclid(86_400);
-    let rem = seconds.rem_euclid(86_400);
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    let y = if m <= 2 { y + 1 } else { y };
-    format!("{y:04}-{m:02}-{d:02} {:02}:{:02}", rem / 3600, (rem % 3600) / 60)
 }
 
 fn toggle_maximize(ui: &egui::Ui) {

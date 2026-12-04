@@ -25,6 +25,8 @@ data class SettingsUiState(
     val keepScreenOn: Boolean = false,
     /** Absolute paths of folders guests may see. Empty = share the whole storage. */
     val sharedFolders: Set<String> = emptySet(),
+    /** Whether guests may send files to the phone at all (default OFF). */
+    val acceptIncomingFiles: Boolean = false,
     /** Top-level storage folders offered in the share picker. */
     val topLevelFolders: List<String> = emptyList(),
 )
@@ -67,6 +69,10 @@ class SettingsViewModel @Inject constructor(
             _uiState.value = _uiState.value.copy(sharedFolders = folders)
         }.launchIn(viewModelScope)
 
+        settingsRepository.getAcceptIncomingFiles().onEach { accept ->
+            _uiState.value = _uiState.value.copy(acceptIncomingFiles = accept)
+        }.launchIn(viewModelScope)
+
         viewModelScope.launch(Dispatchers.IO) {
             val folders = fileManager.listTopLevelFolders().map { it.absolutePath }
             _uiState.value = _uiState.value.copy(topLevelFolders = folders)
@@ -88,6 +94,12 @@ class SettingsViewModel @Inject constructor(
     fun setRequirePinAuth(requirePin: Boolean) {
         viewModelScope.launch {
             settingsRepository.setRequirePinAuth(requirePin)
+        }
+    }
+
+    fun setAcceptIncomingFiles(accept: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setAcceptIncomingFiles(accept)
         }
     }
 
