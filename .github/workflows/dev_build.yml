@@ -3,20 +3,18 @@ name: AirSlice Development Build
 # Every push to develop cuts the next numbered development build:
 #
 #   1. compute N from the existing dev-N tag ledger;
-#   2. run the unit test suite (a failure stops everything);
-#   3. build a debug APK from the exact pushed tree;
-#   4. tag dev-N (lightweight) on that commit;
-#   5. publish AirSlice-v<versionName>-dev.N-debug.apk as a PRERELEASE with
-#      auto-generated notes covering the commits since the previous tag.
+#   2. decide per component — Android app, Windows desktop — whether code
+#      changed since the previous build; a component that did not change is
+#      NOT rebuilt: its artifact is copied verbatim from the newest release
+#      that already ships it, so a phone-only fix never pays for a Windows
+#      rebuild and vice versa;
+#   3. build exactly what changed (unit tests gate the Android build);
+#   4. publish ONE prerelease tagged dev-N carrying the APK, the installer
+#      and the portable zip.
 #
-# Development builds are distinct from formal releases: they are debug
-# builds, always published as prereleases, and never cut from main. A
-# build or test failure pushes no tag and publishes no release, so the
-# next run reuses the same number. Pushes carrying [skip ci] postpone
-# their build to the next push.
-
-# Documentation-only pushes (README, LICENSE, ...) skip the build; the next
-# push touching app code cuts the build.
+# A build or test failure pushes no tag and publishes no release, so the
+# next run reuses the same number. Documentation-only pushes skip the run
+# entirely. Releases from main are handled by main_release.yml instead.
 
 on:
   push:
@@ -26,6 +24,7 @@ on:
       - 'LICENSE'
       - '.gitignore'
       - 'docs/**'
+      - '.github/**'
   workflow_dispatch:
 
 concurrency:
@@ -36,9 +35,18 @@ permissions:
   contents: write
 
 jobs:
-  dev-build:
+  plan:
+    name: Plan the development build
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 15
+
+    outputs:
+      next: ${{ steps.plan.outputs.next }}
+      version: ${{ steps.plan.outputs.version }}
+      apk_name: ${{ steps.plan.outputs.apk_name }}
+      build_android: ${{ steps.plan.outputs.build_android }}
+      build_windows: ${{ steps.plan.outputs.build_windows }}
+      body: ${{ steps.plan.outputs.body }}
 
     steps:
       - name: Checkout develop
@@ -47,66 +55,142 @@ jobs:
           ref: develop
           fetch-depth: 0
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'zulu'
-          java-version: '17'
-
-      - name: Setup Gradle & Build Cache
-        uses: gradle/actions/setup-gradle@v3
-        with:
-          gradle-version: wrapper
-
-      - name: Compute next development build number
-        id: build-number
+      - name: Plan builds and reuse unchanged artifacts
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
+          REPO="$GITHUB_REPOSITORY"
+
+          # 1. Next build number from the dev-N tag ledger
           git fetch --tags --force
           LAST_TAG=$(git tag --list 'dev-*' --sort=-v:refname | head -1)
           LAST_N=${LAST_TAG#dev-}
           NEXT_N=$(( ${LAST_N:-0} + 1 ))
+          NEXT="dev-${NEXT_N}"
           VERSION=$(grep -oP 'versionName = "\K[0-9.]+' app/build.gradle.kts)
-          echo "next=dev-${NEXT_N}" >> "$GITHUB_OUTPUT"
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "artifact=AirSlice-v${VERSION}-dev.${NEXT_N}-debug.apk" >> "$GITHUB_OUTPUT"
-          echo "Development build dev-${NEXT_N} for versionName ${VERSION}"
+          APK_NAME="AirSlice-v${VERSION}-dev.${NEXT_N}-debug.apk"
 
-      - name: Run unit tests
-        run: ./gradlew testDebugUnitTest --stacktrace
+          # 2. Which components changed since the previous development build?
+          APP_PATHS="app/ gradle/ gradle.properties gradlew settings.gradle.kts build.gradle.kts"
+          if [ -n "$LAST_TAG" ]; then
+            git diff --stat "$LAST_TAG"..HEAD -- $APP_PATHS desktop/
+          fi
 
-      - name: Upload test results on failure
-        if: failure()
+          # Newest release ledger, newest first; walked per component below
+          gh api "repos/$REPO/releases?per_page=100" --paginate \
+            | jq -r '.[] | [.tag_name, ([.assets[].name] | join(","))] | @tsv' \
+            > /tmp/releases.tsv || true
+
+          # 3. Reuse walk, run for BOTH components: the newest release whose
+          #    tag already contains the last commit touching a component
+          #    ships an up-to-date artifact — copy it instead of paying for
+          #    a rebuild. A component whose last change is not contained in
+          #    any shipped release is rebuilt.
+          reuse_android=false
+          build_android=true
+          lc=$(git log -1 --format='%H' -- $APP_PATHS)
+          while IFS=$'\t' read -r tag asset_names; do
+            [ -n "$tag" ] || continue
+            case "$asset_names" in AirSlice-*-debug.apk) ;; *) continue ;; esac
+            commit=$(git rev-parse -q --verify "refs/tags/$tag^{commit}" 2>/dev/null) || continue
+            git merge-base --is-ancestor "$lc" "$commit" || continue
+            mkdir -p reused-android
+            if gh release download "$tag" --repo "$REPO" \
+                 --pattern 'AirSlice-*-debug.apk' --dir reused-android --clobber; then
+              apk_file=$(find reused-android -name '*.apk' | head -1)
+              if [ -n "$apk_file" ]; then
+                mv "$apk_file" "reused-android/$APK_NAME"
+                reuse_android=true
+                build_android=false
+                echo "Android APK reused from $tag (no app change since its build)."
+                break
+              fi
+            fi
+            rm -rf reused-android
+          done < /tmp/releases.tsv
+
+          reuse_windows=false
+          build_windows=true
+          lc=$(git log -1 --format='%H' -- desktop/)
+          while IFS=$'\t' read -r tag asset_names; do
+            [ -n "$tag" ] || continue
+            case "$asset_names" in
+              *AirSlice-Setup.exe*AirSlice-Windows.zip*|*AirSlice-Windows.zip*AirSlice-Setup.exe*) ;;
+              *) continue ;;
+            esac
+            commit=$(git rev-parse -q --verify "refs/tags/$tag^{commit}" 2>/dev/null) || continue
+            git merge-base --is-ancestor "$lc" "$commit" || continue
+            mkdir -p reused-windows
+            if gh release download "$tag" --repo "$REPO" \
+                 --pattern 'AirSlice-Setup.exe' --pattern 'AirSlice-Windows.zip' \
+                 --dir reused-windows --clobber; then
+              if [ -f reused-windows/AirSlice-Setup.exe ] && [ -f reused-windows/AirSlice-Windows.zip ]; then
+                reuse_windows=true
+                build_windows=false
+                echo "Windows artifacts reused from $tag (no desktop change since its build)."
+                break
+              fi
+            fi
+            rm -rf reused-windows
+          done < /tmp/releases.tsv
+
+          # 4. Changelog: the complete title of every commit made since the
+          #    previous development build, in history order — the same format
+          #    the formal release carries, so a dev build says what changed.
+          if [ -n "$LAST_TAG" ]; then
+            CHANGELOG=$(git log --no-merges --format='- %s' "$LAST_TAG..HEAD")
+          else
+            CHANGELOG=$(git log --no-merges --format='- %s' HEAD)
+          fi
+          [ -n "$CHANGELOG" ] || CHANGELOG='- No tracked changes since the previous build.'
+          BODY=$(printf 'Automated development build %s of commit %s.\n\nThis is an unsigned debug APK for testing the latest development state on develop, shipped together with the Windows installer and portable build. Unchanged components are reused from the previous build instead of being rebuilt. Development builds are not stable releases.\n\n### Changelog\n\n%s' "$NEXT" "$GITHUB_SHA" "$CHANGELOG")
+
+          {
+            echo "next=$NEXT"
+            echo "version=$VERSION"
+            echo "apk_name=$APK_NAME"
+            echo "build_android=$build_android"
+            echo "build_windows=$build_windows"
+            echo "reuse_android=$reuse_android"
+            echo "reuse_windows=$reuse_windows"
+            echo "body<<BODY_EOF"
+            echo "$BODY"
+            echo "BODY_EOF"
+          } >> "$GITHUB_OUTPUT"
+          echo "Planned $NEXT: android=$build_android windows=$build_windows"
+
+      - name: Upload reused Android APK
+        if: steps.plan.outputs.reuse_android == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: unit-test-results-dev-${{ steps.build-number.outputs.next }}
-          path: app/build/reports/tests/testDebugUnitTest/
-          retention-days: 14
+          name: reused-android
+          path: reused-android/*
+          if-no-files-found: error
 
-      - name: Build debug APK
-        run: ./gradlew assembleDebug --stacktrace
-
-      - name: Rename APK artifact
-        run: |
-          mkdir -p dev_outputs
-          cp app/build/outputs/apk/debug/app-debug.apk "dev_outputs/${{ steps.build-number.outputs.artifact }}"
-
-      - name: Tag development build
-        run: |
-          git config user.name "Abasing"
-          git config user.email "zaminpro2.0@gmail.com"
-          git tag "${{ steps.build-number.outputs.next }}"
-          git push origin "${{ steps.build-number.outputs.next }}"
-
-      - name: Publish development build as prerelease
-        uses: softprops/action-gh-release@v2
+      - name: Upload reused Windows artifacts
+        if: steps.plan.outputs.reuse_windows == 'true'
+        uses: actions/upload-artifact@v4
         with:
-          tag_name: ${{ steps.build-number.outputs.next }}
-          name: Development Build ${{ steps.build-number.outputs.next }} (v${{ steps.build-number.outputs.version }})
-          draft: false
-          prerelease: true
-          generate_release_notes: true
-          files: dev_outputs/${{ steps.build-number.outputs.artifact }}
-          body: |
-            Automated development build ${{ steps.build-number.outputs.next }} of commit ${{ github.sha }}.
+          name: reused-windows
+          path: reused-windows/*
+          if-no-files-found: error
 
-            This is an unsigned debug APK for testing the latest development state on develop. Development builds are not stable releases.
+  release:
+    name: Cut the development prerelease
+    needs: plan
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.plan.outputs.next }}
+      title: Development Build ${{ needs.plan.outputs.next }} (v${{ needs.plan.outputs.version }})
+      body: ${{ needs.plan.outputs.body }}
+      prerelease: 'true'
+      make_latest: 'false'
+      generate_notes: 'false'
+      build_android: ${{ needs.plan.outputs.build_android }}
+      build_windows: ${{ needs.plan.outputs.build_windows }}
+      apk_task: assembleDebug
+      apk_name: ${{ needs.plan.outputs.apk_name }}
+      run_tests: 'true'
+    secrets: inherit

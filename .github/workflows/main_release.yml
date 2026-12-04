@@ -1,0 +1,196 @@
+name: AirSlice Main Release
+
+# Merging develop into main cuts the next formal release automatically:
+#
+#   1. the version comes from versionName in app/build.gradle.kts; when that
+#      tag already exists, the patch number is bumped until it is free, so
+#      every merge yields a fresh vX.Y.Z with no dev suffix;
+#   2. per component — Android app, Windows desktop — code that changed
+#      since the previous formal release is rebuilt; unchanged components
+#      reuse the artifact already shipped by the newest release carrying it;
+#   3. ONE full release is published (never a prerelease, marked Latest)
+#      whose body is the Changelog: the complete title of every commit made
+#      since the previous formal release.
+#
+# Development prereleases are cut by dev_build.yml from develop and do not
+# feed this description.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: main-release-main
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  plan:
+    name: Plan the main release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      title: ${{ steps.plan.outputs.title }}
+      body: ${{ steps.plan.outputs.body }}
+      apk_name: ${{ steps.plan.outputs.apk_name }}
+      build_android: ${{ steps.plan.outputs.build_android }}
+      build_windows: ${{ steps.plan.outputs.build_windows }}
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Plan builds, version and changelog
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          REPO="$GITHUB_REPOSITORY"
+          git fetch --tags --force
+
+          # 1. Version: versionName first; if that tag is already taken,
+          #    bump the patch number until the tag is free.
+          VERSION=$(grep -oP 'versionName = "\K[0-9.]+' app/build.gradle.kts)
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$VERSION"
+          TAG="v${VERSION}"
+          while git rev-parse -q --verify "refs/tags/$TAG" >/dev/null 2>&1; do
+            PATCH=$(( PATCH + 1 ))
+            TAG="v${MAJOR}.${MINOR}.${PATCH}"
+          done
+
+          # 2. Newest formal release tag reachable from this commit — the
+          #    baseline for both artifact reuse and the changelog.
+          LAST_MAIN=""
+          for t in $(git tag --list 'v*' --sort=-v:refname); do
+            if git merge-base --is-ancestor "$t" HEAD 2>/dev/null; then
+              LAST_MAIN="$t"
+              break
+            fi
+          done
+
+          APK_NAME="AirSlice-${TAG}-release.apk"
+          APP_PATHS="app/ gradle/ gradle.properties gradlew settings.gradle.kts build.gradle.kts"
+          if [ -n "$LAST_MAIN" ]; then
+            git diff --stat "$LAST_MAIN"..HEAD -- $APP_PATHS desktop/
+          fi
+
+          # 3. Release ledger, newest first; walked per component below
+          gh api "repos/$REPO/releases?per_page=100" --paginate \
+            | jq -r '.[] | [.tag_name, ([.assets[].name] | join(","))] | @tsv' \
+            > /tmp/releases.tsv || true
+
+          # 4. Reuse walk: the newest release whose tag already contains the
+          #    last commit touching a component ships an up-to-date artifact.
+          reuse_android=false
+          build_android=true
+          lc=$(git log -1 --format='%H' -- $APP_PATHS)
+          while IFS=$'\t' read -r tag asset_names; do
+            [ -n "$tag" ] || continue
+            case "$asset_names" in AirSlice-v*-release.apk) ;; *) continue ;; esac
+            commit=$(git rev-parse -q --verify "refs/tags/$tag^{commit}" 2>/dev/null) || continue
+            git merge-base --is-ancestor "$lc" "$commit" || continue
+            mkdir -p reused-android
+            if gh release download "$tag" --repo "$REPO" \
+                 --pattern 'AirSlice-v*-release.apk' --dir reused-android --clobber; then
+              apk_file=$(find reused-android -name '*.apk' | head -1)
+              if [ -n "$apk_file" ]; then
+                mv "$apk_file" "reused-android/$APK_NAME"
+                reuse_android=true
+                build_android=false
+                echo "Release APK reused from $tag (no app change since its build)."
+                break
+              fi
+            fi
+            rm -rf reused-android
+          done < /tmp/releases.tsv
+
+          reuse_windows=false
+          build_windows=true
+          lc=$(git log -1 --format='%H' -- desktop/)
+          while IFS=$'\t' read -r tag asset_names; do
+            [ -n "$tag" ] || continue
+            case "$asset_names" in
+              *AirSlice-Setup.exe*AirSlice-Windows.zip*|*AirSlice-Windows.zip*AirSlice-Setup.exe*) ;;
+              *) continue ;;
+            esac
+            commit=$(git rev-parse -q --verify "refs/tags/$tag^{commit}" 2>/dev/null) || continue
+            git merge-base --is-ancestor "$lc" "$commit" || continue
+            mkdir -p reused-windows
+            if gh release download "$tag" --repo "$REPO" \
+                 --pattern 'AirSlice-Setup.exe' --pattern 'AirSlice-Windows.zip' \
+                 --dir reused-windows --clobber; then
+              if [ -f reused-windows/AirSlice-Setup.exe ] && [ -f reused-windows/AirSlice-Windows.zip ]; then
+                reuse_windows=true
+                build_windows=false
+                echo "Windows artifacts reused from $tag (no desktop change since its build)."
+                break
+              fi
+            fi
+            rm -rf reused-windows
+          done < /tmp/releases.tsv
+
+          # 5. Changelog: the complete title of every commit made since the
+          #    previous formal release, in history order.
+          if [ -n "$LAST_MAIN" ]; then
+            NOTES=$(git log --no-merges --format='- %s' "$LAST_MAIN..HEAD")
+          else
+            NOTES=$(git log --no-merges --format='- %s' HEAD)
+          fi
+          BODY=$(printf '### Changelog\n\n%s' "$NOTES")
+
+          {
+            echo "tag=$TAG"
+            echo "title=AirSlice $TAG"
+            echo "apk_name=$APK_NAME"
+            echo "build_android=$build_android"
+            echo "build_windows=$build_windows"
+            echo "reuse_android=$reuse_android"
+            echo "reuse_windows=$reuse_windows"
+            echo "body<<BODY_EOF"
+            echo "$BODY"
+            echo "BODY_EOF"
+          } >> "$GITHUB_OUTPUT"
+          echo "Planned $TAG: android=$build_android windows=$build_windows"
+
+      - name: Upload reused Android APK
+        if: steps.plan.outputs.reuse_android == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: reused-android
+          path: reused-android/*
+          if-no-files-found: error
+
+      - name: Upload reused Windows artifacts
+        if: steps.plan.outputs.reuse_windows == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: reused-windows
+          path: reused-windows/*
+          if-no-files-found: error
+
+  release:
+    name: Cut the formal release
+    needs: plan
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.plan.outputs.tag }}
+      title: ${{ needs.plan.outputs.title }}
+      body: ${{ needs.plan.outputs.body }}
+      prerelease: 'false'
+      make_latest: 'true'
+      generate_notes: 'false'
+      build_android: ${{ needs.plan.outputs.build_android }}
+      build_windows: ${{ needs.plan.outputs.build_windows }}
+      apk_task: assembleRelease
+      apk_name: ${{ needs.plan.outputs.apk_name }}
+      run_tests: 'true'
+    secrets: inherit
