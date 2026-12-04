@@ -8,7 +8,7 @@ Chrome guests cannot decode.
 - Built with Rust + egui (no Electron, no Chromium, no webview). Idle RAM stays in
   the tens of megabytes; mpv only wakes up when you play something.
 - Fluent-2 / OLED interface: seamless title bar with live pills, a nav rail
-  (Stream & Media / File Relay / This PC Host / Shared Clipboard / Settings),
+  (Stream & Media / File Relay / This PC Host / Settings),
   and a 16:9 media grid with phone-generated thumbnails.
 - Browse the phone's shared storage, stream instantly over Wi-Fi / hotspot / USB.
 - Recursive search streams matches while the phone is still scanning.

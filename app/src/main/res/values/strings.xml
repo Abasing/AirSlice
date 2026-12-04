@@ -83,6 +83,8 @@
     <string name="section_security">Security &amp; Access</string>
     <string name="section_server_files">Server &amp; File Preferences</string>
     <string name="section_about">About &amp; Developer</string>
+    <string name="developer_title">Forked from</string>
+    <string name="developer_name" translatable="false">EngAnasMuhammad/AirSlice</string>
 
     <string name="theme_setting_title">App Theme</string>
     <string name="theme_setting_desc">Select Light, Dark, or System Default theme</string>
@@ -107,8 +109,6 @@
     <string name="keep_screen_on_title">Keep Screen On</string>
     <string name="keep_screen_on_desc">Prevent screen sleep while server is running</string>
 
-    <string name="developer_title">Forked from</string>
-    <string name="developer_name" translatable="false">EngAnasMuhammad/AirSlice</string>
     <string name="github_title">GitHub Repository</string>
     <string name="github_url_display" translatable="false">github.com/Abasing/AirSlice</string>
 
@@ -129,38 +129,6 @@
     <string name="back">Back</string>
     <string name="app_features">Fast Direct Wireless Transfer • Offline First</string>
 
-    <!-- Shared Clipboard Manager -->
-    <string name="clipboard_section_title">Shared Clipboard</string>
-    <string name="clipboard_mode_off">Off</string>
-    <string name="clipboard_mode_receive">Receive</string>
-    <string name="clipboard_mode_twoway">Two-Way</string>
-    <string name="clipboard_desc_off">Clipboard sharing is disabled</string>
-    <string name="clipboard_desc_receive">Web → Phone only (Browser cannot read phone)</string>
-    <string name="clipboard_desc_twoway">Phone ↔ Web full sync</string>
-    <string name="clipboard_send_phone_action">Send Phone Clipboard</string>
-    <string name="clipboard_custom_input_hint">Type text to share with Web…</string>
-    <string name="clipboard_send_text_button">Send</string>
-    <string name="clipboard_clear_action">Clear</string>
-    <string name="clipboard_privacy_note">Kept in RAM only — cleared when server stops</string>
-    <string name="clipboard_empty_history">No clipboard items in this session</string>
-    <string name="clipboard_source_phone">Phone</string>
-    <string name="clipboard_source_web">Web</string>
-    <string name="clipboard_copied_toast">Copied to clipboard</string>
-    <string name="clipboard_web_received_title">New Web Clipboard Content</string>
-    <string name="clipboard_copy_action">Copy</string>
-    <string name="clipboard_channel_name">AirSlice Clipboard</string>
-    <string name="clipboard_channel_desc">Notifications for incoming web clipboard items</string>
-    <string name="clipboard_sent_to_web">Sent to AirSlice Web</string>
-    <string name="clipboard_skipped_sensitive">Skipped sensitive clipboard content</string>
-    <string name="clipboard_empty">Clipboard is empty</string>
-    <string name="clipboard_too_large">Clipboard text exceeds 64 KB limit</string>
-    <string name="clipboard_sharing_disabled">Clipboard sharing is OFF</string>
-    <string name="clipboard_already_synced">Content already synced</string>
-    <string name="clipboard_notification_send_action">Send Clipboard</string>
-    <string name="clipboard_share_sheet_received">Text shared with AirSlice</string>
-    <string name="clipboard_share_enable_prompt">Clipboard sharing is currently OFF. Turn on Two-Way to send?</string>
-    <string name="clipboard_share_server_stopped">Start the server first to share with connected devices</string>
-    <string name="clipboard_enable_and_send">Enable &amp; Send</string>
     <string name="standby">Standby</string>
     <string name="start_broadcast">Start Broadcast</string>
     <string name="broadcast_subtitle">Stream media from your phone to any browser on your local link.</string>

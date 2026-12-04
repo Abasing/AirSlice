@@ -1,6 +1,5 @@
 package com.anasdev.airslice.presentation
 
-import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.setContent
@@ -37,8 +36,6 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-
-        handleIncomingShareIntent(intent)
 
         setContent {
             val settingsViewModel: SettingsViewModel = hiltViewModel()
@@ -85,24 +82,6 @@ class MainActivity : AppCompatActivity() {
                         .background(MaterialTheme.colorScheme.background)
                 ) {
                     AppNavigation()
-                }
-            }
-        }
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        handleIncomingShareIntent(intent)
-    }
-
-    private fun handleIncomingShareIntent(incomingIntent: Intent?) {
-        if (incomingIntent?.action == Intent.ACTION_SEND && incomingIntent.type == "text/plain") {
-            val sharedText = incomingIntent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim()
-            if (!sharedText.isNullOrBlank()) {
-                val byteSize = sharedText.toByteArray(Charsets.UTF_8).size
-                if (byteSize <= com.anasdev.airslice.data.ClipboardSessionStore.MAX_ITEM_BYTES) {
-                    homeViewModel.handleSharedTextReceived(sharedText)
                 }
             }
         }

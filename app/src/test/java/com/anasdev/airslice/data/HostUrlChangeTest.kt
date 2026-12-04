@@ -23,7 +23,6 @@ class HostUrlChangeTest {
     private lateinit var connectedSessionManager: ConnectedSessionManager
     private lateinit var connectionApprovalManager: ConnectionApprovalManager
     private lateinit var hotspotClientTracker: HotspotClientTracker
-    private lateinit var clipboardRateLimiter: ClipboardRateLimiter
     private lateinit var activeClientSockets: MutableSet<Socket>
     private lateinit var hostUrlChangeHandler: HostUrlChangeHandler
 
@@ -55,7 +54,6 @@ class HostUrlChangeTest {
         connectedSessionManager = ConnectedSessionManager()
         connectionApprovalManager = ConnectionApprovalManager()
         hotspotClientTracker = HotspotClientTracker()
-        clipboardRateLimiter = ClipboardRateLimiter()
         activeClientSockets = Collections.newSetFromMap(ConcurrentHashMap())
 
         hostUrlChangeHandler = HostUrlChangeHandler(
@@ -63,7 +61,6 @@ class HostUrlChangeTest {
             connectedSessionManager = connectedSessionManager,
             connectionApprovalManager = connectionApprovalManager,
             hotspotClientTracker = hotspotClientTracker,
-            clipboardRateLimiter = clipboardRateLimiter,
             activeClientSockets = activeClientSockets
         )
     }

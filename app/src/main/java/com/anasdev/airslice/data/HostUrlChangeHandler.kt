@@ -12,7 +12,6 @@ class HostUrlChangeHandler(
     private val connectedSessionManager: ConnectedSessionManager,
     private val connectionApprovalManager: ConnectionApprovalManager,
     private val hotspotClientTracker: HotspotClientTracker,
-    private val clipboardRateLimiter: ClipboardRateLimiter,
     private val activeClientSockets: MutableSet<Socket>
 ) {
     fun handleHostUrlChanged(newHostIp: String) {
@@ -34,8 +33,7 @@ class HostUrlChangeHandler(
             }
         }
 
-        // 3. Clear recent client IP tracker used for hotspot detection and rate limiter
+        // 3. Clear recent client IP tracker used for hotspot detection
         hotspotClientTracker.reset()
-        clipboardRateLimiter.reset()
     }
 }

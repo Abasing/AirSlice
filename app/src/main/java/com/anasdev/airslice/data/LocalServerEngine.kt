@@ -33,8 +33,6 @@ import java.util.zip.GZIPOutputStream
 import javax.inject.Inject
 import javax.inject.Singleton
 import com.anasdev.airslice.domain.model.AppLanguage
-import com.anasdev.airslice.domain.model.ClipboardItem
-import com.anasdev.airslice.domain.model.ClipboardMode
 import com.anasdev.airslice.domain.repository.SettingsRepository
 import kotlinx.coroutines.flow.first
 
@@ -53,8 +51,6 @@ class LocalServerEngine @Inject constructor(
     private val directBufferPool: DirectBufferPool,
     private val fileAccessTracker: FileAccessTracker,
     private val settingsRepository: SettingsRepository,
-    private val clipboardSessionStore: ClipboardSessionStore,
-    private val clipboardRateLimiter: ClipboardRateLimiter,
     private val hotspotClientTracker: HotspotClientTracker,
     private val mp4TrackAnalyzer: Mp4TrackAnalyzer
 ) {
@@ -92,7 +88,6 @@ class LocalServerEngine @Inject constructor(
         connectedSessionManager = connectedSessionManager,
         connectionApprovalManager = connectionApprovalManager,
         hotspotClientTracker = hotspotClientTracker,
-        clipboardRateLimiter = clipboardRateLimiter,
         activeClientSockets = activeClientSockets
     )
 
@@ -724,43 +719,8 @@ class LocalServerEngine @Inject constructor(
                     }
                 }
 
-                // Shared Clipboard Manager Endpoints
-                "/api/clipboard/status" -> withContext(serverDispatchers.fastUiDispatcher) {
-                    val currentMode = when (clipboardSessionStore.mode.value) {
-                        ClipboardMode.OFF -> "OFF"
-                        ClipboardMode.RECEIVE_ONLY -> "RECEIVE_ONLY"
-                        ClipboardMode.TWO_WAY -> "TWO_WAY"
-                    }
-                    val latestId = clipboardSessionStore.getLatestId()
-                    val json = "{\"mode\":\"$currentMode\",\"latestId\":$latestId}"
-                    sendJsonResponse(outputStream, json, acceptEncoding = acceptEncoding)
-                }
-
-                "/api/clipboard" -> withContext(serverDispatchers.fastUiDispatcher) {
-                    handleClipboardEndpoint(
-                        method = method,
-                        inputStream = inputStream,
-                        outputStream = outputStream,
-                        contentLength = contentLength,
-                        queryParams = queryParams,
-                        acceptEncoding = acceptEncoding,
-                        clientIp = clientIp
-                    )
-                }
-
                 else -> {
-                    if (rawPath.startsWith("/api/clipboard/")) {
-                        withContext(serverDispatchers.fastUiDispatcher) {
-                            handleClipboardItemDelete(
-                                method = method,
-                                rawPath = rawPath,
-                                outputStream = outputStream,
-                                acceptEncoding = acceptEncoding
-                            )
-                        }
-                    } else {
-                        send404Response(outputStream, "Endpoint not found")
-                    }
+                    send404Response(outputStream, "Endpoint not found")
                 }
             }
 
@@ -1495,13 +1455,11 @@ class LocalServerEngine @Inject constructor(
 
         _serverStatus.value = ServerStatus.STOPPING
 
-        // 1. Wipe all active session tokens, PINs, and clipboard state
+        // 1. Wipe all active session tokens and PINs
         securityManager.clearSessions()
         connectionApprovalManager.clearPendingRequest()
         connectedSessionManager.clearAllSessions()
         uploadApprovalManager.clearAll()
-        clipboardSessionStore.reset()
-        clipboardRateLimiter.reset()
         hotspotClientTracker.reset()
 
         try {
@@ -1539,152 +1497,6 @@ class LocalServerEngine @Inject constructor(
 
     fun hasConnectedHotspotClient(hotspotIp: String?, hotspotInterfaceName: String?): Boolean {
         return hotspotClientTracker.hasConnectedHotspotClient(hotspotIp, hotspotInterfaceName)
-    }
-
-    private fun handleClipboardEndpoint(
-        method: String,
-        inputStream: InputStream,
-        outputStream: OutputStream,
-        contentLength: Long,
-        queryParams: Map<String, String>,
-        acceptEncoding: String?,
-        clientIp: String?
-    ) {
-        val currentMode = clipboardSessionStore.mode.value
-
-        when {
-            method.equals("GET", ignoreCase = true) -> {
-                if (currentMode == ClipboardMode.OFF) {
-                    val jsonError = "{\"success\":false,\"error\":\"Clipboard sharing is OFF on the host device\"}"
-                    sendJsonResponse(outputStream, jsonError, 403, "Forbidden", acceptEncoding)
-                    return
-                }
-
-                val sinceId = queryParams["since"]?.toLongOrNull()
-                val items = clipboardSessionStore.getItems(sinceId)
-                val json = formatClipboardItemsJson(items)
-                sendJsonResponse(outputStream, json, acceptEncoding = acceptEncoding)
-            }
-
-            method.equals("POST", ignoreCase = true) -> {
-                if (currentMode == ClipboardMode.OFF) {
-                    val jsonError = "{\"success\":false,\"error\":\"Clipboard sharing is OFF on the host device\"}"
-                    sendJsonResponse(outputStream, jsonError, 403, "Forbidden", acceptEncoding)
-                    return
-                }
-
-                // Length Required check
-                if (contentLength <= 0) {
-                    val jsonError = "{\"success\":false,\"error\":\"Length Required\"}"
-                    sendJsonResponse(outputStream, jsonError, 411, "Length Required", acceptEncoding)
-                    return
-                }
-
-                // Rate limiting (12 req / 10s per client)
-                val ipKey = clientIp ?: "unknown"
-                if (!clipboardRateLimiter.isAllowed(ipKey)) {
-                    val jsonError = "{\"success\":false,\"error\":\"Too Many Requests\"}"
-                    sendJsonResponse(outputStream, jsonError, 429, "Too Many Requests", acceptEncoding)
-                    return
-                }
-
-                // Hard byte cap to prevent OOM
-                if (contentLength > ClipboardSessionStore.MAX_ITEM_BYTES + 1024L) {
-                    val jsonError = "{\"success\":false,\"error\":\"Payload exceeds 64 KB limit\"}"
-                    sendJsonResponse(outputStream, jsonError, 413, "Payload Too Large", acceptEncoding)
-                    return
-                }
-
-                val bodyBytes = readExactBytes(inputStream, contentLength.toInt())
-                val bodyText = String(bodyBytes, Charsets.UTF_8)
-                val text = extractJsonField(bodyText, "text")
-
-                if (text.isNullOrBlank()) {
-                    val jsonError = "{\"success\":false,\"error\":\"Missing or blank 'text' in JSON body\"}"
-                    sendJsonResponse(outputStream, jsonError, 400, "Bad Request", acceptEncoding)
-                    return
-                }
-
-                if (text.toByteArray(Charsets.UTF_8).size > ClipboardSessionStore.MAX_ITEM_BYTES) {
-                    val jsonError = "{\"success\":false,\"error\":\"Text exceeds 64 KB limit\"}"
-                    sendJsonResponse(outputStream, jsonError, 413, "Payload Too Large", acceptEncoding)
-                    return
-                }
-
-                val createdItem = clipboardSessionStore.addItem(text, ClipboardSessionStore.SOURCE_WEB)
-                if (createdItem != null) {
-                    val json = "{\"success\":true,\"item\":${formatSingleClipboardItemJson(createdItem)}}"
-                    sendJsonResponse(outputStream, json, 201, "Created", acceptEncoding)
-                } else {
-                    val jsonError = "{\"success\":false,\"error\":\"Failed to store clipboard item\"}"
-                    sendJsonResponse(outputStream, jsonError, 400, "Bad Request", acceptEncoding)
-                }
-            }
-
-            method.equals("DELETE", ignoreCase = true) -> {
-                if (currentMode == ClipboardMode.OFF) {
-                    val jsonError = "{\"success\":false,\"error\":\"Clipboard sharing is OFF on the host device\"}"
-                    sendJsonResponse(outputStream, jsonError, 403, "Forbidden", acceptEncoding)
-                    return
-                }
-                clipboardSessionStore.clearFromWeb()
-                val jsonSuccess = "{\"success\":true,\"message\":\"Clipboard history cleared\"}"
-                sendJsonResponse(outputStream, jsonSuccess, acceptEncoding = acceptEncoding)
-            }
-
-            else -> {
-                sendJsonResponse(outputStream, "{\"error\":\"Method Not Allowed\"}", 405, "Method Not Allowed", acceptEncoding)
-            }
-        }
-    }
-
-    private fun handleClipboardItemDelete(
-        method: String,
-        rawPath: String,
-        outputStream: OutputStream,
-        acceptEncoding: String?
-    ) {
-        val currentMode = clipboardSessionStore.mode.value
-        if (currentMode == ClipboardMode.OFF) {
-            val jsonError = "{\"success\":false,\"error\":\"Clipboard sharing is OFF on the host device\"}"
-            sendJsonResponse(outputStream, jsonError, 403, "Forbidden", acceptEncoding)
-            return
-        }
-
-        if (method.equals("DELETE", ignoreCase = true)) {
-            val idStr = rawPath.substringAfter("/api/clipboard/").trim()
-            val id = idStr.toLongOrNull()
-            if (id == null) {
-                sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Invalid clipboard item ID\"}", 400, "Bad Request", acceptEncoding)
-                return
-            }
-
-            val removed = clipboardSessionStore.removeItem(id)
-            if (removed) {
-                sendJsonResponse(outputStream, "{\"success\":true,\"message\":\"Item removed\"}", acceptEncoding = acceptEncoding)
-            } else {
-                sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Item not found\"}", 404, "Not Found", acceptEncoding)
-            }
-        } else {
-            sendJsonResponse(outputStream, "{\"error\":\"Method Not Allowed\"}", 405, "Method Not Allowed", acceptEncoding)
-        }
-    }
-
-    private fun formatClipboardItemsJson(items: List<ClipboardItem>): String {
-        val sb = StringBuilder()
-        sb.append("{\"items\":[")
-        for (i in items.indices) {
-            sb.append(formatSingleClipboardItemJson(items[i]))
-            if (i < items.size - 1) {
-                sb.append(",")
-            }
-        }
-        sb.append("]}")
-        return sb.toString()
-    }
-
-    private fun formatSingleClipboardItemJson(item: ClipboardItem): String {
-        return "{\"id\":${item.id},\"text\":\"${escapeJson(item.text)}\",\"source\":\"${item.source}\",\"timestamp\":${item.timestamp}}"
     }
 
     fun escapeJson(str: String): String {

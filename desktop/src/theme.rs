@@ -265,7 +265,6 @@ pub enum IconGlyph {
     Gear,
     Monitor,
     Phone,
-    Clipboard,
     Stream,
     Lock,
     Globe,
@@ -397,20 +396,6 @@ pub fn draw_glyph(
                 s,
             );
             l(-1.2, 5.0, 1.2, 5.0);
-        }
-        IconGlyph::Clipboard => {
-            p.rect_stroke(
-                egui::Rect::from_center_size(center, egui::vec2(12.0, 14.0)),
-                2.2,
-                s,
-            );
-            p.rect_filled(
-                egui::Rect::from_center_size(egui::pos2(center.x, center.y - 7.0), egui::vec2(6.0, 4.0)),
-                1.2,
-                color,
-            );
-            l(-3.0, 0.0, 3.0, 0.0);
-            l(-3.0, 3.5, 2.0, 3.5);
         }
         IconGlyph::Stream => {
             let a = egui::pos2(center.x - 5.0, center.y - 6.0);

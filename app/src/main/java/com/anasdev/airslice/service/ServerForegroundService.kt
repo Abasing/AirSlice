@@ -12,16 +12,13 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.anasdev.airslice.BuildConfig
 import com.anasdev.airslice.R
-import com.anasdev.airslice.data.AndroidClipboardBridge
-import com.anasdev.airslice.data.ClipboardSessionStore
+import com.anasdev.airslice.presentation.MainActivity
 import com.anasdev.airslice.data.DiscoveryBroadcaster
 import com.anasdev.airslice.data.LocalServerEngine
 import com.anasdev.airslice.data.LockManager
 import com.anasdev.airslice.data.NetworkInfoProvider
 import com.anasdev.airslice.data.UploadApprovalManager
-import com.anasdev.airslice.domain.model.ClipboardMode
 import com.anasdev.airslice.domain.model.PendingUploadRequest
-import com.anasdev.airslice.presentation.ClipboardPushActivity
 import com.anasdev.airslice.presentation.MainActivity
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
@@ -48,18 +45,11 @@ class ServerForegroundService : Service() {
     lateinit var discoveryBroadcaster: DiscoveryBroadcaster
 
     @Inject
-    lateinit var clipboardSessionStore: ClipboardSessionStore
-
-    @Inject
-    lateinit var clipboardBridge: AndroidClipboardBridge
-
-    @Inject
     lateinit var uploadApprovalManager: UploadApprovalManager
 
     private val serviceScope = CoroutineScope(Dispatchers.IO + Job())
     private var networkMonitorJob: Job? = null
     private var reconnectJob: Job? = null
-    private var clipboardModeObserverJob: Job? = null
     private var uploadApprovalObserverJob: Job? = null
     private var urlChangeConfirmJob: Job? = null
 
@@ -121,27 +111,19 @@ class ServerForegroundService : Service() {
         // 4. Acquire CPU Wake Lock and Wi-Fi Lock
         lockManager.acquireLocks()
 
-        // 5. Wire incoming Web -> Phone clipboard bridge callback
-        clipboardSessionStore.onItemAddedFromWeb = { item ->
-            serviceScope.launch {
-                clipboardBridge.handleIncomingWebClipboard(item)
-            }
-        }
-
-        // 6. Start HTTP Server Engine
+        // 5. Start HTTP Server Engine
         val started = localServerEngine.startServer(networkState.selectedPort)
         if (!started) {
             handleStopServer()
             return
         }
 
-        // 7. Announce the server on the LAN (UDP + mDNS) so peers find it instantly
+        // 6. Announce the server on the LAN (UDP + mDNS) so peers find it instantly
         discoveryBroadcaster.start(networkState.selectedPort)
 
-        // 8. Reset stop flag and monitor network & clipboard mode
+        // 7. Reset stop flag and monitor the network
         isUserStopping = false
         startNetworkMonitoring(networkState.selectedPort)
-        startClipboardModeMonitoring()
         startUploadApprovalMonitoring()
     }
 
@@ -189,19 +171,6 @@ class ServerForegroundService : Service() {
             bytes >= 1_000_000 -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1e6)
             bytes >= 1_000 -> String.format(java.util.Locale.US, "%.0f KB", bytes / 1e3)
             else -> "$bytes B"
-        }
-    }
-
-    private fun startClipboardModeMonitoring() {
-        clipboardModeObserverJob?.cancel()
-        clipboardModeObserverJob = serviceScope.launch {
-            clipboardSessionStore.mode.collectLatest {
-                if (currentActiveServerUrl.isNotEmpty() && !isUserStopping) {
-                    val updatedNotification = buildServerNotification(currentActiveServerUrl)
-                    val notificationManager = getSystemService(NOTIFICATION_SERVICE) as? NotificationManager
-                    notificationManager?.notify(NOTIFICATION_ID, updatedNotification)
-                }
-            }
         }
     }
 
@@ -320,31 +289,24 @@ class ServerForegroundService : Service() {
     private fun handleStopServer() {
         isUserStopping = true
 
-        // 1. Unregister clipboard web-write callback & clear echo state
-        clipboardSessionStore.onItemAddedFromWeb = null
-        clipboardBridge.clearEchoGuard()
-        clipboardBridge.cancelPendingNotifications()
-
-        // 2. Cancel observers & jobs
+        // 1. Cancel observers & jobs
         networkMonitorJob?.cancel()
         networkMonitorJob = null
         reconnectJob?.cancel()
         reconnectJob = null
-        clipboardModeObserverJob?.cancel()
-        clipboardModeObserverJob = null
         uploadApprovalObserverJob?.cancel()
         uploadApprovalObserverJob = null
 
-        // 3. Stop server engine safely (flushes & closes all open sockets, wipes RAM clipboard store)
+        // 2. Stop server engine safely (flushes & closes all open sockets)
         localServerEngine.stopServer("Stop Requested")
 
-        // 3b. Stop LAN discovery announcements together with the HTTP listener
+        // 2b. Stop LAN discovery announcements together with the HTTP listener
         discoveryBroadcaster.stop()
 
-        // 4. Release CPU & Wi-Fi Locks
+        // 3. Release CPU & Wi-Fi Locks
         lockManager.releaseLocks()
 
-        // 5. Remove notification & stop service
+        // 4. Remove notification & stop service
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
@@ -395,24 +357,6 @@ class ServerForegroundService : Service() {
                 "Stop Server",
                 stopPendingIntent
             )
-
-        // Dynamically include "Send Clipboard" action only in TWO_WAY mode
-        if (clipboardSessionStore.mode.value == ClipboardMode.TWO_WAY) {
-            val sendClipboardIntent = Intent(this, ClipboardPushActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-            }
-            val sendClipboardPendingIntent = PendingIntent.getActivity(
-                this,
-                2,
-                sendClipboardIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            builder.addAction(
-                R.drawable.ic_server_notification,
-                getString(R.string.clipboard_notification_send_action),
-                sendClipboardPendingIntent
-            )
-        }
 
         return builder.build()
     }

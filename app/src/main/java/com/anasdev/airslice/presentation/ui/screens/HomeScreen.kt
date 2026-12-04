@@ -115,11 +115,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.anasdev.airslice.R
-import com.anasdev.airslice.data.ClipboardReadResult
-import com.anasdev.airslice.data.ClipboardSessionStore
 import com.anasdev.airslice.data.HotspotHelper
-import com.anasdev.airslice.domain.model.ClipboardItem
-import com.anasdev.airslice.domain.model.ClipboardMode
 import com.anasdev.airslice.domain.model.ClientActivityType
 import com.anasdev.airslice.domain.model.ConnectedClient
 import com.anasdev.airslice.domain.model.ConnectionMode
@@ -172,14 +168,6 @@ fun HomeScreen(
     val shareSubjectText = stringResource(id = R.string.share_subject)
     val shareTextFormat = stringResource(id = R.string.share_text_format)
     val shareChooserTitle = stringResource(id = R.string.share_chooser_title)
-    val clipboardSentText = stringResource(id = R.string.clipboard_sent_to_web)
-    val clipboardSkippedSensitiveText = stringResource(id = R.string.clipboard_skipped_sensitive)
-    val clipboardEmptyText = stringResource(id = R.string.clipboard_empty)
-    val clipboardTooLargeText = stringResource(id = R.string.clipboard_too_large)
-    val clipboardSharingDisabledText = stringResource(id = R.string.clipboard_sharing_disabled)
-    val clipboardAlreadySyncedText = stringResource(id = R.string.clipboard_already_synced)
-    val clipboardServerStoppedText = stringResource(id = R.string.clipboard_share_server_stopped)
-    val clipboardCopiedText = stringResource(id = R.string.clipboard_copied_toast)
 
     val isServerRunning = uiState.serverStatus == ServerStatus.RUNNING || uiState.serverStatus == ServerStatus.RECONNECTING
     val isNetworkAvailable = uiState.networkState.isConnected && (uiState.networkState.selectedIpAddress != null)
@@ -405,64 +393,6 @@ fun HomeScreen(
         )
     }
 
-
-
-    LaunchedEffect(Unit) {
-        viewModel.clipboardActionResult.collect { result ->
-            val message = when (result) {
-                is ClipboardReadResult.Success -> clipboardSentText
-                is ClipboardReadResult.SkippedSensitive -> clipboardSkippedSensitiveText
-                is ClipboardReadResult.Empty -> clipboardEmptyText
-                is ClipboardReadResult.PayloadTooLarge -> clipboardTooLargeText
-                is ClipboardReadResult.ModeOff -> clipboardSharingDisabledText
-                is ClipboardReadResult.EchoIgnored -> clipboardAlreadySyncedText
-                is ClipboardReadResult.Error -> {
-                    if (result.message == "SERVER_STOPPED") {
-                        clipboardServerStoppedText
-                    } else {
-                        result.message
-                    }
-                }
-            }
-            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    // Pending Shared Text Dialog from Android Share Sheet
-    val pendingSharedText = uiState.pendingSharedText
-    if (pendingSharedText != null) {
-        AlertDialog(
-            onDismissRequest = { viewModel.dismissPendingSharedText() },
-            title = {
-                Text(
-                    text = stringResource(id = R.string.clipboard_section_title),
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Text(
-                    text = if (isServerRunning) {
-                        stringResource(id = R.string.clipboard_share_enable_prompt)
-                    } else {
-                        stringResource(id = R.string.clipboard_share_server_stopped)
-                    }
-                )
-            },
-            confirmButton = {
-                if (isServerRunning) {
-                    Button(onClick = { viewModel.confirmEnableTwoWayAndSendSharedText() }) {
-                        Text(text = stringResource(id = R.string.clipboard_enable_and_send))
-                    }
-                }
-            },
-            dismissButton = {
-                OutlinedButton(onClick = { viewModel.dismissPendingSharedText() }) {
-                    Text(text = stringResource(id = R.string.cancel))
-                }
-            }
-        )
-    }
-
     // Connection Inspector bottom sheet
     if (showInspectorSheet) {
         InspectorSheet(
@@ -581,7 +511,7 @@ fun HomeScreen(
                         onStartBroadcast = { onToggleServer() }
                     )
                 } else {
-                    // LIVE: hero stream card, receivers, shared clipboard
+                    // LIVE: hero stream card and receivers
                     if (isLandscape) {
                         Row(
                             modifier = Modifier.fillMaxSize(),
@@ -621,19 +551,6 @@ fun HomeScreen(
                                     onToggleSendPermission = { viewModel.toggleDeviceSendPermission(it) },
                                     onRevokeSession = { viewModel.revokeClientSession(it) }
                                 )
-
-                                SharedClipboardSection(
-                                    uiState = uiState,
-                                    onModeChange = { viewModel.setClipboardMode(it) },
-                                    onPushPhoneClipboard = { viewModel.pushPhoneClipboard() },
-                                    onSendCustomText = { viewModel.addCustomClipboardText(it) },
-                                    onCopyItem = {
-                                        viewModel.copyItemToSystemClipboard(it)
-                                        Toast.makeText(context, clipboardCopiedText, Toast.LENGTH_SHORT).show()
-                                    },
-                                    onDeleteItem = { viewModel.removeClipboardItem(it) },
-                                    onClearAll = { viewModel.clearClipboardHistory() }
-                                )
                             }
                         }
                     } else {
@@ -660,19 +577,6 @@ fun HomeScreen(
                                 allowedSenderIps = uiState.allowedSenderIps,
                                 onToggleSendPermission = { viewModel.toggleDeviceSendPermission(it) },
                                 onRevokeSession = { viewModel.revokeClientSession(it) }
-                            )
-
-                            SharedClipboardSection(
-                                uiState = uiState,
-                                onModeChange = { viewModel.setClipboardMode(it) },
-                                onPushPhoneClipboard = { viewModel.pushPhoneClipboard() },
-                                onSendCustomText = { viewModel.addCustomClipboardText(it) },
-                                onCopyItem = {
-                                    viewModel.copyItemToSystemClipboard(it)
-                                    Toast.makeText(context, clipboardCopiedText, Toast.LENGTH_SHORT).show()
-                                },
-                                onDeleteItem = { viewModel.removeClipboardItem(it) },
-                                onClearAll = { viewModel.clearClipboardHistory() }
                             )
                         }
                     }
@@ -1447,318 +1351,6 @@ private fun ReceiverRow(
                     maxLines = 1,
                     modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp)
                 )
-            }
-        }
-    }
-}
-
-/** Shared clipboard with an iOS segmented mode control. */
-@Composable
-private fun SharedClipboardSection(
-    uiState: HomeUiState,
-    onModeChange: (ClipboardMode) -> Unit,
-    onPushPhoneClipboard: () -> Unit,
-    onSendCustomText: (String) -> Unit,
-    onCopyItem: (String) -> Unit,
-    onDeleteItem: (Long) -> Unit,
-    onClearAll: () -> Unit
-) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = stringResource(id = R.string.clipboard_section_title),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.8.sp,
-                color = AppColors.TextSecondary
-            )
-
-            if (uiState.clipboardMode != ClipboardMode.OFF && uiState.clipboardItems.isNotEmpty()) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = AppColors.IosRed.copy(alpha = 0.15f),
-                    onClick = onClearAll
-                ) {
-                    Text(
-                        text = stringResource(id = R.string.clipboard_clear_action),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = AppColors.IosRed,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                    )
-                }
-            }
-        }
-
-        // Mode segmented control (Off / Receive / Two-Way)
-        val modes = listOf(
-            ClipboardMode.OFF to stringResource(id = R.string.clipboard_mode_off),
-            ClipboardMode.RECEIVE_ONLY to stringResource(id = R.string.clipboard_mode_receive),
-            ClipboardMode.TWO_WAY to stringResource(id = R.string.clipboard_mode_twoway)
-        )
-
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = AppColors.Surface1,
-            border = androidx.compose.foundation.BorderStroke(0.5.dp, AppColors.Hairline),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier.padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                modes.forEach { (mode, label) ->
-                    val selected = uiState.clipboardMode == mode
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (selected) AppColors.Surface3 else Color.Transparent)
-                            .clickable { onModeChange(mode) }
-                            .padding(vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = label,
-                            fontSize = 12.5.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (selected) AppColors.TextPrimary else AppColors.TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        }
-
-        val descText = when (uiState.clipboardMode) {
-            ClipboardMode.OFF -> stringResource(id = R.string.clipboard_desc_off)
-            ClipboardMode.RECEIVE_ONLY -> stringResource(id = R.string.clipboard_desc_receive)
-            ClipboardMode.TWO_WAY -> stringResource(id = R.string.clipboard_desc_twoway)
-        }
-        Text(
-            text = descText,
-            fontSize = 12.sp,
-            lineHeight = 16.sp,
-            color = AppColors.TextSecondary,
-            modifier = Modifier.padding(horizontal = 4.dp)
-        )
-
-        if (uiState.clipboardMode != ClipboardMode.OFF) {
-            if (uiState.clipboardMode == ClipboardMode.TWO_WAY) {
-                // Push current phone clipboard
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = AppColors.Surface2,
-                    onClick = onPushPhoneClipboard,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 12.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_content_copy),
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp),
-                            tint = AppColors.TextPrimary.copy(alpha = 0.85f)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(id = R.string.clipboard_send_phone_action),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = AppColors.TextPrimary
-                        )
-                    }
-                }
-
-                // Quick text sharing input row
-                var customText by remember { mutableStateOf("") }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = customText,
-                        onValueChange = { customText = it },
-                        placeholder = {
-                            Text(
-                                text = stringResource(id = R.string.clipboard_custom_input_hint),
-                                fontSize = 12.sp
-                            )
-                        },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp)
-                    )
-
-                    Button(
-                        onClick = {
-                            if (customText.isNotBlank()) {
-                                onSendCustomText(customText)
-                                customText = ""
-                            }
-                        },
-                        enabled = customText.isNotBlank(),
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = stringResource(id = R.string.clipboard_send_text_button),
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                }
-            }
-
-            // Session items (newest first)
-            if (uiState.clipboardItems.isEmpty()) {
-                Text(
-                    text = stringResource(id = R.string.clipboard_empty_history),
-                    fontSize = 12.sp,
-                    color = AppColors.TextSecondary.copy(alpha = 0.7f),
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
-                )
-            } else {
-                uiState.clipboardItems.asReversed().forEach { item ->
-                    ClipboardItemRow(
-                        item = item,
-                        onCopy = { onCopyItem(item.text) },
-                        onDelete = { onDeleteItem(item.id) }
-                    )
-                }
-            }
-
-            // RAM-only privacy note
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 4.dp, end = 4.dp, top = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(
-                    painter = painterResource(id = R.drawable.ic_lock),
-                    contentDescription = null,
-                    modifier = Modifier.size(13.dp),
-                    tint = AppColors.TextSecondary.copy(alpha = 0.7f)
-                )
-                Text(
-                    text = stringResource(id = R.string.clipboard_privacy_note),
-                    fontSize = 11.sp,
-                    color = AppColors.TextSecondary.copy(alpha = 0.7f)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ClipboardItemRow(
-    item: ClipboardItem,
-    onCopy: () -> Unit,
-    onDelete: () -> Unit
-) {
-    val isPhone = item.source == ClipboardSessionStore.SOURCE_PHONE
-    val sourceLabel = if (isPhone) stringResource(id = R.string.clipboard_source_phone) else stringResource(id = R.string.clipboard_source_web)
-    val formattedTime = remember(item.timestamp) {
-        java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date(item.timestamp))
-    }
-
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = AppColors.Surface1,
-        border = androidx.compose.foundation.BorderStroke(0.5.dp, AppColors.Hairline),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = if (isPhone) AppColors.IosBlue.copy(alpha = 0.18f) else AppColors.IosGreen.copy(alpha = 0.18f)
-                    ) {
-                        Text(
-                            text = sourceLabel,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isPhone) AppColors.IosBlue else AppColors.IosGreen,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-
-                    Text(
-                        text = formattedTime.toAsciiDigits(),
-                        fontSize = 11.sp,
-                        color = AppColors.TextSecondary
-                    )
-                }
-
-                Text(
-                    text = item.text,
-                    fontSize = 13.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    fontFamily = FontFamily.Monospace,
-                    color = AppColors.TextPrimary
-                )
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = onCopy,
-                    modifier = Modifier.size(34.dp)
-                ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_content_copy),
-                        contentDescription = stringResource(id = R.string.clipboard_copy_action),
-                        modifier = Modifier.size(16.dp),
-                        tint = AppColors.IosBlue
-                    )
-                }
-
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier.size(34.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Delete,
-                        contentDescription = stringResource(id = R.string.clipboard_clear_action),
-                        modifier = Modifier.size(16.dp),
-                        tint = AppColors.IosRed.copy(alpha = 0.85f)
-                    )
-                }
             }
         }
     }
