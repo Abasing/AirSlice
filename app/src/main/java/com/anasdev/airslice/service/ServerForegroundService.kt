@@ -19,7 +19,6 @@ import com.anasdev.airslice.data.LockManager
 import com.anasdev.airslice.data.NetworkInfoProvider
 import com.anasdev.airslice.data.UploadApprovalManager
 import com.anasdev.airslice.domain.model.PendingUploadRequest
-import com.anasdev.airslice.presentation.MainActivity
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
