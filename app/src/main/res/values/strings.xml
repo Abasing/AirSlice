@@ -36,10 +36,6 @@
     <string name="topology_offline_route">No active network interface</string>
     <string name="guidance_wifi_tip">Tip: For faster direct transfers without router congestion, you can enable phone hotspot (5 GHz preferred).</string>
     <string name="close">Close</string>
-    <string name="exit_dialog_title">Server is Running</string>
-    <string name="exit_dialog_message">The local file server is currently active. Would you like to keep it running in the background to continue file transfers, or stop the server and exit?</string>
-    <string name="run_in_background">Run in Background</string>
-    <string name="stop_and_exit">Stop and Exit</string>
     <string name="open_hotspot_settings">Open Hotspot Settings</string>
     <string name="hotspot_turbo_mode_active">Hotspot Turbo Mode Active</string>
     <string name="usb_tethering_mode_active">USB Tethering Mode Active</string>
@@ -190,4 +186,5 @@
     <string name="guest_empty_folder">This folder is empty</string>
     <string name="guest_listing_error">Could not load folder contents</string>
     <string name="guest_retry">Retry</string>
+    <string name="server_still_running_toast">The file server keeps running in the background — stop it from the notification</string>
 </resources>

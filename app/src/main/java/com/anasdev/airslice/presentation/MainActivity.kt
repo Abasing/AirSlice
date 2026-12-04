@@ -18,6 +18,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.core.os.LocaleListCompat
+import androidx.core.view.WindowCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.anasdev.airslice.domain.model.AppLanguage
 import com.anasdev.airslice.domain.model.AppTheme
@@ -70,6 +71,12 @@ class MainActivity : AppCompatActivity() {
                 AppTheme.DARK -> true
                 AppTheme.SYSTEM -> isSystemInDarkTheme()
             }
+
+            // Status bar icons follow the app theme, not the system theme —
+            // otherwise picking Light leaves dark icons on a light canvas.
+            val windowInsetsController = WindowCompat.getInsetsController(window, window.decorView)
+            windowInsetsController.isAppearanceLightStatusBars = !isDarkTheme
+            windowInsetsController.isAppearanceLightNavigationBars = !isDarkTheme
 
             AirSliceTheme(darkTheme = isDarkTheme) {
                 Surface(

@@ -64,6 +64,7 @@ import androidx.media3.ui.PlayerView
 import com.anasdev.airslice.BuildConfig
 import com.anasdev.airslice.R
 import com.anasdev.airslice.presentation.ui.theme.AirSliceTheme
+import com.anasdev.airslice.presentation.ui.theme.AppColors
 import com.anasdev.airslice.presentation.ui.theme.Hairline
 import com.anasdev.airslice.presentation.ui.theme.IosBlue
 import com.anasdev.airslice.presentation.ui.theme.IosGreen
@@ -372,7 +373,7 @@ private fun GuestScreen(onClose: () -> Unit) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = stringResource(id = R.string.back),
-                    tint = Color.White
+                    tint = AppColors.TextPrimary
                 )
             }
             Column(
@@ -388,7 +389,7 @@ private fun GuestScreen(onClose: () -> Unit) {
                     },
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color.White,
+                    color = AppColors.TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -396,9 +397,9 @@ private fun GuestScreen(onClose: () -> Unit) {
                     text = connectionStateText,
                     fontSize = 12.sp,
                     color = when {
-                        isConnecting -> IosRed
-                        isConnected -> IosGreen
-                        else -> TextSecondary
+                        isConnecting -> AppColors.IosRed
+                        isConnected -> AppColors.IosGreen
+                        else -> AppColors.TextSecondary
                     }
                 )
             }
@@ -416,7 +417,7 @@ private fun GuestScreen(onClose: () -> Unit) {
                     text = stringResource(id = R.string.guest_mode_hint),
                     fontSize = 13.sp,
                     lineHeight = 18.sp,
-                    color = TextSecondary
+                    color = AppColors.TextSecondary
                 )
                 OutlinedTextField(
                     value = host,
@@ -438,7 +439,7 @@ private fun GuestScreen(onClose: () -> Unit) {
                     Text(
                         text = connectError!!,
                         fontSize = 13.sp,
-                        color = IosRed
+                        color = AppColors.IosRed
                     )
                 }
                 Button(
@@ -452,7 +453,7 @@ private fun GuestScreen(onClose: () -> Unit) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(16.dp),
                             strokeWidth = 2.dp,
-                            color = Color.White
+                            color = AppColors.TextPrimary
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                     }
@@ -469,7 +470,7 @@ private fun GuestScreen(onClose: () -> Unit) {
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 0.8.sp,
-                color = TextSecondary,
+                color = AppColors.TextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
@@ -484,8 +485,8 @@ private fun GuestScreen(onClose: () -> Unit) {
                     item {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = Surface1,
-                            border = BorderStroke(0.5.dp, Hairline),
+                            color = AppColors.Surface1,
+                            border = BorderStroke(0.5.dp, AppColors.Hairline),
                             onClick = { pathStack = pathStack.dropLast(1) },
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -498,13 +499,13 @@ private fun GuestScreen(onClose: () -> Unit) {
                                     imageVector = Icons.Filled.KeyboardArrowUp,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp),
-                                    tint = IosBlue
+                                    tint = AppColors.IosBlue
                                 )
                                 Text(
                                     text = stringResource(id = R.string.guest_parent_folder),
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color.White
+                                    color = AppColors.TextPrimary
                                 )
                             }
                         }
@@ -522,7 +523,7 @@ private fun GuestScreen(onClose: () -> Unit) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(20.dp),
                                 strokeWidth = 2.dp,
-                                color = IosBlue
+                                color = AppColors.IosBlue
                             )
                         }
                     }
@@ -538,7 +539,7 @@ private fun GuestScreen(onClose: () -> Unit) {
                             Text(
                                 text = listingErrorText,
                                 fontSize = 13.sp,
-                                color = IosRed
+                                color = AppColors.IosRed
                             )
                             TextButton(onClick = { listingRetryKey++ }) {
                                 Text(text = stringResource(id = R.string.guest_retry))
@@ -550,7 +551,7 @@ private fun GuestScreen(onClose: () -> Unit) {
                         Text(
                             text = stringResource(id = R.string.guest_empty_folder),
                             fontSize = 13.sp,
-                            color = TextSecondary,
+                            color = AppColors.TextSecondary,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(vertical = 18.dp),
@@ -592,8 +593,8 @@ private fun GuestEntryRow(
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = Surface1,
-        border = BorderStroke(0.5.dp, Hairline),
+        color = AppColors.Surface1,
+        border = BorderStroke(0.5.dp, AppColors.Hairline),
         onClick = onClick,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -611,9 +612,9 @@ private fun GuestEntryRow(
                 contentDescription = null,
                 modifier = Modifier.size(22.dp),
                 tint = when {
-                    entry.isDirectory -> IosBlue
-                    isStreamableVideo(entry) -> IosGreen
-                    else -> TextSecondary
+                    entry.isDirectory -> AppColors.IosBlue
+                    isStreamableVideo(entry) -> AppColors.IosGreen
+                    else -> AppColors.TextSecondary
                 }
             )
 
@@ -625,7 +626,7 @@ private fun GuestEntryRow(
                     text = entry.name,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
+                    color = AppColors.TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -633,7 +634,7 @@ private fun GuestEntryRow(
                     Text(
                         text = entry.formattedSize,
                         fontSize = 12.sp,
-                        color = TextSecondary
+                        color = AppColors.TextSecondary
                     )
                 }
             }
@@ -643,7 +644,7 @@ private fun GuestEntryRow(
                     imageVector = Icons.Filled.PlayArrow,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
-                    tint = IosGreen
+                    tint = AppColors.IosGreen
                 )
             }
         }
@@ -715,7 +716,7 @@ private fun VideoPlayerDialog(
                     text = entryName,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
+                    color = AppColors.TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)

@@ -290,7 +290,15 @@ class LocalServerEngine @Inject constructor(
                     }
                     val isRtl = (langTag == "ar")
 
-                    val json = "{\"connectionMode\":\"$modeName\",\"deviceName\":\"$modelName\",\"requirePin\":$reqPin,\"authenticated\":true,\"language\":\"$langTag\",\"isRtl\":$isRtl}"
+                    // Per-device send state, polled by the guest every few seconds so
+                    // the host's "May send files" switch shows up live in the browser.
+                    val normalizedIp = clientIp.trim().removePrefix("::ffff:")
+                    val acceptIncoming = runCatching { settingsRepository.getAcceptIncomingFiles().first() }.getOrDefault(false)
+                    val allowedSenders = runCatching { settingsRepository.getAllowedSenderIps().first() }.getOrDefault(emptySet())
+                    val uploadTrusted = acceptIncoming && normalizedIp in allowedSenders
+                    val uploadAllowed = acceptIncoming && (allowedSenders.isEmpty() || uploadTrusted)
+
+                    val json = "{\"connectionMode\":\"$modeName\",\"deviceName\":\"$modelName\",\"requirePin\":$reqPin,\"authenticated\":true,\"language\":\"$langTag\",\"isRtl\":$isRtl,\"uploadAllowed\":$uploadAllowed,\"uploadTrusted\":$uploadTrusted}"
                     sendJsonResponse(outputStream, json, acceptEncoding = acceptEncoding)
                     return
                 }
@@ -660,6 +668,13 @@ class LocalServerEngine @Inject constructor(
                     val fileName = queryParams["filename"]?.takeIf { it.isNotBlank() } ?: "upload"
                     val sizeBytes = queryParams["size"]?.toLongOrNull() ?: contentLength
                     val request = uploadApprovalManager.createRequest(clientIp, fileName, sizeBytes)
+                    // A host hand-picked sender bypasses the per-file approval tap:
+                    // the request is created and approved in one step so the guest's
+                    // transfer starts immediately, while everyone else still waits
+                    // for the live host notification.
+                    if (normalizedIp in allowedSenders) {
+                        uploadApprovalManager.approve(request.requestId)
+                    }
                     connectedSessionManager.updateClientActivity(
                         clientIp,
                         ClientActivityType.UPLOADING,

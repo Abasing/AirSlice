@@ -34,10 +34,6 @@
     <string name="topology_offline_route">لا توجد واجهة شبكة نشطة</string>
     <string name="guidance_wifi_tip">تلميح: لنقل مباشر وسريع دون ازدحام شبكة الراوتر، يمكنك تفعيل نقطة اتصال الهاتف (يفضل تردد 5 جيجاهرتز).</string>
     <string name="close">إغلاق</string>
-    <string name="exit_dialog_title">الخادم قيد التشغيل</string>
-    <string name="exit_dialog_message">خادم الملفات المحلي نشط حالياً. هل ترغب في إبقائه يعمل في الخلفية لمواصلة نقل الملفات، أم إيقاف الخادم والخروج؟</string>
-    <string name="run_in_background">تشغيل في الخلفية</string>
-    <string name="stop_and_exit">إيقاف والخروج</string>
     <string name="open_hotspot_settings">فتح إعدادات نقطة الاتصال</string>
     <string name="hotspot_turbo_mode_active">وضع نقطة الاتصال السريع نشط</string>
     <string name="wifi_router_mode">وضع راوتر Wi-Fi</string>
@@ -184,4 +180,5 @@
     <string name="guest_empty_folder">هذا المجلد فارغ</string>
     <string name="guest_listing_error">تعذر تحميل محتويات المجلد</string>
     <string name="guest_retry">إعادة المحاولة</string>
+    <string name="server_still_running_toast">يعمل خادم إرسال الملفات في الخلفية — أوقفه من الإشعار</string>
 </resources>

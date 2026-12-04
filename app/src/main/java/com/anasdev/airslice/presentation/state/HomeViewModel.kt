@@ -409,9 +409,16 @@ class HomeViewModel @Inject constructor(
     fun toggleDeviceSendPermission(ip: String) {
         viewModelScope.launch {
             val current = _uiState.value.allowedSenderIps
+            val granting = ip !in current
             settingsRepository.setAllowedSenderIps(
-                if (ip in current) current - ip else current + ip
+                if (granting) current + ip else current - ip
             )
+            // Granting a device only means something once the host accepts
+            // incoming files at all, so the first per-device grant flips the
+            // master switch too — the pill then takes effect on its own.
+            if (granting && !_uiState.value.acceptIncomingFiles) {
+                settingsRepository.setAcceptIncomingFiles(true)
+            }
         }
     }
 

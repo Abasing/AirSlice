@@ -70,6 +70,40 @@ class FileManager @Inject constructor(
     /** True when the host restricted sharing to a folder selection. */
     fun isShareScopeActive(): Boolean = sharedFolders.isNotEmpty()
 
+    /**
+     * Best-effort resolvability probe for a configured shared folder. Several
+     * OEM FUSE builds report exists()/isDirectory() as false for directories
+     * that listFiles() answers happily, so the listing is trusted first and the
+     * stat calls only back it up.
+     */
+    private fun probeSharedFolder(dir: File): Boolean {
+        return try {
+            if (dir.listFiles() != null) return true
+            dir.isDirectory && dir.exists()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Per-folder probe state streamed with the listing header, so a guest that
+     * still sees nothing can show exactly which shared folder the phone cannot
+     * resolve (ok / stat_only / denied) instead of a bare folder count.
+     */
+    private fun sharedFolderProbeJson(): String {
+        if (sharedFolders.isEmpty()) return "[]"
+        return sharedFolders.map { path ->
+            val dir = try { File(path) } catch (_: Exception) { null }
+            val probe = when {
+                dir == null -> "invalid"
+                try { dir.listFiles() != null } catch (_: Exception) { false } -> "ok"
+                try { dir.isDirectory && dir.exists() } catch (_: Exception) { false } -> "stat_only"
+                else -> "denied"
+            }
+            "{\"path\":\"${escapeJson(path)}\",\"probe\":\"$probe\"}"
+        }.joinToString(",", "[", "]")
+    }
+
     /** True when [file] sits inside one of the shared folders (or is one itself). */
     fun isFileWithinSharedScope(file: File): Boolean {
         if (!isShareScopeActive()) return true
@@ -190,21 +224,35 @@ class FileManager @Inject constructor(
 
         // 5. Restricted sharing: at the storage root guests see ONLY the folders
         //    the host picked; deeper paths are already guarded by resolveSharedFile.
+        //    The probe trusts listFiles() over the stat calls some OEM FUSE builds
+        //    lie about, and gives MediaStore one last chance before declaring a
+        //    configured folder missing — otherwise a Samsung quirk blanks the home
+        //    screen even though every folder is fine on the device itself.
         if (isRoot && isShareScopeActive()) {
             val scopedItems = mutableListOf<FileMetadata>()
             for (path in sharedFolders) {
                 val dir = try { File(path) } catch (_: Exception) { continue }
-                if (dir.isDirectory && dir.exists()) scopedItems.add(buildFileMetadata(dir))
+                if (probeSharedFolder(dir)) scopedItems.add(buildFileMetadata(dir))
+            }
+            if (scopedItems.isEmpty()) {
+                for (path in sharedFolders) {
+                    val dir = try { File(path) } catch (_: Exception) { continue }
+                    if (listViaMediaStore(dir).isNotEmpty()) scopedItems.add(buildFileMetadata(dir))
+                }
             }
             itemsList.clear()
             itemsList.addAll(scopedItems)
-            limited = if (scopedItems.isEmpty()) {
-                // Every configured shared folder is gone/unreadable — the honest
-                // answer is the explainer, never a bare "empty" wall.
-                true
-            } else {
-                false
-            }
+            // Every configured shared folder is gone/unreadable — the honest
+            // answer is the explainer, never a bare "empty" wall.
+            limited = scopedItems.isEmpty()
+        }
+
+        // A root listing can never honestly be "fine but empty" — a real phone
+        // always has content. Any zero-item root answer is a failed scan no
+        // matter what the probes claimed, so it always carries the explainer
+        // state instead of a bare dead end.
+        if (isRoot && itemsList.isEmpty() && !limited) {
+            limited = true
         }
 
         // Final diagnostic after scope filtering.
@@ -364,6 +412,9 @@ class FileManager @Inject constructor(
         // came back empty instead of a bare "This folder is empty" wall.
         sb.append("\"deviceName\":\"").append(escapeJson(android.os.Build.MODEL ?: "Android")).append("\",")
         sb.append("\"hostScanHealthy\":").append(directoryContent.totalItems > 0 || !directoryContent.permissionLimited)
+        if (directoryContent.sharedFolderCount > 0) {
+            sb.append(",\"sharedFolderProbes\":").append(sharedFolderProbeJson())
+        }
         sb.append("}")
         return sb.toString()
     }
