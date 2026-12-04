@@ -1,0 +1,41 @@
+package com.abasing.airslice.di
+
+import android.content.Context
+import com.abasing.airslice.data.ConnectedSessionManager
+import com.abasing.airslice.data.HotspotClientTracker
+import com.abasing.airslice.data.NetworkInfoProvider
+import com.abasing.airslice.data.PortManager
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
+import javax.inject.Singleton
+
+@Module
+@InstallIn(SingletonComponent::class)
+object NetworkModule {
+
+    @Provides
+    @Singleton
+    fun providePortManager(): PortManager {
+        return PortManager()
+    }
+
+    @Provides
+    @Singleton
+    fun provideHotspotClientTracker(): HotspotClientTracker {
+        return HotspotClientTracker()
+    }
+
+    @Provides
+    @Singleton
+    fun provideNetworkInfoProvider(
+        @ApplicationContext context: Context,
+        portManager: PortManager,
+        connectedSessionManager: ConnectedSessionManager,
+        hotspotClientTracker: HotspotClientTracker
+    ): NetworkInfoProvider {
+        return NetworkInfoProvider(context, portManager, connectedSessionManager, hotspotClientTracker)
+    }
+}

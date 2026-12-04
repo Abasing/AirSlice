@@ -9,11 +9,11 @@ plugins {
 }
 
 android {
-    namespace = "com.anasdev.airslice"
+    namespace = "com.abasing.airslice"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.anasdev.airslice"
+        applicationId = "com.abasing.airslice"
         minSdk = 26
         targetSdk = 37
         versionCode = 7

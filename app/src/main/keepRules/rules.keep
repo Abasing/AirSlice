@@ -3,7 +3,7 @@
 -dontoptimize
 
 # Keep 100% of our app's own classes, fields, and methods untouched
--keep class com.anasdev.airslice.** { *; }
+-keep class com.abasing.airslice.** { *; }
 -keep class nasdev.airslice.** { *; }
 
 # Keep 100% of Ktor, Coroutines, Kotlinx Serialization, and Hilt

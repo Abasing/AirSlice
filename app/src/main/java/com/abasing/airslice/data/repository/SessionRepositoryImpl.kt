@@ -1,0 +1,35 @@
+package com.abasing.airslice.data.repository
+
+import com.abasing.airslice.data.ConnectedSessionManager
+import com.abasing.airslice.data.ConnectionApprovalManager
+import com.abasing.airslice.domain.model.ConnectedClient
+import com.abasing.airslice.domain.model.PendingClientRequest
+import com.abasing.airslice.domain.repository.SessionRepository
+import kotlinx.coroutines.flow.StateFlow
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class SessionRepositoryImpl @Inject constructor(
+    private val connectionApprovalManager: ConnectionApprovalManager,
+    private val connectedSessionManager: ConnectedSessionManager
+) : SessionRepository {
+
+    override val pendingRequest: StateFlow<PendingClientRequest?>
+        get() = connectionApprovalManager.pendingRequest
+
+    override val connectedClients: StateFlow<List<ConnectedClient>>
+        get() = connectedSessionManager.connectedClients
+
+    override fun approveConnectionRequest(requestId: String) {
+        connectionApprovalManager.approveRequest(requestId)
+    }
+
+    override fun denyConnectionRequest(requestId: String) {
+        connectionApprovalManager.denyRequest(requestId)
+    }
+
+    override fun revokeClientSession(sessionId: String) {
+        connectedSessionManager.revokeSession(sessionId)
+    }
+}
