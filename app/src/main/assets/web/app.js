@@ -56,6 +56,9 @@
             streamTruncated: 'The folder listing was cut off mid-transfer — refreshing automatically…',
             wireCutTitle: 'The listing was cut off in transfer',
             wireCutBody: (got, want) => `The phone reports ${want} item${want === 1 ? '' : 's'} but only ${got} arrived over the network — something between the phone and this browser is cutting the response (router or antivirus HTTP scanning). AirSlice keeps retrying automatically.`,
+            wireCutHostSkipped: (want) => `The phone scanned ${want} item${want === 1 ? '' : 's'} but sent none of them over the network — the listing broke inside the phone itself, not on your network. AirSlice keeps retrying automatically.`,
+            wireCutMalformed: (sent, got, bad, sample) => `${got} of ${sent} listing lines arrived but ${bad} were unreadable — something on the network is rewriting the response. First unreadable line: ${sample}`,
+            wireCutMidCut: (sent, got, want) => `The phone scanned ${want} item${want === 1 ? '' : 's'} and sent ${sent}, but only ${got} arrived — something between the phone and this browser is dropping the middle of the response (router or antivirus HTTP scanning). AirSlice keeps retrying automatically.`,
             parentFolder: 'Parent Folder',
             todayLabel: 'Today',
             yesterdayLabel: 'Yesterday',
@@ -206,6 +209,9 @@
             streamTruncated: 'انقطع عرض المجلدات أثناء النقل — سيتم التحديث تلقائيًا…',
             wireCutTitle: 'انقطعت القائمة أثناء النقل',
             wireCutBody: (got, want) => `يقول الهاتف إن فيه ${want} عنصر لكن وصل ${got} فقط عبر الشبكة — هناك شيء بين الهاتف والمتصفح يقطع الاستجابة (الراوتر أو فحص HTTP من مضاد الفيروسات). يعيد AirSlice المحاولة تلقائيًا.`,
+            wireCutHostSkipped: (want) => `مسح الهاتف ${want} عنصرًا لكنه لم يرسل أيًّا منها عبر الشبكة — خلل القائمة داخل الهاتف نفسه وليس في شبكتك. يعيد AirSlice المحاولة تلقائيًا.`,
+            wireCutMalformed: (sent, got, bad, sample) => `وصلت ${got} من ${sent} سطرًا لكن ${bad} منها غير قابلة للقراءة — هناك شيء على الشبكة يعيد كتابة الاستجابة. أول سطر غير مقروء: ${sample}`,
+            wireCutMidCut: (sent, got, want) => `مسح الهاتف ${want} عنصرًا وأرسل ${sent}، لكن ${got} فقط وصل — هناك شيء بين الهاتف والمتصفح يحذف وسط الاستجابة (الراوتر أو فحص HTTP من مضاد الفيروسات). يعيد AirSlice المحاولة تلقائيًا.`,
             parentFolder: 'المجلد السابق',
             todayLabel: 'اليوم',
             yesterdayLabel: 'أمس',
@@ -2089,7 +2095,7 @@
     /** Reads a newline-delimited JSON body, invoking handlers as records arrive.
      *  A stream that ends without its final {done:true} record — the classic
      *  USB-tether truncation — now throws instead of silently looking empty. */
-    async function consumeNdjsonStream(response, handlers) {
+    async function consumeNdjsonStream(response, handlers, stats) {
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let buffer = '';
@@ -2112,9 +2118,25 @@
                 try {
                     record = JSON.parse(line);
                 } catch (err) {
-                    parseErrors++;
-                    console.warn('Dropping malformed stream line:', line.slice(0, 120));
-                    continue;
+                    // A middlebox that re-chunks a streamed body can glue chunk-size
+                    // framing onto the JSON lines themselves. Strip any leading
+                    // hex-size prefix before giving up on the line.
+                    let salvaged = null;
+                    const repaired = line.replace(/^[0-9a-fA-F]{1,8}\s*\r?\n?/, '');
+                    if (repaired !== line && repaired.trim()) {
+                        try { salvaged = JSON.parse(repaired.trim()); } catch (_) { salvaged = null; }
+                    }
+                    if (salvaged !== null) {
+                        record = salvaged;
+                    } else {
+                        parseErrors++;
+                        console.warn('Dropping malformed stream line:', line.slice(0, 120));
+                        if (stats && !stats.firstMalformed) {
+                            stats.parseErrors = parseErrors;
+                            stats.firstMalformed = line.slice(0, 160);
+                        }
+                        continue;
+                    }
                 }
 
                 if (record.header) {
@@ -2127,6 +2149,10 @@
                 }
                 else handlers.onItem(record);
             }
+        }
+
+        if (stats) {
+            stats.parseErrors = parseErrors;
         }
 
         if (!sawHeader || !sawDone) {
@@ -2193,6 +2219,7 @@
             : '/api/files';
 
         const streamedItems = [];
+        const streamStats = { parseErrors: 0, firstMalformed: '' };
         const seenPaths = cached ? new Set(cached.items.map(i => i.path)) : null;
 
         try {
@@ -2267,7 +2294,13 @@
                         : (currentFolderData && currentFolderData.totalItems) || 0);
                     if (reported > streamedItems.length) {
                         wireCutStrikes++;
-                        wireCutLast = { got: streamedItems.length, want: reported };
+                        wireCutLast = {
+                            got: streamedItems.length,
+                            want: reported,
+                            sent: record && record.sentItems != null ? Number(record.sentItems) : null,
+                            parseErrors: streamStats.parseErrors || 0,
+                            sample: streamStats.firstMalformed || ''
+                        };
                         if (grid && !cached) {
                             if (wireCutStrikes >= 3) {
                                 grid.innerHTML = wireCutCardHtml();
@@ -2289,7 +2322,7 @@
                         renderGrid();
                     }
                 }
-            });
+            }, streamStats);
 
         } catch (err) {
             if (err.name === 'AbortError') return;
@@ -3155,13 +3188,30 @@
     function wireCutCardHtml() {
         const got = wireCutLast ? wireCutLast.got : 0;
         const want = wireCutLast ? wireCutLast.want : 0;
+        const sent = wireCutLast && wireCutLast.sent != null ? wireCutLast.sent : null;
+        const parseErrors = wireCutLast ? (wireCutLast.parseErrors || 0) : 0;
+        const sample = wireCutLast && wireCutLast.sample ? wireCutLast.sample : '';
+        // The done record separates three failures that used to look identical:
+        // the phone sent nothing (host-side listing bug), the lines arrived but
+        // were unreadable (a middlebox rewriting the body), or the lines truly
+        // never arrived (a hard mid-stream cut).
+        let body;
+        if (sent === 0) {
+            body = t.wireCutHostSkipped(want);
+        } else if (sent != null && parseErrors > 0) {
+            body = t.wireCutMalformed(sent, got, parseErrors, sample);
+        } else if (sent != null && got < sent) {
+            body = t.wireCutMidCut(sent, got, want);
+        } else {
+            body = t.wireCutBody(got, want);
+        }
         return `<div class="perm-warning-card perm-warning-solo">
             <div class="perm-warning-icon">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
             </div>
             <div class="perm-warning-text">
                 <div class="perm-warning-title">${escapeHtml(t.wireCutTitle)}</div>
-                <div class="perm-warning-body">${escapeHtml(t.wireCutBody(got, want))}</div>
+                <div class="perm-warning-body">${escapeHtml(body)}</div>
             </div>
             <button id="btn-folder-retry" class="perm-retry-btn">${escapeHtml(t.retryNow)}</button>
         </div>`;
