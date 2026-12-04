@@ -2464,6 +2464,16 @@ body.selection-active .floating-dock {
 
 .dock-btn-primary:hover { background: var(--blue-deep); }
 
+/* Host-side send switch: the Upload dock button dims while the phone is not
+   accepting files, and the tooltip says why. */
+.dock-btn-disabled {
+    opacity: 0.45;
+    filter: grayscale(0.4);
+    cursor: not-allowed;
+}
+.dock-btn-disabled:hover { background: var(--blue); }
+
+
 .dock-btn-label { display: inline; }
 
 @media (max-width: 560px) {

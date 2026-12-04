@@ -274,7 +274,7 @@ class FileManager @Inject constructor(
         return DirectoryContent(
             currentPath = targetDir.absolutePath,
             parentPath = parentPath,
-            folderName = if (isRoot) "Internal Storage" else targetDir.name.ifEmpty { "Storage" },
+            folderName = if (isRoot) "Internal" else targetDir.name.ifEmpty { "Storage" },
             totalItems = itemsList.size,
             items = itemsList,
             permissionLimited = limited,

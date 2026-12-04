@@ -12,6 +12,7 @@
             uploadAskingHost: 'Asking the host to accept this file…',
             uploadHostApproved: 'Host approved — uploading…',
             uploadDeniedByHost: 'The host declined this file',
+            uploadsBlockedByHost: 'The host is not accepting files — allow this device on the phone first',
             uploadApprovalTimeout: 'The host did not respond in time',
             downloadFolder: 'Download Folder',
             downloadFolderTooltip: 'Download current folder as a compressed ZIP file',
@@ -19,7 +20,7 @@
             storageLoading: 'Loading storage…',
             storageFormat: (free, total) => `Free: ${free} / Total: ${total}`,
             storageHome: 'Storage Home',
-            internalStorage: 'Internal Storage',
+            internalStorage: 'Internal',
             permLimitedTitle: 'Phone storage access is limited',
             permLimitedBody: 'Open AirSlice on the phone and allow All Files Access — until then only media files the phone has indexed appear here. This view recovers by itself once access is granted, just tap Refresh.',
             storageLockedTitle: 'Phone storage is locked',
@@ -39,6 +40,12 @@
             diagNotGranted: 'NOT granted',
             diagNone: 'none (whole storage)',
             diagCount: (n) => `${n} folder${n === 1 ? '' : 's'}`,
+            diagCode: 'Host diagnostic code',
+            probesTitle: 'Shared folder check',
+            probeOk: 'readable',
+            probeStatOnly: 'visible to stat only',
+            probeDenied: 'BLOCKED by the system',
+            probeInvalid: 'invalid path',
             alreadyPaired: (device) => `Already paired with ${device} — no PIN needed`,
             pairingClose: 'Close',
             scopeInvalidTitle: 'Shared folders are gone',
@@ -179,6 +186,7 @@
             uploadAskingHost: 'بانتظار موافقة الهاتف على استلام الملف…',
             uploadHostApproved: 'وافق الهاتف — جارٍ الإرسال…',
             uploadDeniedByHost: 'رفض الهاتف هذا الملف',
+            uploadsBlockedByHost: 'الهاتف لا يقبل الملفات — اسمح لهذا الجهاز من الهاتف أولًا',
             uploadApprovalTimeout: 'لم يستجب الهاتف في الوقت المناسب',
             downloadFolder: 'تحميل المجلد',
             downloadFolderTooltip: 'تحميل المجلد الحالي كملف مضغوط ZIP',
@@ -186,7 +194,7 @@
             storageLoading: 'جارٍ تحميل السعة التخزينية…',
             storageFormat: (free, total) => `المتاح: ${free} / الإجمالي: ${total}`,
             storageHome: 'الرئيسية',
-            internalStorage: 'وحدة التخزين الداخلية',
+            internalStorage: 'داخلي',
             permLimitedTitle: 'وصول التخزين محدود',
             permLimitedBody: 'افتح AirSlice على الهاتف واسمح بالوصول إلى جميع الملفات — حتى ذلك الحين تظهر هنا الملفات الوسائطية المفهرسة فقط. تستعيد هذه الشاشة نفسها تلقائيًا بعد منح الإذن، فقط اضغط تحديث.',
             storageLockedTitle: 'ذاكرة الهاتف مقفلة',
@@ -206,6 +214,12 @@
             diagNotGranted: 'غير ممنوح',
             diagNone: 'لا شيء (الذاكرة كاملة)',
             diagCount: (n) => `${n} مجلد`,
+            diagCode: 'رمز تشخيص الهاتف',
+            probesTitle: 'فحص المجلدات المشتركة',
+            probeOk: 'قابل للقراءة',
+            probeStatOnly: 'ظاهر بالفحص فقط',
+            probeDenied: 'محجوب من النظام',
+            probeInvalid: 'مسار غير صالح',
             alreadyPaired: (device) => `مرتبط بالفعل مع ${device} — لا حاجة إلى رمز PIN`,
             pairingClose: 'إغلاق',
             scopeInvalidTitle: 'المجلدات المشتركة لم تعد متوفرة',
@@ -344,6 +358,13 @@
     let currentFolderData = null;
     let currentFolderItems = [];
     let permissionLimitedFlag = false;
+    // Live per-device send state, refreshed with every server-info poll so the
+    // host's "May send files" switch reaches the guest within seconds.
+    let hostUploadAllowed = true;
+    // Signature of what the grid last painted: an identical revalidation
+    // (heartbeat recovery, silent retry) skips the repaint so the view never
+    // flickers or blanks while the connection heals.
+    let lastPaintedFolderSig = null;
     // True once any listing/PIN/approval exchange succeeded this page load —
     // gates the lock button so an already-paired guest never sees the PIN
     // sheet again (it looked like a forced second PIN entry).
@@ -586,6 +607,10 @@
 
         if (btnUploadFile && filePicker) {
             btnUploadFile.addEventListener('click', () => {
+                if (!hostUploadAllowed) {
+                    showInfoToast(t.uploadsBlockedByHost, 4000);
+                    return;
+                }
                 filePicker.click();
             });
 
@@ -1001,6 +1026,20 @@
         if (statusText) statusText.classList.add('hidden');
     }
 
+    /** Pushes the host's per-device send state into the dock: the Upload
+     *  button visibly disables and any attempted send (button, drag-drop)
+     *  explains why up front instead of failing after the fact. Polled with
+     *  the heartbeat, so a flip on the phone lands here within seconds. */
+    function applyUploadState(data) {
+        if (!data || typeof data !== 'object') return;
+        if (typeof data.uploadAllowed === 'boolean') hostUploadAllowed = data.uploadAllowed;
+        const btn = document.getElementById('btn-upload-file');
+        if (btn) {
+            btn.classList.toggle('dock-btn-disabled', !hostUploadAllowed);
+            btn.title = hostUploadAllowed ? '' : t.uploadsBlockedByHost;
+        }
+    }
+
     async function loadServerInfo() {
         const connBadge = document.getElementById('conn-badge');
 
@@ -1010,6 +1049,7 @@
                 const data = await res.json();
                 serverRequirePin = !!data.requirePin;
                 if (data.deviceName) lastKnownDeviceName = data.deviceName;
+                applyUploadState(data);
 
                 // Apply language and text direction from server/app preference
                 if (data.language) {
@@ -1943,6 +1983,10 @@
     }
 
     function uploadSingleFile(file) {
+        if (!hostUploadAllowed) {
+            showInfoToast(t.uploadsBlockedByHost, 4000);
+            return Promise.resolve();
+        }
         return new Promise(async (resolve) => {
             const toast = document.getElementById('upload-toast');
             const filenameEl = document.getElementById('upload-filename');
@@ -2162,6 +2206,21 @@
         }
     }
 
+    /** Cheap identity of a painted listing: folder, diagnostic state, active
+     *  filter and item paths/mtimes. Same signature = already on screen. */
+    function folderSignature(header, items) {
+        const h = header || {};
+        const parts = [
+            h.currentPath || '',
+            h.permissionLimited ? 'L' : '-',
+            h.diagnostic || '',
+            currentMediaFilter,
+            searchQuery || '',
+        ];
+        for (const it of (items || [])) parts.push(`${it.path}|${it.lastModified || 0}|${it.sizeBytes || 0}`);
+        return parts.join('\u0001');
+    }
+
     async function loadFolder(targetPath, pushHistory = true, isRetry = false) {
         // Clear selection on folder navigation
         selectedItemsMap.clear();
@@ -2185,7 +2244,11 @@
             renderCachedFolder(cached, pushHistory, btnNavBack);
         }
 
-        if (grid && !cached) {
+        // A grid already showing cards for this view is NEVER blanked: the new
+        // listing buffers and swaps in atomically when it arrives, so silent
+        // retries and reconnects cannot flash the page empty.
+        const paintedCards = grid ? grid.querySelectorAll('.item-card').length : 0;
+        if (grid && !cached && paintedCards === 0) {
             grid.innerHTML = `<div class="loading-spinner">${t.scanningFolder}</div>`;
         }
         if (itemCount && !cached) itemCount.innerText = t.itemsBadge(0);
@@ -2249,20 +2312,27 @@
                     }
 
                     updateBreadcrumbs(header.currentPath);
-                    // While revalidating over an already-painted cache the grid
+                    // While revalidating over an already-painted view the grid
                     // is left untouched — no flash, no reset.
-                    if (grid && !cached) grid.innerHTML = '';
+                    if (grid && !cached && paintedCards === 0) grid.innerHTML = '';
                 },
                 onItem(item) {
                     streamedItems.push(item);
                     if (seenPaths && seenPaths.has(item.path)) return;
-                    appendItemCard(item, {});
+                    // Progressive paint only for a genuinely fresh folder; a
+                    // painted view buffers and swaps atomically on completion.
+                    if (paintedCards === 0) appendItemCard(item, {});
                     if (itemCount) itemCount.innerText = t.itemsBadge(streamedItems.length);
                 },
                 onDone() {
                     currentFolderItems = streamedItems;
                     storeFolderCache(targetPath, currentFolderData, streamedItems);
-                    renderGrid();
+                    if (folderSignature(currentFolderData, streamedItems) === lastPaintedFolderSig) {
+                        // The screen already shows exactly this listing — keep it.
+                        setLiveStatus(null);
+                    } else {
+                        renderGrid();
+                    }
                 }
             });
 
@@ -2325,7 +2395,8 @@
     function scheduleFolderRetry(targetPath, pushHistory, keepGrid = false) {
         folderRetryAttempt++;
         const grid = document.getElementById('grid');
-        if (grid && !keepGrid) {
+        const painted = grid && grid.querySelector('.item-card');
+        if (grid && !keepGrid && !painted) {
             grid.innerHTML = `<div class="loading-spinner">${t.reconnectingAttempt(folderRetryAttempt)}</div>`;
         } else {
             setLiveStatus(t.reconnectingAttempt(folderRetryAttempt));
@@ -2409,6 +2480,7 @@
             clearTimeout(timeout);
             if (!res.ok) throw new Error('status ' + res.status);
             heartbeatFailures = 0;
+            applyUploadState(await res.json().catch(() => ({})));
             if (offlineMode) {
                 setOnline(true);
                 // Seamlessly restore what the user had open — the current folder
@@ -3060,6 +3132,36 @@
         return { title: t.permLimitedTitle, body: t.permLimitedBody };
     }
 
+    /** Host state rows shared by both explainer panels: which phone answered,
+     *  what it self-reports and — with scoped sharing — exactly which shared
+     *  folders it could and could not resolve, probe by probe. */
+    function diagnosticRowsHtml() {
+        const h = currentFolderData || {};
+        const rows = [
+            [t.diagHost, h.deviceName || 'Android'],
+            [t.diagScan, h.hostScanHealthy === false ? t.diagBroken : t.diagOk],
+            [t.diagAccess, h.storageAccessGranted === false ? t.diagNotGranted : t.diagGranted],
+            [t.diagShared, h.sharedFolderCount > 0 ? t.diagCount(h.sharedFolderCount) : t.diagNone],
+            [t.diagFolder, h.currentPath || '/'],
+            [t.diagCode, h.diagnostic || '-'],
+        ];
+        const probeLabels = {
+            ok: t.probeOk,
+            stat_only: t.probeStatOnly,
+            denied: t.probeDenied,
+            invalid: t.probeInvalid,
+        };
+        if (Array.isArray(h.sharedFolderProbes) && h.sharedFolderProbes.length > 0) {
+            rows.push([t.probesTitle, '']);
+            for (const p of h.sharedFolderProbes) {
+                rows.push([p.path, probeLabels[p.probe] || p.probe || '-']);
+            }
+        }
+        return rows.map(([k, v]) =>
+            `<div class="diag-row"><span class="diag-key">${escapeHtml(String(k))}</span><span class="diag-val">${escapeHtml(String(v))}</span></div>`
+        ).join('');
+    }
+
     /** Explains a permission-limited listing instead of a bare "empty folder" wall. */
     function permissionLimitedCardHtml() {
         const copy = storageProblemCopy(currentFolderData);
@@ -3070,6 +3172,7 @@
             <div class="perm-warning-text">
                 <div class="perm-warning-title">${escapeHtml(copy.title)}</div>
                 <div class="perm-warning-body">${escapeHtml(copy.body)}</div>
+                <div class="diag-table">${diagnosticRowsHtml()}</div>
             </div>
             <button id="btn-folder-retry" class="perm-retry-btn">${escapeHtml(t.retryNow)}</button>
         </div>`;
@@ -3079,17 +3182,6 @@
      *  Shows which host answered and its self-reported scan state, so a phone
      *  whose scan is broken is visible instantly instead of a bare dead end. */
     function emptyListingDiagnosticHtml() {
-        const h = currentFolderData || {};
-        const rows = [
-            [t.diagHost, h.deviceName || 'Android'],
-            [t.diagScan, h.hostScanHealthy === false ? t.diagBroken : t.diagOk],
-            [t.diagAccess, h.storageAccessGranted === false ? t.diagNotGranted : t.diagGranted],
-            [t.diagShared, h.sharedFolderCount > 0 ? t.diagCount(h.sharedFolderCount) : t.diagNone],
-            [t.diagFolder, h.currentPath || '/'],
-        ];
-        const rowHtml = rows.map(([k, v]) =>
-            `<div class="diag-row"><span class="diag-key">${escapeHtml(k)}</span><span class="diag-val">${escapeHtml(String(v))}</span></div>`
-        ).join('');
         return `<div class="perm-warning-card perm-warning-solo">
             <div class="perm-warning-icon">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="12"/><line x1="11" y1="15" x2="11.01" y2="15"/></svg>
@@ -3097,7 +3189,7 @@
             <div class="perm-warning-text">
                 <div class="perm-warning-title">${escapeHtml(t.emptyListingTitle)}</div>
                 <div class="perm-warning-body">${escapeHtml(t.emptyListingBody)}</div>
-                <div class="diag-table">${rowHtml}</div>
+                <div class="diag-table">${diagnosticRowsHtml()}</div>
             </div>
             <button id="btn-folder-retry" class="perm-retry-btn">${escapeHtml(t.retryNow)}</button>
         </div>`;
@@ -3109,6 +3201,7 @@
 
         grid.innerHTML = '';
         setLiveStatus(null);
+        lastPaintedFolderSig = folderSignature(currentFolderData, currentFolderItems);
 
         const data = currentFolderData || {};
         let itemsToRender = currentFolderItems || [];
@@ -3332,11 +3425,17 @@
         const parts = fullPath.split('/').filter(p => p.length > 0);
         let accumulatedPath = '';
 
-        const homeCrumb = document.createElement('span');
-        homeCrumb.className = (parts.length === 0 && !options.inactiveTail) ? 'crumb active' : 'crumb';
-        homeCrumb.innerText = t.storageHome;
-        homeCrumb.addEventListener('click', () => options.clickHandler ? options.clickHandler(null) : loadFolder(null));
-        container.appendChild(homeCrumb);
+        // The storage root reads simply as "Internal" — "Storage Home /
+        // Internal Storage" named the same thing twice. Deeper trails keep the
+        // Storage Home crumb in front of the Internal level.
+        const atStorageRoot = fullPath === '/storage/emulated/0';
+        if (!atStorageRoot) {
+            const homeCrumb = document.createElement('span');
+            homeCrumb.className = 'crumb';
+            homeCrumb.innerText = t.storageHome;
+            homeCrumb.addEventListener('click', () => options.clickHandler ? options.clickHandler(null) : loadFolder(null));
+            container.appendChild(homeCrumb);
+        }
 
         parts.forEach((part, index) => {
             accumulatedPath += '/' + part;
