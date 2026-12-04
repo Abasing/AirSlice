@@ -2,8 +2,6 @@
 
 Stream the videos and files on your phone to any browser on the same network. No internet needed, nothing to install on the other side — open the link and watch.
 
-This is a fork of [EngAnasMuhammad/AirSlice](https://github.com/EngAnasMuhammad/AirSlice) (MIT), rebuilt into a proper local media streaming app.
-
 ## What it does
 
 - Your phone hosts the files. Guests open the URL in a browser on a laptop, tablet, or another phone.
@@ -11,7 +9,7 @@ This is a fork of [EngAnasMuhammad/AirSlice](https://github.com/EngAnasMuhammad/
 - A real web player: subtitles (SRT/ASS/VTT with time offset), audio track switching, playback speed, aspect ratio, flip, screenshots, picture-in-picture, keyboard shortcuts.
 - Videos stream as byte ranges straight off storage, so multi-GB files scrub instantly and the phone's memory stays flat.
 - 4-digit PIN lock, QR pairing, and 1-tap approval, so only people you allow can browse.
-- Shared clipboard between the phone and browsers, file uploads, folder and batch ZIP downloads, video thumbnails.
+- File uploads, folder and batch ZIP downloads, video thumbnails.
 - A native Windows desktop app (Rust, no Electron) that plays everything the browser can't — see below.
 
 ## Getting started
@@ -42,4 +40,4 @@ Pushes to `develop` run the unit tests and publish a debug APK automatically.
 
 ## License
 
-MIT, same as the original project.
+MIT.

@@ -82,9 +82,7 @@
     <string name="section_appearance">Appearance &amp; Language</string>
     <string name="section_security">Security &amp; Access</string>
     <string name="section_server_files">Server &amp; File Preferences</string>
-    <string name="section_about">About &amp; Developer</string>
-    <string name="developer_title">Forked from</string>
-    <string name="developer_name" translatable="false">EngAnasMuhammad/AirSlice</string>
+    <string name="section_about">About</string>
 
     <string name="theme_setting_title">App Theme</string>
     <string name="theme_setting_desc">Select Light, Dark, or System Default theme</string>
