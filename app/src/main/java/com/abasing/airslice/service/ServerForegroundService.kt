@@ -19,6 +19,7 @@ import com.abasing.airslice.data.LockManager
 import com.abasing.airslice.data.NetworkInfoProvider
 import com.abasing.airslice.data.UploadApprovalManager
 import com.abasing.airslice.domain.model.PendingUploadRequest
+import com.abasing.airslice.domain.repository.SettingsRepository
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +45,9 @@ class ServerForegroundService : Service() {
     lateinit var discoveryBroadcaster: DiscoveryBroadcaster
 
     @Inject
+    lateinit var settingsRepository: SettingsRepository
+
+    @Inject
     lateinit var uploadApprovalManager: UploadApprovalManager
 
     private val serviceScope = CoroutineScope(Dispatchers.IO + Job())
@@ -51,6 +55,7 @@ class ServerForegroundService : Service() {
     private var reconnectJob: Job? = null
     private var uploadApprovalObserverJob: Job? = null
     private var urlChangeConfirmJob: Job? = null
+    private var discoveryPrivacyJob: Job? = null
 
     @Volatile
     private var isUserStopping = false
@@ -117,8 +122,11 @@ class ServerForegroundService : Service() {
             return
         }
 
-        // 6. Announce the server on the LAN (UDP + mDNS) so peers find it instantly
-        discoveryBroadcaster.start(networkState.selectedPort)
+        // 6. Announce the server on the LAN (UDP + mDNS) so peers find it —
+        //    unless the host enabled Private Stream, which keeps this phone
+        //    invisible to automatic discovery. The setting is observed live:
+        //    toggling it while streaming starts/stops announcing immediately.
+        observeDiscoveryPrivacy(networkState.selectedPort)
 
         // 7. Reset stop flag and monitor the network
         isUserStopping = false
@@ -126,8 +134,21 @@ class ServerForegroundService : Service() {
         startUploadApprovalMonitoring()
     }
 
-    /** Live notification the moment a guest asks to send a file. Tapping it
-     *  opens the dashboard where the Approve / Deny dialog is waiting. */
+    /** Mirrors the Private Stream setting onto the LAN announcer in real time:
+     *  private = silent, public = announcing on [port]. */
+    private fun observeDiscoveryPrivacy(port: Int) {
+        discoveryPrivacyJob?.cancel()
+        discoveryPrivacyJob = serviceScope.launch {
+            settingsRepository.getPrivateStream().collectLatest { privateStream ->
+                if (privateStream) {
+                    discoveryBroadcaster.stop()
+                } else {
+                    discoveryBroadcaster.start(port)
+                }
+            }
+        }
+    }
+
     private fun startUploadApprovalMonitoring() {
         uploadApprovalObserverJob?.cancel()
         uploadApprovalObserverJob = serviceScope.launch {
@@ -301,6 +322,8 @@ class ServerForegroundService : Service() {
 
         // 2b. Stop LAN discovery announcements together with the HTTP listener
         discoveryBroadcaster.stop()
+        discoveryPrivacyJob?.cancel()
+        discoveryPrivacyJob = null
 
         // 3. Release CPU & Wi-Fi Locks
         lockManager.releaseLocks()

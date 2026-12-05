@@ -93,6 +93,8 @@
     <string name="require_pin_desc">Require 4-digit PIN for web browser access</string>
     <string name="accept_incoming_title">Accept Files from Guests</string>
     <string name="accept_incoming_desc">Guests must ask and you approve every incoming file before it is saved</string>
+    <string name="private_stream_title">Private Stream</string>
+    <string name="private_stream_desc">Hide this phone from automatic detection — it will not appear in other devices\' discovery list. Manual connections with the address and PIN still work</string>
     <string name="show_hidden_title">Show Hidden Files</string>
     <string name="show_hidden_desc">Display files and folders starting with \".\"</string>
     <string name="shared_folders_title">Shared Folders</string>
@@ -152,5 +154,15 @@
     <string name="guest_empty_folder">This folder is empty</string>
     <string name="guest_listing_error">Could not load folder contents</string>
     <string name="guest_retry">Retry</string>
+    <!-- Guest Mode: automatic discovery of nearby hosts -->
+    <string name="guest_discovery_title">On this network</string>
+    <string name="guest_discovery_scanning">Searching for nearby AirSlice hosts…</string>
+    <string name="guest_discovery_none">No hosts detected yet. Keep this screen open — or use Private Connection below to enter the address by hand. A host with Private Stream enabled stays invisible here.</string>
+    <!-- Guest Mode: manual Private Connection -->
+    <string name="guest_private_connect_title">Private Connection</string>
+    <string name="guest_private_connect_hint">Manual host address and pairing PIN</string>
+    <!-- Guest Mode: subtitle side-loading -->
+    <string name="guest_subtitle_pick">Subtitles</string>
+    <string name="guest_subtitle_invalid">Not a subtitle file (.srt, .vtt, .ass, .ssa)</string>
     <string name="server_still_running_toast">The file server keeps running in the background — stop it from the notification</string>
 </resources>

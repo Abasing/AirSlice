@@ -34,4 +34,10 @@ interface SettingsRepository {
     /** Guest IPs the host explicitly allowed to send files, bypassing approval. */
     fun getAllowedSenderIps(): Flow<Set<String>>
     suspend fun setAllowedSenderIps(ips: Set<String>)
+
+    /** Private Stream: when ON the phone stops announcing itself on the LAN, so
+     *  it never shows up in other devices' automatic discovery list. Manual
+     *  address + PIN connections keep working. */
+    fun getPrivateStream(): Flow<Boolean>
+    suspend fun setPrivateStream(privateStream: Boolean)
 }

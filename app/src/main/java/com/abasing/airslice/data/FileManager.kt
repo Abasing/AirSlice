@@ -804,6 +804,11 @@ class FileManager @Inject constructor(
             "html", "htm" -> "text/html; charset=UTF-8"
             "css" -> "text/css"
             "js" -> "application/javascript"
+            // Subtitle sidecars served through /api/view: ArtPlayer reads them
+            // as text and ExoPlayer gets the declared type from the MediaItem
+            "srt" -> "application/x-subrip"
+            "vtt" -> "text/vtt; charset=UTF-8"
+            "ass", "ssa" -> "text/x-ssa; charset=UTF-8"
             else -> "application/octet-stream"
         }
     }

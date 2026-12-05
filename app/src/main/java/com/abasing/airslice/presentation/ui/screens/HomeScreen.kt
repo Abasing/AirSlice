@@ -427,14 +427,14 @@ fun HomeScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 12.dp, bottom = 10.dp),
+                    .padding(top = 8.dp, bottom = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = stringResource(id = R.string.app_name),
                     fontWeight = FontWeight.Bold,
-                    fontSize = 32.sp,
+                    fontSize = 28.sp,
                     letterSpacing = (-0.5).sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -451,7 +451,7 @@ fun HomeScreen(
             if (!uiState.hasStorageAccess) {
                 StoragePermissionBanner(
                     onRequestAccess = { viewModel.requestStorageAccess(context) },
-                    modifier = Modifier.padding(bottom = 12.dp)
+                    modifier = Modifier.padding(bottom = 8.dp)
                 )
             }
 
@@ -459,7 +459,7 @@ fun HomeScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 12.dp),
+                    .padding(bottom = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -515,7 +515,7 @@ fun HomeScreen(
                     if (isLandscape) {
                         Row(
                             modifier = Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.Top
                         ) {
                             Column(
@@ -523,7 +523,7 @@ fun HomeScreen(
                                     .weight(1f)
                                     .fillMaxHeight()
                                     .verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 if (!uiState.storageScanHealthy) {
                                     StorageHealthBanner(onRestart = { restartServer() })
@@ -543,7 +543,7 @@ fun HomeScreen(
                                     .weight(1f)
                                     .fillMaxHeight()
                                     .verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 ConnectedReceiversSection(
                                     clients = uiState.connectedClients,
@@ -558,7 +558,7 @@ fun HomeScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             if (!uiState.storageScanHealthy) {
                                 StorageHealthBanner(onRestart = { restartServer() })
@@ -695,7 +695,7 @@ private fun StandbyView(
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(if (isLandscape) 14.dp else 26.dp)
+            verticalArrangement = Arrangement.spacedBy(if (isLandscape) 10.dp else 16.dp)
         ) {
             BroadcastPlatter(connectionMode = connectionMode)
 
@@ -709,7 +709,7 @@ private fun StandbyView(
                         stringResource(id = R.string.no_network_connection)
                     else
                         stringResource(id = R.string.ready_to_broadcast),
-                    fontSize = if (isLandscape) 19.sp else 22.sp,
+                    fontSize = if (isLandscape) 18.sp else 20.sp,
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = (-0.3).sp,
                     textAlign = TextAlign.Center
@@ -740,7 +740,7 @@ private fun StandbyView(
 @Composable
 private fun BroadcastPlatter(connectionMode: ConnectionMode) {
     Box(
-        modifier = Modifier.size(232.dp),
+        modifier = Modifier.size(204.dp),
         contentAlignment = Alignment.Center
     ) {
         // Apple Continuity radar rings
@@ -750,7 +750,7 @@ private fun BroadcastPlatter(connectionMode: ConnectionMode) {
         // Static middle ring
         Box(
             modifier = Modifier
-                .size(140.dp)
+                .size(122.dp)
                 .clip(CircleShape)
                 .border(0.5.dp, AppColors.HairlineStrong, CircleShape)
         )
@@ -759,19 +759,19 @@ private fun BroadcastPlatter(connectionMode: ConnectionMode) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
-                .size(128.dp)
-                .clip(RoundedCornerShape(36.dp))
+                .size(110.dp)
+                .clip(RoundedCornerShape(30.dp))
                 .background(
                     Brush.verticalGradient(listOf(AppColors.Surface2, AppColors.DeepInk))
                 )
-                .border(0.5.dp, AppColors.HairlineStrong, RoundedCornerShape(36.dp))
-                .padding(16.dp),
+                .border(0.5.dp, AppColors.HairlineStrong, RoundedCornerShape(30.dp))
+                .padding(12.dp),
             verticalArrangement = Arrangement.Center
         ) {
             Icon(
                 painter = painterResource(id = R.drawable.ic_broadcast),
                 contentDescription = null,
-                modifier = Modifier.size(44.dp),
+                modifier = Modifier.size(38.dp),
                 tint = AppColors.TextPrimary
             )
             Text(
@@ -813,7 +813,7 @@ private fun RadarRing(delayMillis: Int) {
 
     Box(
         modifier = Modifier
-            .size(224.dp)
+            .size(196.dp)
             .scale(scale)
             .clip(CircleShape)
             .border(1.dp, AppColors.TextPrimary.copy(alpha = ringAlpha * 0.3f), CircleShape)
@@ -835,7 +835,7 @@ private fun StartBroadcastButton(
             .clip(RoundedCornerShape(50))
             .background(background)
             .clickable(enabled = enabled) { onClick() }
-            .padding(horizontal = 28.dp, vertical = if (compact) 12.dp else 15.dp)
+            .padding(horizontal = 24.dp, vertical = if (compact) 10.dp else 13.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -887,8 +887,8 @@ private fun StreamHeroCard(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Top bar: live status + End Stream
             Row(
@@ -937,9 +937,9 @@ private fun StreamHeroCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
+                        .padding(12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (uiState.qrCodeImage != null) {
                         Surface(
@@ -952,7 +952,7 @@ private fun StreamHeroCard(
                                 contentDescription = stringResource(id = R.string.server_url_label),
                                 modifier = Modifier
                                     .padding(10.dp)
-                                    .size(172.dp)
+                                    .size(150.dp)
                             )
                         }
                     }
@@ -981,7 +981,7 @@ private fun StreamHeroCard(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 11.dp),
+                                    .padding(vertical = 9.dp),
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -1010,7 +1010,7 @@ private fun StreamHeroCard(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 11.dp),
+                                    .padding(vertical = 9.dp),
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -1093,8 +1093,8 @@ private fun TelemetryTile(
         modifier = modifier
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
                 text = label,
@@ -1106,7 +1106,7 @@ private fun TelemetryTile(
             )
             Text(
                 text = value,
-                fontSize = 13.5.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = valueColor,
                 maxLines = 1,
@@ -1126,7 +1126,7 @@ private fun ConnectedReceiversSection(
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(
             modifier = Modifier
@@ -1158,7 +1158,7 @@ private fun ConnectedReceiversSection(
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 18.dp)
+                        .padding(vertical = 14.dp)
                 )
             } else {
                 Column {
@@ -1239,7 +1239,7 @@ private fun ReceiverRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -1366,7 +1366,7 @@ private fun FloatingDock(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .padding(horizontal = 20.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
