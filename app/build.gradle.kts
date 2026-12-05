@@ -16,8 +16,8 @@ android {
         applicationId = "com.abasing.airslice"
         minSdk = 26
         targetSdk = 37
-        versionCode = 10
-        versionName = "1.3.6"
+        versionCode = 11
+        versionName = "1.3.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

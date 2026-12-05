@@ -411,7 +411,16 @@ fn parse_form_pin(body: &[u8]) -> Option<String> {
             }
         }
     }
-    None
+    // Some clients post a JSON body ("{"pin":"neon-942"}") instead of a form
+    // field; accept both so every guest can pair regardless of encoding.
+    serde_json::from_str::<serde_json::Value>(text.trim())
+        .ok()
+        .and_then(|value| {
+            value
+                .get("pin")
+                .and_then(|pin| pin.as_str())
+                .map(str::to_owned)
+        })
 }
 
 // ---------------------------------------------------------------------------

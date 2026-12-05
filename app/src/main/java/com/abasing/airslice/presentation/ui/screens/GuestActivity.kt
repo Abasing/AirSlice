@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -81,6 +82,7 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.PlayerView
 import com.abasing.airslice.BuildConfig
 import com.abasing.airslice.R
+import com.abasing.airslice.data.ActiveServerPort
 import com.abasing.airslice.data.LanDiscoveryScanner
 import com.abasing.airslice.presentation.ui.theme.AirSliceTheme
 import com.abasing.airslice.presentation.ui.theme.AppColors
@@ -255,10 +257,13 @@ private class GuestHttpClient {
     fun login(pin: String): LoginResult {
         val connection = openConnection("/api/login", method = "POST")
         return try {
-            connection.setRequestProperty("Content-Type", "application/json")
+            // Form-encoded, exactly like the desktop client: the Android host
+            // parses form or JSON bodies, but the PC host only reads form
+            // fields, so JSON logins to a PC host used to always bounce 401.
+            connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
             connection.doOutput = true
-            val payload = JSONObject().put("pin", pin).toString().toByteArray(Charsets.UTF_8)
-            connection.outputStream.use { it.write(payload) }
+            val payload = "pin=" + URLEncoder.encode(pin, "UTF-8")
+            connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
 
             val code = connection.responseCode
             if (code == HttpURLConnection.HTTP_OK) {
@@ -452,6 +457,10 @@ private fun GuestScreen(onClose: () -> Unit) {
     val pinRequiredText = stringResource(id = R.string.guest_pin_required)
     val listingErrorText = stringResource(id = R.string.guest_listing_error)
 
+    // Port this very phone is hosting on, published by the foreground service.
+    // Non-null only while our own server is actually listening.
+    val selfHostPort by ActiveServerPort.port.collectAsState()
+
     val stateIdleText = stringResource(id = R.string.guest_state_idle)
     val stateConnectingText = stringResource(id = R.string.guest_state_connecting)
     val stateConnectedText = stringResource(id = R.string.guest_state_connected)
@@ -623,7 +632,70 @@ private fun GuestScreen(onClose: () -> Unit) {
                         color = AppColors.TextSecondary
                     )
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Own host preview: while this phone is sharing, let the
+                    // owner open their own server as a guest would — checking
+                    // the allowed folder list and how the player looks.
+                    selfHostPort?.let { port ->
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = AppColors.Surface1,
+                            border = BorderStroke(0.5.dp, AppColors.Hairline),
+                            onClick = { connectToHost(targetHost = "127.0.0.1:$port") },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = AppColors.IosGreen.copy(alpha = 0.15f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Smartphone,
+                                        contentDescription = null,
+                                        modifier = Modifier
+                                            .padding(9.dp)
+                                            .size(18.dp),
+                                        tint = AppColors.IosGreen
+                                    )
+                                }
+
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(id = R.string.guest_self_host_title),
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = AppColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = stringResource(id = R.string.guest_self_host_subtitle),
+                                        fontSize = 12.sp,
+                                        color = AppColors.TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                Icon(
+                                    imageVector = Icons.Filled.PlayArrow,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = AppColors.IosGreen
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+                    }
 
                     // Discovered hosts: every AirSlice broadcaster announcing on
                     // this network, deduplicated and most-recent-first
@@ -904,11 +976,19 @@ private fun GuestScreen(onClose: () -> Unit) {
                     )
                     OutlinedTextField(
                         value = pin,
-                        onValueChange = { pin = it.take(4) },
-                        label = { Text(text = stringResource(id = R.string.pairing_pin_label)) },
+                        // Full passphrases too: a PC host's share key ("neon-942"
+                        // style) never fits a 4-character box
+                        onValueChange = { pin = it.take(32) },
+                        label = { Text(text = stringResource(id = R.string.guest_code_label)) },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = stringResource(id = R.string.guest_pin_optional_hint),
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                        color = AppColors.TextSecondary
                     )
                     if (!connectError.isNullOrBlank()) {
                         Text(
