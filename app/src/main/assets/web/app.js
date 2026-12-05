@@ -7,6 +7,10 @@
             usbTethering: 'USB Tethering',
             checking: 'Checking…',
             subtitleTrackLabel: 'Subtitle Track',
+            subtitleOff: 'Off',
+            subtitleLoadFile: 'Load subtitle file…',
+            subtitlePick: 'Subtitles',
+            subtitleInvalid: 'Not a subtitle file (.srt, .vtt, .ass, .ssa)',
             audioTrackLabel: 'Audio Track',
             upload: 'Upload',
             uploadAskingHost: 'Asking the host to accept this file…',
@@ -160,6 +164,10 @@
             usbTethering: 'مشاركة عبر USB',
             checking: 'جارٍ الفحص…',
             subtitleTrackLabel: 'مسار الترجمة',
+            subtitleOff: 'إيقاف',
+            subtitleLoadFile: 'تحميل ملف ترجمة…',
+            subtitlePick: 'الترجمة',
+            subtitleInvalid: 'ملف ليس ترجمة (.srt, .vtt, .ass, .ssa)',
             audioTrackLabel: 'مسار الصوت',
             upload: 'رفع',
             uploadAskingHost: 'بانتظار موافقة الهاتف على استلام الملف…',
@@ -1200,21 +1208,102 @@
         }
     }
 
-    // Sidecar subtitles (SRT/ASS/VTT) sharing the video's base name in the same folder
-    function findSidecarSubtitles(videoItem) {
-        const baseName = videoItem.name.replace(/\.[^.]+$/, '');
-        if (!baseName) return [];
-        return currentFolderItems
-            .filter(f => !f.isDirectory && /\.(srt|ass|vtt)$/i.test(f.name) && f.name.replace(/\.[^.]+$/, '') === baseName)
-            .map(f => {
-                const ext = f.name.toLowerCase().split('.').pop();
-                return {
-                    url: `/api/view?path=${encodeURIComponent(f.path)}`,
-                    name: f.name,
-                    type: ext
-                };
-            });
+    // Sidecar subtitles (SRT/ASS/SSA/VTT) sharing the video's base name in the
+    // same folder. Matching tolerates language/edition tags: "movie.en.srt",
+    // "movie-en", "movie_forced" all pair with "movie.mp4".
+    const SUBTITLE_EXTENSIONS = ['srt', 'vtt', 'ass', 'ssa'];
+
+    function subtitleTagOf(videoName, subtitleName) {
+        const videoStem = String(videoName).replace(/\.[^.]+$/, '').toLowerCase();
+        const subtitleStem = String(subtitleName).replace(/\.[^.]+$/, '').toLowerCase();
+        if (!videoStem || !subtitleStem) return null;
+        if (subtitleStem === videoStem) return '';
+        for (const sep of ['.', '-', '_']) {
+            const prefix = videoStem + sep;
+            if (subtitleStem.startsWith(prefix)) {
+                const tag = subtitleStem.slice(prefix.length);
+                if (/^[a-z]{2,3}$/.test(tag) ||
+                    ['forced', 'full', 'sdh', 'cc', 'default', 'english', 'original'].includes(tag)) {
+                    return tag;
+                }
+            }
+        }
+        return null;
     }
+
+    function subtitleTypeFor(ext) {
+        // ArtPlayer natively parses srt/ass into WebVTT; .ssa shares the same
+        // dialogue format so it rides the ass parser
+        return ext === 'ssa' ? 'ass' : ext;
+    }
+
+    function findSidecarSubtitles(videoItem) {
+        const matches = [];
+        for (const f of currentFolderItems) {
+            if (f.isDirectory) continue;
+            const extMatch = f.name.match(/\.([a-z0-9]+)$/i);
+            if (!extMatch) continue;
+            const ext = extMatch[1].toLowerCase();
+            if (!SUBTITLE_EXTENSIONS.includes(ext)) continue;
+            const tag = subtitleTagOf(videoItem.name, f.name);
+            if (tag === null) continue;
+            matches.push({
+                url: `/api/view?path=${encodeURIComponent(f.path)}`,
+                name: tag === '' ? f.name : tag.charAt(0).toUpperCase() + tag.slice(1),
+                type: subtitleTypeFor(ext)
+            });
+        }
+        return matches;
+    }
+
+    // Silent 1-cue-less VTT used to switch subtitles off without tearing the
+    // <track> element out of the player
+    let emptySubtitleVttUrlCache = null;
+    function emptySubtitleVttUrl() {
+        if (!emptySubtitleVttUrlCache) {
+            emptySubtitleVttUrlCache = URL.createObjectURL(new Blob(['WEBVTT\n\n'], { type: 'text/vtt' }));
+        }
+        return emptySubtitleVttUrlCache;
+    }
+
+    // Hidden file input: guests load a subtitle from their own device for any
+    // video without a sidecar on the host
+    let subtitleFileInputElement = null;
+    let lastUploadedSubtitleUrl = null;
+    function ensureSubtitleFileInput() {
+        if (subtitleFileInputElement) {
+            subtitleFileInputElement.click();
+            return;
+        }
+        subtitleFileInputElement = document.createElement('input');
+        subtitleFileInputElement.type = 'file';
+        subtitleFileInputElement.accept = '.srt,.vtt,.ass,.ssa';
+        subtitleFileInputElement.style.display = 'none';
+        subtitleFileInputElement.addEventListener('change', () => {
+            const file = subtitleFileInputElement.files && subtitleFileInputElement.files[0];
+            subtitleFileInputElement.value = ''; // allow re-picking the same file later
+            if (!file || !artPlayerInstance) return;
+            const extMatch = file.name.match(/\.([a-z0-9]+)$/i);
+            const ext = extMatch ? extMatch[1].toLowerCase() : '';
+            if (!SUBTITLE_EXTENSIONS.includes(ext)) {
+                try { artPlayerInstance.notice.show = t.subtitleInvalid; } catch (err) { /* cosmetic */ }
+                return;
+            }
+            if (lastUploadedSubtitleUrl) {
+                try { URL.revokeObjectURL(lastUploadedSubtitleUrl); } catch (err) { /* already gone */ }
+            }
+            lastUploadedSubtitleUrl = URL.createObjectURL(file);
+            artPlayerInstance.subtitle = {
+                url: lastUploadedSubtitleUrl,
+                type: subtitleTypeFor(ext),
+                name: file.name
+            };
+        });
+        document.body.appendChild(subtitleFileInputElement);
+        subtitleFileInputElement.click();
+    }
+
+    const SUBTITLE_ICON_SVG = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="2.5" y="4.5" width="19" height="15" rx="3.5" stroke="currentColor" stroke-width="1.6"/><path d="M10.4 10.2c-.4-.5-1-.8-1.7-.8-1.4 0-2.4 1.1-2.4 2.6s1 2.6 2.4 2.6c.7 0 1.3-.3 1.7-.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M17.4 10.2c-.4-.5-1-.8-1.7-.8-1.4 0-2.4 1.1-2.4 2.6s1 2.6 2.4 2.6c.7 0 1.3-.3 1.7-.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
 
     function buildArtPlayer(container, streamUrl, videoItem) {
         if (typeof Artplayer === 'undefined') {
@@ -1253,26 +1342,78 @@
         if (subtitles.length > 0) {
             options.subtitle = {
                 url: subtitles[0].url,
-                type: subtitles[0].type
+                type: subtitles[0].type,
+                name: subtitles[0].name
             };
-            if (subtitles.length > 1) {
-                options.settings.push({
-                    html: t.subtitleTrackLabel,
-                    selector: subtitles.map((s, i) => ({
-                        html: s.name,
-                        url: s.url,
-                        type: s.type,
-                        default: i === 0
-                    })),
-                    onSelect(item) {
-                        artPlayerInstance.subtitle = item;
-                        return item.html;
-                    }
-                });
-            }
         }
 
         const player = new Artplayer(options);
+
+        // Subtitle track selector: Off + every sidecar found next to the video.
+        // Registered post-construction so it joins the audio-track entries added
+        // later by /api/media-info.
+        if (subtitles.length > 0 && player.setting) {
+            try {
+                player.setting.add({
+                    html: t.subtitleTrackLabel,
+                    selector: [
+                        { html: t.subtitleOff, $off: true },
+                        ...subtitles.map((s, i) => ({
+                            html: s.name,
+                            url: s.url,
+                            type: s.type,
+                            default: i === 0
+                        }))
+                    ],
+                    onSelect(item) {
+                        if (!artPlayerInstance) return item.html;
+                        if (item.$off) {
+                            artPlayerInstance.subtitle = {
+                                url: emptySubtitleVttUrl(),
+                                type: 'vtt',
+                                name: t.subtitleOff
+                            };
+                        } else {
+                            artPlayerInstance.subtitle = item;
+                        }
+                        return item.html;
+                    }
+                });
+            } catch (err) {
+                console.log('Subtitle track setting unavailable:', err);
+            }
+        }
+
+        // Settings row + always-visible CC control: pick a subtitle file from
+        // this device, for videos that have no sidecar on the host
+        if (player.setting) {
+            try {
+                player.setting.add({
+                    html: t.subtitleLoadFile,
+                    onClick() {
+                        ensureSubtitleFileInput();
+                    }
+                });
+            } catch (err) {
+                console.log('Subtitle load setting unavailable:', err);
+            }
+        }
+        if (player.controls && typeof player.controls.add === 'function') {
+            try {
+                player.controls.add({
+                    name: 'airsliceSubtitlePick',
+                    position: 'right',
+                    index: 25,
+                    html: SUBTITLE_ICON_SVG,
+                    tooltip: t.subtitlePick,
+                    click() {
+                        ensureSubtitleFileInput();
+                    }
+                });
+            } catch (err) {
+                console.log('Subtitle pick control unavailable:', err);
+            }
+        }
 
         // Resume where this file was last watched — same tab, after a refresh,
         // or automatically after a reconnect. No prompts, no clicks.

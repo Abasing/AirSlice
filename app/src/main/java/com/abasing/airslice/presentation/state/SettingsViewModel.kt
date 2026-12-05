@@ -27,6 +27,8 @@ data class SettingsUiState(
     val sharedFolders: Set<String> = emptySet(),
     /** Whether guests may send files to the phone at all (default OFF). */
     val acceptIncomingFiles: Boolean = false,
+    /** Private Stream: host invisible to automatic LAN discovery (default OFF). */
+    val privateStream: Boolean = false,
     /** Top-level storage folders offered in the share picker. */
     val topLevelFolders: List<String> = emptyList(),
 )
@@ -73,6 +75,10 @@ class SettingsViewModel @Inject constructor(
             _uiState.value = _uiState.value.copy(acceptIncomingFiles = accept)
         }.launchIn(viewModelScope)
 
+        settingsRepository.getPrivateStream().onEach { privateStream ->
+            _uiState.value = _uiState.value.copy(privateStream = privateStream)
+        }.launchIn(viewModelScope)
+
         viewModelScope.launch(Dispatchers.IO) {
             val folders = fileManager.listTopLevelFolders().map { it.absolutePath }
             _uiState.value = _uiState.value.copy(topLevelFolders = folders)
@@ -100,6 +106,12 @@ class SettingsViewModel @Inject constructor(
     fun setAcceptIncomingFiles(accept: Boolean) {
         viewModelScope.launch {
             settingsRepository.setAcceptIncomingFiles(accept)
+        }
+    }
+
+    fun setPrivateStream(privateStream: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setPrivateStream(privateStream)
         }
     }
 

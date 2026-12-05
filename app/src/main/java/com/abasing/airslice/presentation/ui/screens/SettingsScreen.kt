@@ -360,6 +360,57 @@ fun SettingsScreen(
                         }
                     )
                 }
+
+                // Item 3c: Private Stream — opt out of automatic discovery.
+                // When ON, the LAN announcer (UDP + mDNS) stays silent so this
+                // phone never appears in another device's "detected hosts"
+                // list; manual address + PIN connections are unaffected.
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    ListItem(
+                        headlineContent = {
+                            Text(
+                                text = stringResource(id = R.string.private_stream_title),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp
+                            )
+                        },
+                        supportingContent = {
+                            Text(
+                                text = stringResource(id = R.string.private_stream_desc),
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        leadingContent = {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_lock),
+                                    contentDescription = "Private Stream",
+                                    modifier = Modifier.size(20.dp),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        },
+                        trailingContent = {
+                            Switch(
+                                checked = uiState.privateStream,
+                                onCheckedChange = { viewModel.setPrivateStream(it) }
+                            )
+                        }
+                    )
+                }
             }
 
             // Section 3: Server & File Visibility

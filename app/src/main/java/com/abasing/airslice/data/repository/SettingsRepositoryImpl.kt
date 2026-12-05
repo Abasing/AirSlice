@@ -34,6 +34,7 @@ class SettingsRepositoryImpl @Inject constructor(
     private val _allowedSenderIps = MutableStateFlow(
         prefs.getStringSet(KEY_ALLOWED_SENDER_IPS, null)?.toSet() ?: emptySet()
     )
+    private val _privateStream = MutableStateFlow(prefs.getBoolean(KEY_PRIVATE_STREAM, false))
 
     override fun getAppTheme(): Flow<AppTheme> = _appTheme.asStateFlow()
 
@@ -98,6 +99,13 @@ class SettingsRepositoryImpl @Inject constructor(
         _allowedSenderIps.value = ips
     }
 
+    override fun getPrivateStream(): Flow<Boolean> = _privateStream.asStateFlow()
+
+    override suspend fun setPrivateStream(privateStream: Boolean) {
+        prefs.edit { putBoolean(KEY_PRIVATE_STREAM, privateStream) }
+        _privateStream.value = privateStream
+    }
+
     private fun readAppTheme(): AppTheme {
         val savedName = prefs.getString(KEY_THEME, AppTheme.SYSTEM.name)
         return try {
@@ -127,5 +135,6 @@ class SettingsRepositoryImpl @Inject constructor(
         private const val KEY_SHARED_FOLDERS = "key_shared_folders"
         private const val KEY_ACCEPT_INCOMING_FILES = "key_accept_incoming_files"
         private const val KEY_ALLOWED_SENDER_IPS = "key_allowed_sender_ips"
+        private const val KEY_PRIVATE_STREAM = "key_private_stream"
     }
 }
