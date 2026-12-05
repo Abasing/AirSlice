@@ -28,6 +28,8 @@
     <string name="connection_topology_label">مسار الاتصال</string>
     <string name="topology_hotspot_title">ربط مباشر بين الجهازين</string>
     <string name="topology_hotspot_route">مسار مباشر (قفزة واحدة) • أقل زمن استجابة</string>
+    <string name="topology_usb_title">توصيل سلكي عبر USB</string>
+    <string name="topology_usb_route">مسار سلكي (قفزة واحدة) • أقصى استقرار للرابط</string>
     <string name="topology_wifi_title">تمرير عبر الشبكة المحلية</string>
     <string name="topology_wifi_route">مسار عبر الراوتر (قفزتان) • سعة مشتركة</string>
     <string name="topology_offline_title">غير متصل</string>
@@ -36,6 +38,7 @@
     <string name="close">إغلاق</string>
     <string name="open_hotspot_settings">فتح إعدادات نقطة الاتصال</string>
     <string name="hotspot_turbo_mode_active">وضع نقطة الاتصال السريع نشط</string>
+    <string name="usb_tethering_mode_active">وضع تشارك الإنترنت عبر USB نشط</string>
     <string name="wifi_router_mode">وضع راوتر Wi-Fi</string>
     <string name="server_disconnected">الخادم غير متصل</string>
     <string name="connected_devices_title">الأجهزة المتصلة (%1$s)</string>
@@ -55,6 +58,7 @@
     <string name="stop_server">إيقاف الخادم</string>
     <string name="hotspot_turbo_short">نقطة الاتصال السريعة</string>
     <string name="wifi_router_short">راوتر Wi-Fi</string>
+    <string name="usb_tethering_short">تشارك الإنترنت عبر USB</string>
     <string name="offline_short">غير متصل</string>
     <string name="ready_to_share">جاهز للمشاركة</string>
     <string name="server_stopped_description">شغّل خادم HTTP على جهازك لنقل وتصفح الملفات بسهولة وسرعة عالية من أي جهاز</string>
@@ -89,6 +93,8 @@
     <string name="require_pin_desc">طلب رمز PIN مكون من 4 أرقام للدخول عبر المتصفح</string>
     <string name="accept_incoming_title">قبول الملفات من الزوار</string>
     <string name="accept_incoming_desc">يجب على الزائر أن يطلب، وأن توافق على كل ملف وارد قبل حفظه</string>
+    <string name="private_stream_title">بث خاص</string>
+    <string name="private_stream_desc">إخفاء هذا الهاتف عن الاكتشاف التلقائي — لن يظهر في قائمة الاكتشاف لدى الأجهزة الأخرى. الاتصال اليدوي بالعنوان ورمز PIN لا يزال يعمل</string>
     <string name="show_hidden_title">إظهار الملفات المخفية</string>
     <string name="show_hidden_desc">إظهار الملفات والمجلدات التي تبدأ بـ \".\"</string>
     <string name="shared_folders_title">المجلدات المشتركة</string>
@@ -147,5 +153,20 @@
     <string name="guest_empty_folder">هذا المجلد فارغ</string>
     <string name="guest_listing_error">تعذر تحميل محتويات المجلد</string>
     <string name="guest_retry">إعادة المحاولة</string>
+    <!-- Guest Mode: automatic discovery of nearby hosts -->
+    <string name="guest_discovery_title">على هذه الشبكة</string>
+    <string name="guest_discovery_scanning">جارٍ البحث عن أجهزة AirSlice قريبة…</string>
+    <string name="guest_discovery_none">لم يُكتشف أي جهاز مضيف بعد. أبقِ هذه الشاشة مفتوحة — أو استخدم الاتصال الخاص أدناه لإدخال العنوان يدويًا. الجهاز المضيف الذي فعّل البث الخاص يبقى غير مرئي هنا.</string>
+    <!-- Guest Mode: manual Private Connection -->
+    <string name="guest_private_connect_title">اتصال خاص</string>
+    <string name="guest_private_connect_hint">العنوان + رمز اقتران (اختياري)</string>
+    <string name="guest_code_label">رمز الاقتران أو عبارة المرور</string>
+    <string name="guest_pin_optional_hint">اتركه فارغًا إذا لم يكن على الجهاز المضيف رمز اقتران. أجهزة الحاسوب المضيفة تستخدم مفتاح المشاركة الخاص هنا (مثل neon-942).</string>
+    <!-- Guest Mode: preview of this phone's own share -->
+    <string name="guest_self_host_title">مضيفي — هذا الجهاز</string>
+    <string name="guest_self_host_subtitle">معاينة المجلدات والمشغّل كما يراه الضيوف</string>
+    <!-- Guest Mode: subtitle side-loading -->
+    <string name="guest_subtitle_pick">الترجمة</string>
+    <string name="guest_subtitle_invalid">ليس ملف ترجمة (.srt أو .vtt أو .ass أو .ssa)</string>
     <string name="server_still_running_toast">يعمل خادم إرسال الملفات في الخلفية — أوقفه من الإشعار</string>
 </resources>

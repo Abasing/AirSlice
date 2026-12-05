@@ -160,7 +160,12 @@
     <string name="guest_discovery_none">No hosts detected yet. Keep this screen open — or use Private Connection below to enter the address by hand. A host with Private Stream enabled stays invisible here.</string>
     <!-- Guest Mode: manual Private Connection -->
     <string name="guest_private_connect_title">Private Connection</string>
-    <string name="guest_private_connect_hint">Manual host address and pairing PIN</string>
+    <string name="guest_private_connect_hint">Address + optional pairing code</string>
+    <string name="guest_code_label">Pairing code or passphrase</string>
+    <string name="guest_pin_optional_hint">Leave empty if the host has no pairing code. PC hosts use their private share key (e.g. neon-942) here.</string>
+    <!-- Guest Mode: preview of this phone's own share -->
+    <string name="guest_self_host_title">My host — this device</string>
+    <string name="guest_self_host_subtitle">Preview the folders and player your guests see</string>
     <!-- Guest Mode: subtitle side-loading -->
     <string name="guest_subtitle_pick">Subtitles</string>
     <string name="guest_subtitle_invalid">Not a subtitle file (.srt, .vtt, .ass, .ssa)</string>

@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import com.abasing.airslice.BuildConfig
 import com.abasing.airslice.R
 import com.abasing.airslice.presentation.MainActivity
+import com.abasing.airslice.data.ActiveServerPort
 import com.abasing.airslice.data.DiscoveryBroadcaster
 import com.abasing.airslice.data.LocalServerEngine
 import com.abasing.airslice.data.LockManager
@@ -121,6 +122,11 @@ class ServerForegroundService : Service() {
             handleStopServer()
             return
         }
+
+        // 5b. Publish the bound port so the in-app guest screen can offer a
+        //     "My host — this device" preview of our own share. Cleared on
+        //     every stop path in handleStopServer().
+        ActiveServerPort.set(networkState.selectedPort)
 
         // 6. Announce the server on the LAN (UDP + mDNS) so peers find it —
         //    unless the host enabled Private Stream, which keeps this phone
@@ -308,6 +314,9 @@ class ServerForegroundService : Service() {
 
     private fun handleStopServer() {
         isUserStopping = true
+
+        // 0. The own-host preview target is gone the moment the listener stops
+        ActiveServerPort.clear()
 
         // 1. Cancel observers & jobs
         networkMonitorJob?.cancel()
