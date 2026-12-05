@@ -1213,31 +1213,30 @@ private fun buildGuestMediaItem(
     sidecarTracks: List<GuestSubtitleTrack>,
     pickedSubtitleFile: File?
 ): MediaItem {
-    val builder = MediaItem.Builder().setUri(streamUrl)
+    val configurations = mutableListOf<MediaItem.SubtitleConfiguration>()
 
     sidecarTracks.forEachIndexed { index, track ->
-        builder.addSubtitleConfiguration(
-            MediaItem.SubtitleConfiguration.Builder(Uri.parse(track.url))
-                .setMimeType(track.mimeType)
-                .setLabel(track.label)
-                .setSelectionFlags(
-                    if (index == 0) C.SELECTION_FLAG_DEFAULT else 0
-                )
-                .build()
-        )
+        configurations += MediaItem.SubtitleConfiguration.Builder(Uri.parse(track.url))
+            .setMimeType(track.mimeType)
+            .setLabel(track.label)
+            .setSelectionFlags(
+                if (index == 0) C.SELECTION_FLAG_DEFAULT else 0
+            )
+            .build()
     }
 
     pickedSubtitleFile?.let { file ->
-        builder.addSubtitleConfiguration(
-            MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(file))
-                .setMimeType(subtitleMimeType(file.extension.lowercase()))
-                .setLabel(file.name.substringBeforeLast('.'))
-                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-                .build()
-        )
+        configurations += MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(file))
+            .setMimeType(subtitleMimeType(file.extension.lowercase()))
+            .setLabel(file.name.substringBeforeLast('.'))
+            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+            .build()
     }
 
-    return builder.build()
+    return MediaItem.Builder()
+        .setUri(streamUrl)
+        .setSubtitleConfigurations(configurations)
+        .build()
 }
 
 /** Copies a picked subtitle document into cache, validating its extension. */
