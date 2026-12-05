@@ -145,7 +145,13 @@ jobs:
           else
             NOTES=$(git log --no-merges --format='- %s' HEAD)
           fi
-          BODY=$(printf '### Changelog\n\n%s' "$NOTES")
+          FAQ=$(printf '%s\n%s\n%s\n%s\n%s' \
+            '---' \
+            '**Why is the release APK ~5 MB while some dev APKs are 20+ MB?**' \
+            'Release builds run R8 code shrinking (minifyEnabled + shrinkResources), which strips unused code, classes and resources — the dev builds keep everything for debugging and tracing. Same app, different packaging.' \
+            '' \
+            '**Update note:** install this APK straight over the previous release; its versionCode is higher.')
+          BODY=$(printf '### Changelog\n\n%s\n\n%s' "$NOTES" "$FAQ")
 
           {
             echo "tag=$TAG"
