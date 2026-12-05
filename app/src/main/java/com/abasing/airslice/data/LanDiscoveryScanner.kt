@@ -346,11 +346,12 @@ class LanDiscoveryScanner(private val context: Context) {
             }
             discoveryListener = listener
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                manager.discoverServices(MDNS_SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, context.mainExecutor, listener)
-            } else {
-                manager.discoverServices(MDNS_SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener)
-            }
+            // The legacy 3-arg discoverServices is deprecated on newer APIs but
+            // still present and functional in every SDK level this app runs on;
+            // the executor overloads on SDK 37 take DiscoveryRequest/Network
+            // objects that older devices cannot build.
+            @Suppress("DEPRECATION")
+            manager.discoverServices(MDNS_SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener)
         } catch (e: Exception) {
             Log.w(TAG, "NSD discovery error: ${e.message}")
             nsdManager = null

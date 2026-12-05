@@ -44,6 +44,8 @@ class HostUrlChangeTest {
         override suspend fun setSharedFolders(folders: Set<String>) {}
         override fun getAcceptIncomingFiles(): Flow<Boolean> = emptyFlow()
         override suspend fun setAcceptIncomingFiles(accept: Boolean) {}
+        override fun getPrivateStream(): Flow<Boolean> = emptyFlow()
+        override suspend fun setPrivateStream(privateStream: Boolean) {}
         override fun getAllowedSenderIps(): Flow<Set<String>> = emptyFlow()
         override suspend fun setAllowedSenderIps(ips: Set<String>) {}
     }
