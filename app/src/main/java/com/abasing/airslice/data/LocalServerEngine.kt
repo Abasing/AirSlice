@@ -776,9 +776,13 @@ class LocalServerEngine @Inject constructor(
         outputStream.flush()
     }
 
-    /** Writes one NDJSON record as a properly framed HTTP chunk and pushes it out. */
+    /** Writes one NDJSON record as a properly framed HTTP chunk and pushes it out.
+     *  Lines end with CRLF: every line-based consumer accepts it (the browser's
+     *  line splitter trims the CR, the Android guest's BufferedReader.readLine
+     *  handles CRLF natively), and middleboxes that normalize line endings keep
+     *  a working separator either way. */
     private fun writeNdjsonLine(outputStream: OutputStream, line: String) {
-        val payload = (line + "\n").toByteArray(Charsets.UTF_8)
+        val payload = (line + "\r\n").toByteArray(Charsets.UTF_8)
         val chunkHead = Integer.toHexString(payload.size) + "\r\n"
         outputStream.write(chunkHead.toByteArray(Charsets.US_ASCII))
         outputStream.write(payload)

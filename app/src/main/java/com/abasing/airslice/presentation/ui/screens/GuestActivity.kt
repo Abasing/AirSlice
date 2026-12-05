@@ -205,21 +205,25 @@ private class GuestHttpClient {
             val collected = mutableListOf<GuestEntry>()
             var folderName = ""
 
-            // NDJSON stream: header line, one item per line, final {"done":true} line
+            // NDJSON stream: header line, one item per line, final {"done":true} line.
+            // A line that fails to parse is not dropped: a middlebox on the path
+            // can strip the newline separators while keeping every record intact,
+            // so the records are split out of the glued line individually.
             connection.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
                 for (line in lines) {
                     if (line.isBlank()) continue
-                    val json = JSONObject(line)
-                    when {
-                        json.optBoolean("done", false) -> return Listing(folderName, collected)
-                        json.optBoolean("header", false) -> folderName = json.optString("folderName")
-                        else -> collected += GuestEntry(
-                            name = json.optString("name"),
-                            path = json.optString("path"),
-                            isDirectory = json.optBoolean("isDirectory", false),
-                            formattedSize = json.optString("formattedSize"),
-                            mimeType = json.optString("mimeType")
-                        )
+                    for (json in parseLineRecords(line)) {
+                        when {
+                            json.optBoolean("done", false) -> return Listing(folderName, collected)
+                            json.optBoolean("header", false) -> folderName = json.optString("folderName")
+                            else -> collected += GuestEntry(
+                                name = json.optString("name"),
+                                path = json.optString("path"),
+                                isDirectory = json.optBoolean("isDirectory", false),
+                                formattedSize = json.optString("formattedSize"),
+                                mimeType = json.optString("mimeType")
+                            )
+                        }
                     }
                 }
             }
@@ -262,6 +266,59 @@ private class GuestHttpClient {
         } catch (_: Exception) {
             ""
         }
+    }
+
+    /** Parses one NDJSON line into its records. A clean line yields exactly one
+     *  object; a line whose separators were stripped in transit yields every
+     *  record the scanner can recover from the glued text. */
+    private fun parseLineRecords(line: String): List<JSONObject> {
+        return try {
+            listOf(JSONObject(line))
+        } catch (_: Exception) {
+            splitGluedRecords(line)
+        }
+    }
+
+    /** Splits a transit-mangled line into its top-level JSON objects: a scanner
+     *  that tracks brace depth while honoring string escapes, so records glued
+     *  together by a body-rewriting middlebox stay individually parseable.
+     *  Garbage between records (chunk-size glue, stray bytes) is skipped. */
+    private fun splitGluedRecords(line: String): List<JSONObject> {
+        val records = mutableListOf<JSONObject>()
+        var depth = 0
+        var start = -1
+        var inString = false
+        var escaped = false
+        for (i in line.indices) {
+            val c = line[i]
+            if (inString) {
+                when {
+                    escaped -> escaped = false
+                    c == '\\' -> escaped = true
+                    c == '"' -> inString = false
+                }
+                continue
+            }
+            when (c) {
+                '"' -> inString = true
+                '{' -> {
+                    if (depth == 0) start = i
+                    depth++
+                }
+                '}' -> {
+                    if (depth > 0) depth--
+                    if (depth == 0 && start >= 0) {
+                        try {
+                            records.add(JSONObject(line.substring(start, i + 1)))
+                        } catch (_: Exception) {
+                            // Skip a fragment that never formed a full record
+                        }
+                        start = -1
+                    }
+                }
+            }
+        }
+        return records
     }
 }
 

@@ -57,7 +57,7 @@
             wireCutTitle: 'The listing was cut off in transfer',
             wireCutBody: (got, want) => `The phone reports ${want} item${want === 1 ? '' : 's'} but only ${got} arrived over the network — something between the phone and this browser is cutting the response (router or antivirus HTTP scanning). AirSlice keeps retrying automatically.`,
             wireCutHostSkipped: (want) => `The phone scanned ${want} item${want === 1 ? '' : 's'} but sent none of them over the network — the listing broke inside the phone itself, not on your network. AirSlice keeps retrying automatically.`,
-            wireCutMalformed: (sent, got, bad, sample) => `${bad} of ${sent} listing lines could not be read by this browser${got ? ` (${got} arrived fine)` : ''} — the listing the phone is sending is malformed, not a network problem. Update the AirSlice app on the phone and retry.${sample ? ` First unreadable line: ${sample}` : ''}`,
+            wireCutMalformed: (sent, got, bad, sample, glueRecovered, sampleLength) => `${bad} of ${sent} listing line${sent === 1 ? '' : 's'} could not be read by this browser even after record recovery${got ? ` (${got} arrived fine)` : ''} — the response reached this browser but was rewritten in transit (router or antivirus HTTP scanning strips the record separators). AirSlice recovers glued records automatically and keeps retrying.${sampleLength ? ` The unreadable data was ${sampleLength} characters long.` : ''}${sample ? ` First unreadable line (preview): ${sample}` : ''}`,
             wireCutMidCut: (sent, got, want) => `The phone scanned ${want} item${want === 1 ? '' : 's'} and sent ${sent}, but only ${got} arrived — something between the phone and this browser is dropping the middle of the response (router or antivirus HTTP scanning). AirSlice keeps retrying automatically.`,
             parentFolder: 'Parent Folder',
             todayLabel: 'Today',
@@ -210,7 +210,7 @@
             wireCutTitle: 'انقطعت القائمة أثناء النقل',
             wireCutBody: (got, want) => `يقول الهاتف إن فيه ${want} عنصر لكن وصل ${got} فقط عبر الشبكة — هناك شيء بين الهاتف والمتصفح يقطع الاستجابة (الراوتر أو فحص HTTP من مضاد الفيروسات). يعيد AirSlice المحاولة تلقائيًا.`,
             wireCutHostSkipped: (want) => `مسح الهاتف ${want} عنصرًا لكنه لم يرسل أيًّا منها عبر الشبكة — خلل القائمة داخل الهاتف نفسه وليس في شبكتك. يعيد AirSlice المحاولة تلقائيًا.`,
-            wireCutMalformed: (sent, got, bad, sample) => `${bad} من ${sent} سطرًا في القائمة لم يستطع المتصفح قراءتها${got ? ` (${got} وصلت سليمة)` : ''} — القائمة المرسلة من الهاتف تالفة وليست مشكلة شبكة. حدّث تطبيق AirSlice على الهاتف وأعد المحاولة.${sample ? ` أول سطر غير مقروء: ${sample}` : ''}`,
+            wireCutMalformed: (sent, got, bad, sample, glueRecovered, sampleLength) => `لم يستطع المتصفح قراءة ${bad} من ${sent} سطرًا في القائمة حتى بعد محاولة الاسترجاع${got ? ` (${got} وصلت سليمة)` : ''} — الاستجابة وصلت المتصفح لكن شيئًا في الطريق أعد كتابتها (الراوتر أو فحص HTTP من مضاد الفيروسات يحذف فواصل السطور). يسترجع AirSlice السجلات الملتصقة تلقائيًا ويواصل إعادة المحاولة.${sampleLength ? ` طول البيانات غير المقروءة ${sampleLength} حرفًا.` : ''}${sample ? ` أول سطر غير مقروء (مقتطف): ${sample}` : ''}`,
             wireCutMidCut: (sent, got, want) => `مسح الهاتف ${want} عنصرًا وأرسل ${sent}، لكن ${got} فقط وصل — هناك شيء بين الهاتف والمتصفح يحذف وسط الاستجابة (الراوتر أو فحص HTTP من مضاد الفيروسات). يعيد AirSlice المحاولة تلقائيًا.`,
             parentFolder: 'المجلد السابق',
             todayLabel: 'اليوم',
@@ -2092,6 +2092,44 @@
         }
     }
 
+    /** Splits a transit-mangled line into its top-level JSON values. A middlebox
+     *  that rebuilds the response body through a text pipeline can strip the
+     *  newline separators between NDJSON records while keeping the records
+     *  themselves byte-perfect (measured on the field: the phone's done record
+     *  reported sentItems=31, the browser parsed exactly ONE unreadable line
+     *  starting at the first item — all 31 items arrived glued together).
+     *  Scanning for balanced braces while honoring string escapes recovers
+     *  every intact record; garbage between records (chunk-size glue, stray
+     *  control bytes) is skipped. */
+    function splitGluedRecords(line) {
+        const records = [];
+        let depth = 0;
+        let start = -1;
+        let inString = false;
+        let escaped = false;
+        for (let i = 0; i < line.length; i++) {
+            const c = line[i];
+            if (inString) {
+                if (escaped) escaped = false;
+                else if (c === '\\') escaped = true;
+                else if (c === '"') inString = false;
+                continue;
+            }
+            if (c === '"') { inString = true; continue; }
+            if (c === '{' || c === '[') {
+                if (depth === 0) start = i;
+                depth++;
+            } else if (c === '}' || c === ']') {
+                if (depth > 0) depth--;
+                if (depth === 0 && start >= 0) {
+                    try { records.push(JSON.parse(line.slice(start, i + 1))); } catch (_) { /* skip unparseable fragment */ }
+                    start = -1;
+                }
+            }
+        }
+        return records;
+    }
+
     /** Reads a newline-delimited JSON body, invoking handlers as records arrive.
      *  A stream that ends without its final {done:true} record — the classic
      *  USB-tether truncation — now throws instead of silently looking empty. */
@@ -2103,47 +2141,56 @@
         let sawDone = false;
         let parseErrors = 0;
 
-        // One record per newline. A line that fails JSON.parse is a phone-side
-        // format bug (or middlebox framing glue), never the guest's fault —
-        // count it, remember the first sample, keep the stream alive.
+        // One record per newline. A line that fails JSON.parse is not given up
+        // on: its top-level records are extracted individually, which recovers
+        // listings whose separators a middlebox stripped in transit.
         const handleRecord = (line) => {
-            let record;
+            const dispatch = (record) => {
+                if (record.header) {
+                    sawHeader = true;
+                    handlers.onHeader(record);
+                }
+                else if (record.done) {
+                    sawDone = true;
+                    handlers.onDone(record);
+                }
+                else handlers.onItem(record);
+            };
+
             try {
-                record = JSON.parse(line);
-            } catch (err) {
-                // A middlebox that re-chunks a streamed body can glue chunk-size
-                // framing onto the JSON lines themselves. Strip any leading
-                // hex-size prefix before giving up on the line.
-                let salvaged = null;
-                const repaired = line.replace(/^[0-9a-fA-F]{1,8}\s*\r?\n?/, '');
-                if (repaired !== line && repaired.trim()) {
-                    try { salvaged = JSON.parse(repaired.trim()); } catch (_) { salvaged = null; }
+                const record = JSON.parse(line);
+                // Bare chunk-head numbers/booleans from visible framing parse as
+                // valid JSON but are not records — only dispatch real objects.
+                if (record && typeof record === 'object') dispatch(record);
+                return;
+            } catch (err) { /* not a clean line — try record salvage below */ }
+
+            const recovered = splitGluedRecords(line);
+            if (recovered.length > 0) {
+                if (stats) stats.glueRecovered = (stats.glueRecovered || 0) + recovered.length;
+                console.warn(`Recovered ${recovered.length} listing record(s) from a ${line.length}-char line whose separators were stripped in transit`);
+                for (const rec of recovered) {
+                    if (rec && typeof rec === 'object' && !Array.isArray(rec)) dispatch(rec);
                 }
-                if (salvaged !== null) {
-                    record = salvaged;
-                } else {
-                    parseErrors++;
-                    // Log enough of the line to diagnose producer bugs from the
-                    // guest's devtools — the defect usually hides past the card's
-                    // 160-char preview.
-                    console.warn('Dropping malformed stream line:', line.slice(0, 500));
-                    if (stats) {
-                        stats.parseErrors = parseErrors;
-                        if (!stats.firstMalformed) stats.firstMalformed = line.slice(0, 160);
-                    }
-                    return;
-                }
+                return;
             }
 
-            if (record.header) {
-                sawHeader = true;
-                handlers.onHeader(record);
+            // A bare chunk-size line (hex only) is framing debris from a
+            // framing-stripping middlebox — not a lost record; skip quietly.
+            if (/^[0-9a-fA-F]{1,8}$/.test(line)) return;
+
+            parseErrors++;
+            // Log enough of the line to diagnose the wire from the guest's
+            // devtools — the defect usually hides past the card's 160-char
+            // preview, and the full length says whether the whole body arrived.
+            console.warn('Dropping malformed stream line (length ' + line.length + '):', line.slice(0, 2000));
+            if (stats) {
+                stats.parseErrors = parseErrors;
+                if (!stats.firstMalformed) {
+                    stats.firstMalformed = line.slice(0, 160);
+                    stats.firstMalformedLength = line.length;
+                }
             }
-            else if (record.done) {
-                sawDone = true;
-                handlers.onDone(record);
-            }
-            else handlers.onItem(record);
         };
 
         while (true) {
@@ -2235,7 +2282,7 @@
             : '/api/files';
 
         const streamedItems = [];
-        const streamStats = { parseErrors: 0, firstMalformed: '' };
+        const streamStats = { parseErrors: 0, glueRecovered: 0, firstMalformed: '', firstMalformedLength: 0 };
         const seenPaths = cached ? new Set(cached.items.map(i => i.path)) : null;
 
         try {
@@ -2315,7 +2362,9 @@
                             want: reported,
                             sent: record && record.sentItems != null ? Number(record.sentItems) : null,
                             parseErrors: streamStats.parseErrors || 0,
-                            sample: streamStats.firstMalformed || ''
+                            glueRecovered: streamStats.glueRecovered || 0,
+                            sample: streamStats.firstMalformed || '',
+                            sampleLength: streamStats.firstMalformedLength || 0
                         };
                         if (grid && !cached) {
                             if (wireCutStrikes >= 3) {
@@ -3206,16 +3255,19 @@
         const want = wireCutLast ? wireCutLast.want : 0;
         const sent = wireCutLast && wireCutLast.sent != null ? wireCutLast.sent : null;
         const parseErrors = wireCutLast ? (wireCutLast.parseErrors || 0) : 0;
+        const glueRecovered = wireCutLast ? (wireCutLast.glueRecovered || 0) : 0;
         const sample = wireCutLast && wireCutLast.sample ? wireCutLast.sample : '';
-        // The done record separates three failures that used to look identical:
+        const sampleLength = wireCutLast ? (wireCutLast.sampleLength || 0) : 0;
+        // The done record separates four failures that used to look identical:
         // the phone sent nothing (host-side listing bug), the lines arrived but
-        // were unreadable (a middlebox rewriting the body), or the lines truly
-        // never arrived (a hard mid-stream cut).
+        // were unreadable even after record salvage (separators stripped in
+        // transit), the lines truly never arrived (a hard mid-stream cut), or
+        // the phone itself skipped every item.
         let body;
         if (sent === 0) {
             body = t.wireCutHostSkipped(want);
         } else if (sent != null && parseErrors > 0) {
-            body = t.wireCutMalformed(sent, got, parseErrors, sample);
+            body = t.wireCutMalformed(sent, got, parseErrors, sample, glueRecovered, sampleLength);
         } else if (sent != null && got < sent) {
             body = t.wireCutMidCut(sent, got, want);
         } else {
