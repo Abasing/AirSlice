@@ -33,6 +33,7 @@
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher_final"
         android:label="@string/app_name"
+        android:enableOnBackInvokedCallback="true"
         android:localeConfig="@xml/locales_config"
         android:roundIcon="@mipmap/ic_launcher_final_round"
         android:supportsRtl="true"
@@ -50,12 +51,18 @@
             </intent-filter>
         </activity>
 
-        <!-- Guest Mode: browse and stream from another AirSlice device on the network -->
+        <!-- Guest Mode: browse and stream from another AirSlice device on the network.
+             density/fontScale/uiMode/layoutDirection/keyboardHidden are handled in place
+             too: 2025/2026 foldables (Z Fold 8, Razr Fold, Magic V6) change screen density
+             on fold/unfold, One UI defaults to 200% font scaling and dark-mode toggles
+             arrive as uiMode changes — an activity recreation mid-playback tears down the
+             video player, so every one of those is delivered to onConfigurationChanged
+             (Compose re-reads LocalConfiguration) instead of restarting the activity. -->
         <activity
             android:name=".presentation.ui.screens.GuestActivity"
             android:exported="false"
             android:supportsPictureInPicture="true"
-            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation" />
+            android:configChanges="density|fontScale|keyboardHidden|layoutDirection|orientation|screenLayout|screenSize|smallestScreenSize|uiMode" />
 
         <service
             android:name=".service.ServerForegroundService"

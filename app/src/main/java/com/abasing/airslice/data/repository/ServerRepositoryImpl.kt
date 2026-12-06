@@ -50,7 +50,17 @@ class ServerRepositoryImpl @Inject constructor(
                 action = ServerForegroundService.ACTION_START_SERVER
                 putExtra(ServerForegroundService.EXTRA_PORT, port)
             }
-            ContextCompat.startForegroundService(context, intent)
+            // Android 15/16 tighten background-start restrictions and aggressive
+            // OEM builds (One UI on the Galaxy S26 series, HyperOS on Xiaomi
+            // 17/18) throw ForegroundServiceStartNotAllowedException the moment
+            // a start fires while the app is no longer foregrounded — the
+            // 700ms-delayed restart in HomeScreen.restartServer() can land
+            // after the user has already left the app. The status flow simply
+            // stays STOPPED in that case, which is truthful; crashing is not.
+            try {
+                ContextCompat.startForegroundService(context, intent)
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -58,7 +68,12 @@ class ServerRepositoryImpl @Inject constructor(
         val intent = Intent(context, ServerForegroundService::class.java).apply {
             action = ServerForegroundService.ACTION_STOP_SERVER
         }
-        context.startService(intent)
+        // Same background-start restriction applies to stopService-style
+        // delivery: a stop arriving while backgrounded must not crash either.
+        try {
+            context.startService(intent)
+        } catch (_: Exception) {
+        }
     }
 
     override fun regeneratePairingSession() {

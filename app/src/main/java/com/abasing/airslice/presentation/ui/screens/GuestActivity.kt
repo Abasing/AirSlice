@@ -17,16 +17,22 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.util.Rational
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -41,14 +47,20 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -117,6 +129,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -129,6 +142,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.TrackSelectionOverride
@@ -204,6 +218,13 @@ class GuestActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Edge-to-edge on every API level: Android 15/16 (every 2025/2026
+        // flagship — Galaxy S26 series, Pixel 11, Xiaomi 17/18, OnePlus 15 ...)
+        // enforce full-bleed windows for apps targeting SDK 35+, and without
+        // this call the guest UI drew under the status bar and gesture bar on
+        // exactly those devices while looking different on older ones. The
+        // root insets padding below keeps the content clear of the bars.
+        enableEdgeToEdge()
         val connectHost = intent?.getStringExtra(EXTRA_CONNECT_HOST)
         val resumePath = intent?.getStringExtra(EXTRA_RESUME_PATH)
         val resumePosition = intent?.getLongExtra(EXTRA_RESUME_POSITION_MS, 0L) ?: 0L
@@ -935,6 +956,14 @@ private fun GuestScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            // Clear the system bars and the camera cutout on enforced
+            // edge-to-edge devices; IME included so the inline search field
+            // lifts itself above the keyboard instead of hiding behind it.
+            .windowInsetsPadding(
+                WindowInsets.systemBars
+                    .union(WindowInsets.displayCutout)
+                    .union(WindowInsets.ime)
+            )
     ) {
         if (!isConnected) {
             DiscoverScreen(
@@ -3153,10 +3182,52 @@ private fun VideoPlayerDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            // Full-bleed player window: without this the dialog decor fits
+            // the system bars and the video letterboxes under them on
+            // Android 15/16's enforced edge-to-edge.
+            decorFitsSystemWindows = false
+        )
     ) {
         val activity = context.findActivity()
         var isInPip by remember { mutableStateOf(false) }
+
+        // Immersive playback: the dialog owns its own window, so the system
+        // bars are hidden on THAT window while the player is open (swipe
+        // reveals them transiently) and the punch-hole cutout is allowed for
+        // true full-bleed video — NextPlayer behavior. Restored on dispose so
+        // closing the player never leaves the browse screen with hidden bars.
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        DisposableEffect(dialogWindow) {
+            val controller = dialogWindow?.let {
+                WindowCompat.getInsetsController(it, it.decorView)
+            }
+            controller?.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            try {
+                controller?.hide(WindowInsetsCompat.Type.systemBars())
+            } catch (_: Exception) {
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                try {
+                    val win = dialogWindow
+                    if (win != null) {
+                        win.attributes = win.attributes.apply {
+                            layoutInDisplayCutoutMode =
+                                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+            onDispose {
+                try {
+                    controller?.show(WindowInsetsCompat.Type.systemBars())
+                } catch (_: Exception) {
+                }
+            }
+        }
 
         // Auto-rotate: a video wants landscape (NextPlayer behavior). Closing
         // the player hands orientation control straight back to the system.
@@ -3467,6 +3538,10 @@ private fun VideoPlayerDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.TopCenter)
+                        // Clear the punch-hole cutout: in sensor-landscape the
+                        // camera sits on a side edge and the back button landed
+                        // underneath it on Pixel 11 / Galaxy S26 devices.
+                        .windowInsetsPadding(WindowInsets.displayCutout)
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -3544,6 +3619,7 @@ private fun VideoPlayerDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.BottomCenter)
+                        .windowInsetsPadding(WindowInsets.displayCutout)
                         .padding(horizontal = 16.dp)
                         .padding(bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)

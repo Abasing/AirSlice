@@ -40,8 +40,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -498,6 +500,11 @@ fun HomeScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                // Android 15/16 enforce edge-to-edge for apps targeting SDK
+                // 35+ — every 2025/2026 flagship. Without this padding the
+                // header logo sat underneath the status bar and the camera
+                // cutout; the themed background stays full-bleed.
+                .statusBarsPadding()
                 .padding(horizontal = 16.dp)
         ) {
 
@@ -661,6 +668,9 @@ fun HomeScreen(
         FloatingDock(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                // Clear the gesture bar / 3-button nav on enforced
+                // edge-to-edge devices instead of floating behind it.
+                .navigationBarsPadding()
                 .padding(bottom = 18.dp),
             mode = uiState.networkState.connectionMode,
             isServerRunning = isServerRunning,
