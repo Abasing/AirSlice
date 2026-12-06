@@ -52,12 +52,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
@@ -65,6 +66,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Smartphone
+import androidx.compose.material.icons.filled.ViewModule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -1484,7 +1486,7 @@ private fun BrowserScreen(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowUp,
+                            imageVector = Icons.Filled.KeyboardArrowUp,
                             contentDescription = null,
                             modifier = Modifier.size(14.dp),
                             tint = AppColors.AccentText
@@ -2087,17 +2089,13 @@ private fun VideoPlayerDialog(
 
         // PiP mode change listener: the HUD stays hidden while in the picture
         DisposableEffect(activity) {
-            val pipListener = object : androidx.appcompat.app.AppCompatDelegate.OnPictureInPictureModeChangedListener {
-                override fun onPictureInPictureModeChanged(
-                    isInPictureInPictureMode: Boolean,
-                    newConfig: Configuration
-                ) {
-                    isInPip = isInPictureInPictureMode
-                }
+            val componentActivity = activity as? androidx.activity.ComponentActivity
+            val pipListener = androidx.core.util.Consumer<androidx.activity.PictureInPictureModeChangedInfo> { info ->
+                isInPip = info.isInPictureInPictureMode
             }
-            activity?.addOnPictureInPictureModeChangedListener(pipListener)
+            componentActivity?.addOnPictureInPictureModeChangedListener(pipListener)
             onDispose {
-                activity?.removeOnPictureInPictureModeChangedListener(pipListener)
+                componentActivity?.removeOnPictureInPictureModeChangedListener(pipListener)
             }
         }
 
@@ -2143,10 +2141,10 @@ private fun VideoPlayerDialog(
                             seekFeedbackDeltaMs = 0L
                             scrubbing = false
                         }
-                    ) { change, dragAmount ->
+                    ) { _, dragAmount ->
                         change.consume()
                         val total = exoPlayer.duration.coerceAtLeast(1L)
-                        val deltaMs = (dragAmount.x / size.width) * total * 0.9f
+                        val deltaMs = (dragAmount / size.width) * total * 0.9f
                         accumulatedMs += deltaMs
                         seekFeedbackDeltaMs = accumulatedMs.toLong()
                     }
@@ -2475,6 +2473,13 @@ private fun VideoPlayerDialog(
                 onSpeedChange = { playbackSpeed = it },
                 subtitlesOff = subtitlesOff,
                 onSubtitlesToggle = { subtitlesOff = !subtitlesOff },
+                audioTrackLabel = audioTrackLabel,
+                audioTracksAvailable = audioGroups.size > 1,
+                onCycleAudio = {
+                    if (audioGroups.isNotEmpty()) {
+                        audioGroupIndex = (audioGroupIndex + 1) % audioGroups.size
+                    }
+                },
                 sidecarLabels = sidecarTracks.map { it.label },
                 pickedLabel = pickedSubtitleFile?.name,
                 onPickSubtitle = { subtitlePicker.launch("*/*") },
@@ -2581,6 +2586,9 @@ private fun PlaybackSettingsSheet(
     onSpeedChange: (Float) -> Unit,
     subtitlesOff: Boolean,
     onSubtitlesToggle: () -> Unit,
+    audioTrackLabel: String,
+    audioTracksAvailable: Boolean,
+    onCycleAudio: () -> Unit,
     sidecarLabels: List<String>,
     pickedLabel: String?,
     onPickSubtitle: () -> Unit,
@@ -2656,11 +2664,8 @@ private fun PlaybackSettingsSheet(
                     SheetActionRow(
                         label = stringResource(id = R.string.guest_audio_track),
                         value = audioTrackLabel,
-                        onClick = {
-                            if (audioGroups.isNotEmpty()) {
-                                audioGroupIndex = (audioGroupIndex + 1) % audioGroups.size
-                            }
-                        }
+                        enabled = audioTracksAvailable,
+                        onClick = onCycleAudio
                     )
 
                     SheetDivider()
@@ -2750,12 +2755,13 @@ private fun SheetDivider() {
 private fun SheetActionRow(
     label: String,
     value: String,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onClick() }
+            .clickable(enabled = enabled) { onClick() }
             .padding(horizontal = 14.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -2764,7 +2770,7 @@ private fun SheetActionRow(
             text = label,
             fontSize = 13.5.sp,
             fontWeight = FontWeight.Medium,
-            color = AppColors.TextPrimary
+            color = if (enabled) AppColors.TextPrimary else AppColors.TextTertiary
         )
         Text(
             text = value,
