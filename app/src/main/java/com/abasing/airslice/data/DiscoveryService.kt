@@ -63,24 +63,49 @@ class DiscoveryBroadcaster @Inject constructor(
 
     private val running = AtomicBoolean(false)
 
+    // The share name guests see. Defaults to the phone model; the Settings
+    // "Name" field overrides it and pushes updates live through rename().
+    @Volatile
+    private var displayName: String = Build.MODEL
+
+    @Volatile
+    private var announcePort: Int = 0
+
     private var announceThread: Thread? = null
     private var socket: MulticastSocket? = null
     private var nsdManager: NsdManager? = null
     private var registrationListener: NsdManager.RegistrationListener? = null
 
-    /** Starts UDP announcing and mDNS registration for the HTTP server bound at [port]. */
+    /** Starts UDP announcing and mDNS registration for the HTTP server bound at [port].
+     *  Re-starts automatically when [port] or [name] differ from what is on air. */
     @Synchronized
-    fun start(port: Int) {
-        if (running.get() && socket != null) {
-            // Already announcing; a port change never happens without an engine restart
+    fun start(port: Int, name: String = Build.MODEL) {
+        if (running.get() && socket != null && port == announcePort && name == displayName) {
+            // Already announcing exactly this endpoint
             return
         }
 
         stop()
         running.set(true)
+        announcePort = port
+        displayName = name
 
         startUdpAnnouncer(port)
         registerNsdService(port)
+    }
+
+    /** Updates the announced share name; takes effect on the next UDP tick, and
+     *  re-registers mDNS immediately when the announcer is live. */
+    @Synchronized
+    fun rename(name: String) {
+        if (name == displayName) return
+        displayName = name
+        if (running.get() && socket != null && announcePort != 0) {
+            stop()
+            running.set(true)
+            startUdpAnnouncer(announcePort)
+            registerNsdService(announcePort)
+        }
     }
 
     /** Fully stops the announcer thread, closes the UDP socket and unregisters mDNS. */
@@ -207,7 +232,7 @@ class DiscoveryBroadcaster @Inject constructor(
         return JSONObject().apply {
             put("type", "announce")
             put("id", deviceId)
-            put("name", Build.MODEL)
+            put("name", displayName)
             put("port", port)
             put("platform", "android")
             // Guests show a lock icon on PIN-protected hosts before connecting
@@ -226,7 +251,7 @@ class DiscoveryBroadcaster @Inject constructor(
 
             val serviceInfo = NsdServiceInfo().apply {
                 // Instance names are length-sensitive on some resolvers; keep it short
-                serviceName = Build.MODEL.take(MAX_SERVICE_NAME_CHARS)
+                serviceName = displayName.take(MAX_SERVICE_NAME_CHARS)
                 serviceType = MDNS_SERVICE_TYPE
                 port = serverPort
             }

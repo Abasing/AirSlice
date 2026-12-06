@@ -45,6 +45,9 @@ class HostUrlChangeTest {
 
         override suspend fun setAutoOffIdleMinutes(minutes: Int) {
         }
+        private val deviceNameFlow = kotlinx.coroutines.flow.MutableStateFlow("")
+        override fun getDeviceName(): kotlinx.coroutines.flow.Flow<String> = deviceNameFlow
+        override suspend fun setDeviceName(name: String) { deviceNameFlow.value = name }
         private val pinFlow = MutableStateFlow(true)
         override fun getAppTheme(): Flow<AppTheme> = emptyFlow()
         override suspend fun setAppTheme(theme: AppTheme) {}

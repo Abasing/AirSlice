@@ -88,8 +88,18 @@ data class HomeUiState(
     val activityLog: List<ActivityLogEntry> = emptyList(),
     /** Most recent guest playback, powering the Home "Continue" chip. */
     val lastWatched: WatchResumeStore.Entry? = null,
-    /** Device hostname shown on Home and the inspector — tap to copy. */
+    /** Port the host will use when started (or is bound to while running). */
+    val configuredServerPort: Int = 8080,
+    /** Share name slug shown by the network inspector — tap to copy. */
     val deviceHostname: String = ""
+)
+
+/** The four server streams bundled for the nested combine above. */
+private data class ServerSnapshot(
+    val network: NetworkState,
+    val status: ServerStatus,
+    val activePort: Int?,
+    val pendingRequest: PendingClientRequest?
 )
 
 @HiltViewModel
@@ -112,18 +122,28 @@ class HomeViewModel @Inject constructor(
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
     init {
-        _uiState.value = _uiState.value.copy(deviceHostname = resolveDeviceHostname())
+        // The configured port feeds the stopped-state display and the port
+        // editor; while running the engine's bound port takes precedence.
+        settingsRepository.getServerPort().onEach { port ->
+            _uiState.value = _uiState.value.copy(configuredServerPort = port)
+        }.launchIn(viewModelScope)
+
+        // The share name guests see in their discovery list. Empty = the
+        // phone model slug. Editing it in Settings takes effect immediately.
+        settingsRepository.getDeviceName().onEach { name ->
+            _uiState.value = _uiState.value.copy(deviceHostname = slugifyShareName(name))
+        }.launchIn(viewModelScope)
     }
 
     /**
-     * A copyable hostname label for this phone. Android does not expose one
-     * canonical mDNS hostname, so derive a stable, friendly slug from the
-     * marketing device name (e.g. "SM-S908U1" → "sm-s908u1").
+     * A copyable share-name slug for this phone. The Settings "Name" field
+     * wins; without one the marketing device name is slugged instead
+     * (e.g. "SM-S908U1" → "sm-s908u1").
      */
-    private fun resolveDeviceHostname(): String {
-        val model = android.os.Build.MODEL?.trim().orEmpty()
-        return if (model.isEmpty()) "android-device"
-        else model.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]+"), "-")
+    private fun slugifyShareName(name: String): String {
+        val source = name.trim().ifEmpty { android.os.Build.MODEL?.trim().orEmpty() }
+        return if (source.isEmpty()) "android-device"
+        else source.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]+"), "-")
             .trim('-').ifEmpty { "android-device" }
     }
 
@@ -198,19 +218,34 @@ class HomeViewModel @Inject constructor(
             _uiState.value = _uiState.value.copy(topLevelFolders = folders)
         }
 
+        // combine() has typed overloads up to five flows, so the four server
+        // streams ride together in a snapshot and the ticker + configured port
+        // join on the outside.
         combine(
-            networkRepository.observeNetworkState(),
-            serverRepository.serverStatus,
-            serverRepository.activePort,
-            sessionRepository.pendingRequest,
-            clientsWithTickerFlow
-        ) { observedNetwork, serverStatus, activePort, pendingRequest, connectedClients ->
+            combine(
+                networkRepository.observeNetworkState(),
+                serverRepository.serverStatus,
+                serverRepository.activePort,
+                sessionRepository.pendingRequest
+            ) { observedNetwork, serverStatus, activePort, pendingRequest ->
+                ServerSnapshot(observedNetwork, serverStatus, activePort, pendingRequest)
+            },
+            clientsWithTickerFlow,
+            settingsRepository.getServerPort()
+        ) { snapshot, connectedClients, configuredPort ->
+
+            val observedNetwork = snapshot.network
+            val serverStatus = snapshot.status
+            val activePort = snapshot.activePort
+            val pendingRequest = snapshot.pendingRequest
 
             val isRunning = serverStatus == ServerStatus.RUNNING || serverStatus == ServerStatus.RECONNECTING
             val pin = if (isRunning) serverRepository.currentPin else ""
             val token = if (isRunning) serverRepository.sessionToken else ""
             val ip = observedNetwork.selectedIpAddress
-            val port = activePort ?: observedNetwork.selectedPort
+            // The engine's bound port wins while running; otherwise show the
+            // configured one so a port edit on a stopped server is visible.
+            val port = activePort ?: configuredPort
 
             // The generic network observation has no knowledge of the bound
             // listener, so its serverUrl can point at a phantom alternate port
@@ -262,6 +297,7 @@ class HomeViewModel @Inject constructor(
                 networkState = networkState,
                 serverStatus = serverStatus,
                 activeServerPort = activePort,
+                configuredServerPort = configuredPort,
                 isCpuLockHeld = lockManager.isCpuLockHeld,
                 isWifiLockHeld = lockManager.isWifiLockHeld,
                 hasStorageAccess = checkStoragePermission(),

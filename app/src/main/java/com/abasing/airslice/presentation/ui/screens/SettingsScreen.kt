@@ -1,5 +1,6 @@
 package com.abasing.airslice.presentation.ui.screens
 
+import android.os.Build
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,6 +23,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.HowToReg
 import androidx.compose.material.icons.filled.Timer
@@ -87,7 +89,20 @@ fun SettingsScreen(
     var showThemeDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showPortDialog by remember { mutableStateOf(false) }
+    var showNameDialog by remember { mutableStateOf(false) }
     var expandedSharedFolders by remember { mutableStateOf(false) }
+
+    if (showNameDialog) {
+        NameDialog(
+            currentName = uiState.deviceName,
+            fallbackName = Build.MODEL ?: "",
+            onSave = { newName ->
+                viewModel.setDeviceName(newName)
+                showNameDialog = false
+            },
+            onDismiss = { showNameDialog = false }
+        )
+    }
 
     if (showThemeDialog) {
         ThemeSelectionDialog(
@@ -416,7 +431,7 @@ fun SettingsScreen(
                                     },
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     lineHeight = 16.sp
                                 )
                             }
@@ -449,13 +464,6 @@ fun SettingsScreen(
                                 }
                             }
                         }
-
-                        Text(
-                            text = stringResource(id = R.string.auto_off_footnote),
-                            fontSize = 11.5.sp,
-                            lineHeight = 15.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
 
@@ -561,7 +569,7 @@ fun SettingsScreen(
                 }
             }
 
-            // Section 3: Server & File Visibility
+            // Section 3: Server & File Preferences
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = stringResource(id = R.string.section_server_files),
@@ -570,6 +578,53 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(start = 4.dp)
                 )
+
+                // Device name: the share name guests see in their discovery
+                // list. Editing it re-announces to the network immediately.
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showNameDialog = true }
+                ) {
+                    ListItem(
+                        headlineContent = {
+                            Text(
+                                text = stringResource(id = R.string.device_name_title),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp
+                            )
+                        },
+                        supportingContent = {
+                            Text(
+                                text = uiState.deviceName.ifBlank { Build.MODEL ?: "" },
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        leadingContent = {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Badge,
+                                    contentDescription = "Device name",
+                                    modifier = Modifier.size(20.dp),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    )
+                }
 
                 // Item 4: Show Hidden Files Switch
                 Card(
@@ -1131,6 +1186,56 @@ private fun PortSelectionDialog(
                 enabled = !isError && textValue.isNotEmpty()
             ) {
                 Text(stringResource(id = R.string.apply))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(id = R.string.cancel))
+            }
+        }
+    )
+}
+
+@Composable
+private fun NameDialog(
+    currentName: String,
+    fallbackName: String,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var textValue by remember { mutableStateOf(currentName) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = stringResource(id = R.string.device_name_dialog_title),
+                fontWeight = FontWeight.Bold,
+                fontSize = 20.sp
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = textValue,
+                    onValueChange = { textValue = it },
+                    label = { Text(stringResource(id = R.string.device_name_hint)) },
+                    placeholder = { Text(fallbackName) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = stringResource(id = R.string.device_name_fallback_note, fallbackName),
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onSave(textValue) }) {
+                Text(stringResource(id = R.string.save))
             }
         },
         dismissButton = {

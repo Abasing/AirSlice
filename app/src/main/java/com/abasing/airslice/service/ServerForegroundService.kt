@@ -30,6 +30,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -78,6 +79,7 @@ class ServerForegroundService : Service() {
     private var clientSeenJob: Job? = null
     private var urlChangeConfirmJob: Job? = null
     private var discoveryPrivacyJob: Job? = null
+    private var portChangeJob: Job? = null
 
     /** Wall-clock moment the last guest was seen — the idle auto-off baseline. */
     @Volatile
@@ -155,30 +157,88 @@ class ServerForegroundService : Service() {
 
         // 6. Announce the server on the LAN (UDP + mDNS) so peers find it —
         //    unless the host enabled Private Stream, which keeps this phone
-        //    invisible to automatic discovery. The setting is observed live:
-        //    toggling it while streaming starts/stops announcing immediately.
-        observeDiscoveryPrivacy(networkState.selectedPort)
+        //    invisible to automatic discovery. The privacy toggle and the
+        //    share name are observed live: both take effect immediately.
+        observeDiscoveryState(networkState.selectedPort)
 
         // 7. Reset stop flag and monitor the network
         isUserStopping = false
         startNetworkMonitoring(networkState.selectedPort)
+        startPortMonitoring(networkState.selectedPort)
         startUploadApprovalMonitoring()
         startConnectionApprovalMonitoring()
         startIdleAutoOffMonitoring()
     }
 
-    /** Mirrors the Private Stream setting onto the LAN announcer in real time:
-     *  private = silent, public = announcing on [port]. */
-    private fun observeDiscoveryPrivacy(port: Int) {
+    /** Mirrors the Private Stream toggle and the share name onto the LAN
+     *  announcer in real time: private = silent, public = announcing on [port]. */
+    private fun observeDiscoveryState(port: Int) {
         discoveryPrivacyJob?.cancel()
         discoveryPrivacyJob = serviceScope.launch {
-            settingsRepository.getPrivateStream().collectLatest { privateStream ->
-                if (privateStream) {
-                    discoveryBroadcaster.stop()
-                } else {
-                    discoveryBroadcaster.start(port)
+            combine(
+                settingsRepository.getPrivateStream(),
+                settingsRepository.getDeviceName()
+            ) { privateStream, deviceName -> privateStream to deviceName }
+                .collectLatest { (privateStream, deviceName) ->
+                    val name = deviceName.trim().ifEmpty { Build.MODEL }
+                    if (privateStream) {
+                        discoveryBroadcaster.stop()
+                        discoveryBroadcaster.rename(name)
+                    } else {
+                        discoveryBroadcaster.start(port, name)
+                    }
+                }
+        }
+    }
+
+    /** Live port switching: while the server is running, a port saved in
+     *  Settings or on Home rebinds the listener, discovery and the network
+     *  monitor immediately — no "applies on next start" anymore. */
+    private fun startPortMonitoring(activePort: Int) {
+        portChangeJob?.cancel()
+        portChangeJob = serviceScope.launch {
+            var boundPort = activePort
+            settingsRepository.getServerPort().collect { configuredPort ->
+                if (configuredPort != boundPort && !isUserStopping) {
+                    if (restartEngineOnPort(configuredPort)) {
+                        boundPort = configuredPort
+                    }
                 }
             }
+        }
+    }
+
+    /** Stops the HTTP engine and discovery for a port handover, then rebinds
+     *  everything on [newPort]. Returns false when the rebind failed — the
+     *  caller keeps the previous port as the bound one. */
+    private fun restartEngineOnPort(newPort: Int): Boolean {
+        return try {
+            localServerEngine.stopServer("Port changed")
+            discoveryBroadcaster.stop()
+            reconnectJob?.cancel()
+            reconnectJob = null
+
+            val networkState = networkInfoProvider.getNetworkState(overridePort = newPort)
+            if (!networkState.isConnected || networkState.selectedIpAddress == null) {
+                return false
+            }
+            val started = localServerEngine.startServer(networkState.selectedPort)
+            if (!started) {
+                return false
+            }
+
+            ActiveServerPort.set(networkState.selectedPort)
+            currentActiveServerUrl = networkState.serverUrl
+                ?: "http://${networkState.selectedIpAddress}:${networkState.selectedPort}"
+            val notificationManager = getSystemService(NOTIFICATION_SERVICE) as? NotificationManager
+            notificationManager?.notify(NOTIFICATION_ID, buildServerNotification(currentActiveServerUrl))
+
+            observeDiscoveryState(networkState.selectedPort)
+            startNetworkMonitoring(networkState.selectedPort)
+            true
+        } catch (e: Exception) {
+            android.util.Log.w("ServerForegroundService", "Port change to $newPort failed: ${e.message}")
+            false
         }
     }
 
@@ -461,6 +521,8 @@ class ServerForegroundService : Service() {
         idleAutoOffJob = null
         clientSeenJob?.cancel()
         clientSeenJob = null
+        portChangeJob?.cancel()
+        portChangeJob = null
 
         // 2. Stop server engine safely (flushes & closes all open sockets)
         localServerEngine.stopServer("Stop Requested")

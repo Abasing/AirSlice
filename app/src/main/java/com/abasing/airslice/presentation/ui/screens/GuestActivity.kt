@@ -120,6 +120,17 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -3439,27 +3450,38 @@ private fun VideoPlayerDialog(
                 }
             }
 
-            // Scrims keep the HUD legible over bright frames
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(120.dp)
-                    .align(Alignment.TopCenter)
-                    .background(
-                        Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.75f), Color.Transparent))
-                    )
-                    .alpha(if (hudVisible) 1f else 0f)
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(150.dp)
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)))
-                    )
-                    .alpha(if (hudVisible) 1f else 0f)
-            )
+            // Scrims keep the HUD legible over bright frames — they fade
+            // with the HUD instead of snapping in and out.
+            AnimatedVisibility(
+                visible = hudVisible,
+                enter = fadeIn(tween(200)),
+                exit = fadeOut(tween(200)),
+                modifier = Modifier.align(Alignment.TopCenter)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(120.dp)
+                        .background(
+                            Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.75f), Color.Transparent))
+                        )
+                )
+            }
+            AnimatedVisibility(
+                visible = hudVisible,
+                enter = fadeIn(tween(200)),
+                exit = fadeOut(tween(200)),
+                modifier = Modifier.align(Alignment.BottomCenter)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(150.dp)
+                        .background(
+                            Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)))
+                        )
+                )
+            }
 
             // Seek gesture indicator
             if (seekFeedbackDeltaMs != 0L && !scrubbing) {
@@ -3494,11 +3516,23 @@ private fun VideoPlayerDialog(
                 }
             }
 
-            // Center playback controls
-            if (hudVisible) {
+            // Center playback controls: they scale up softly and stay put —
+            // no bounce, no flash, just a confident entrance.
+            AnimatedVisibility(
+                visible = hudVisible,
+                enter = scaleIn(
+                    initialScale = 0.85f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    )
+                ) + fadeIn(tween(180)),
+                exit = scaleOut(targetScale = 0.9f, animationSpec = tween(150)) + fadeOut(tween(150)),
+                modifier = Modifier.align(Alignment.Center)
+            ) {
                 Row(
-                    modifier = Modifier.align(Alignment.Center),
-                    horizontalArrangement = Arrangement.spacedBy(28.dp),
+                    modifier = Modifier,
+                    horizontalArrangement = Arrangement.spacedBy(30.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     SeekStepButton(label = "-10s") {
@@ -3535,12 +3569,23 @@ private fun VideoPlayerDialog(
                 }
             }
 
-            // Top HUD: back, title + spec, CC, PiP
-            if (hudVisible) {
+            // Top HUD: back, title + spec, CC, PiP — slides down from the
+            // top edge together with the scrim.
+            AnimatedVisibility(
+                visible = hudVisible,
+                enter = slideInVertically(
+                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                    initialOffsetY = { full -> -full / 2 }
+                ) + fadeIn(tween(200)),
+                exit = slideOutVertically(
+                    animationSpec = tween(200, easing = FastOutSlowInEasing),
+                    targetOffsetY = { full -> -full / 2 }
+                ) + fadeOut(tween(180)),
+                modifier = Modifier.align(Alignment.TopCenter)
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .align(Alignment.TopCenter)
                         // Clear the punch-hole cutout: in sensor-landscape the
                         // camera sits on a side edge and the back button landed
                         // underneath it on Pixel 11 / Galaxy S26 devices.
@@ -3616,12 +3661,24 @@ private fun VideoPlayerDialog(
                 }
             }
 
-            // Bottom HUD: scrubber + times + speed pill + Playback sheet trigger
-            if (hudVisible) {
+            // Bottom HUD: scrubber + times + speed pill + Playback sheet
+            // trigger — slides up from the bottom edge together with the
+            // scrim.
+            AnimatedVisibility(
+                visible = hudVisible,
+                enter = slideInVertically(
+                    animationSpec = tween(240, easing = FastOutSlowInEasing),
+                    initialOffsetY = { full -> full / 2 }
+                ) + fadeIn(tween(200)),
+                exit = slideOutVertically(
+                    animationSpec = tween(200, easing = FastOutSlowInEasing),
+                    targetOffsetY = { full -> full / 2 }
+                ) + fadeOut(tween(180)),
+                modifier = Modifier.align(Alignment.BottomCenter)
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .align(Alignment.BottomCenter)
                         .windowInsetsPadding(WindowInsets.displayCutout)
                         .padding(horizontal = 16.dp)
                         .padding(bottom = 24.dp),
@@ -3781,7 +3838,7 @@ private fun HudCircleButton(
 ) {
     Surface(
         shape = CircleShape,
-        color = Color.White.copy(alpha = 0.15f),
+        color = Color.White.copy(alpha = 0.14f),
         onClick = onClick
     ) {
         Box(
@@ -3801,7 +3858,7 @@ private fun HudPillButton(
 ) {
     Surface(
         shape = RoundedCornerShape(50),
-        color = Color.White.copy(alpha = if (highlighted) 0.24f else 0.12f),
+        color = Color.White.copy(alpha = if (highlighted) 0.24f else 0.14f),
         onClick = onClick
     ) {
         Box(
@@ -3827,10 +3884,9 @@ private fun SeekStepButton(
 ) {
     Surface(
         shape = CircleShape,
-        color = Color.Black.copy(alpha = 0.45f),
-        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.15f)),
+        color = Color.White.copy(alpha = 0.14f),
         onClick = onClick,
-        modifier = Modifier.size(48.dp)
+        modifier = Modifier.size(46.dp)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Text(

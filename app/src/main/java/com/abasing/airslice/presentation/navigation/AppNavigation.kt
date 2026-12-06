@@ -2,6 +2,8 @@ package com.abasing.airslice.presentation.navigation
 
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
@@ -17,32 +19,32 @@ import com.abasing.airslice.presentation.ui.screens.SettingsScreen
 fun AppNavigation(
     navController: NavHostController = rememberNavController()
 ) {
-    // iOS push/pop feel with a TRUE mirror: every direction uses the same
-    // symmetric ease-in-out curve and the same duration, so closing is the
-    // exact frame-reverse of opening. The previous pair of curves (a
-    // decelerating enter + an accelerating exit) made the close feel broken:
-    // the incoming home screen raced ahead while settings barely moved and
-    // then vanished — users read it as the screen "going inside" instead of
-    // sliding back out to the right.
-    val navSpec = tween<IntOffset>(
-        durationMillis = 340,
+    // iOS push/pop with a true frame-reverse mirror: settings slides in from
+    // the right over home (which drifts left behind a soft fade), and closing
+    // runs the exact opposite — settings slides back out to the right while
+    // home fades back in. The fades kill the old "screen going inside" glitch
+    // where the incoming destination momentarily covered the outgoing one.
+    val slideSpec = tween<IntOffset>(
+        durationMillis = 320,
         easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
     )
+    val fadeInSpec = tween<Float>(durationMillis = 280, easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f))
+    val fadeOutSpec = tween<Float>(durationMillis = 240, easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f))
 
     NavHost(
         navController = navController,
         startDestination = "home",
         enterTransition = {
-            slideInHorizontally(animationSpec = navSpec) { full -> full }
+            slideInHorizontally(slideSpec) { full -> full } + fadeIn(fadeInSpec)
         },
         exitTransition = {
-            slideOutHorizontally(animationSpec = navSpec) { full -> -full / 3 }
+            slideOutHorizontally(slideSpec) { full -> -full / 3 } + fadeOut(fadeOutSpec, targetAlpha = 0.4f)
         },
         popEnterTransition = {
-            slideInHorizontally(animationSpec = navSpec) { full -> -full / 3 }
+            slideInHorizontally(slideSpec) { full -> -full / 3 } + fadeIn(fadeInSpec, initialAlpha = 0.4f)
         },
         popExitTransition = {
-            slideOutHorizontally(animationSpec = navSpec) { full -> full }
+            slideOutHorizontally(slideSpec) { full -> full } + fadeOut(fadeOutSpec)
         }
     ) {
         composable("home") {

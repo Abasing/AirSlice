@@ -42,6 +42,7 @@ class SettingsRepositoryImpl @Inject constructor(
         prefs.getStringSet(KEY_TRUSTED_APPROVAL_IPS, null)?.toSet() ?: emptySet()
     )
     private val _autoOffIdleMinutes = MutableStateFlow(prefs.getInt(KEY_AUTO_OFF_IDLE_MINUTES, 0))
+    private val _deviceName = MutableStateFlow(prefs.getString(KEY_DEVICE_NAME, "").orEmpty())
 
     override fun getAppTheme(): Flow<AppTheme> = _appTheme.asStateFlow()
 
@@ -129,6 +130,14 @@ class SettingsRepositoryImpl @Inject constructor(
         _autoOffIdleMinutes.value = minutes
     }
 
+    override fun getDeviceName(): Flow<String> = _deviceName.asStateFlow()
+
+    override suspend fun setDeviceName(name: String) {
+        val trimmed = name.trim().take(40)
+        prefs.edit { putString(KEY_DEVICE_NAME, trimmed) }
+        _deviceName.value = trimmed
+    }
+
     override suspend fun setPrivateStream(privateStream: Boolean) {
         prefs.edit { putBoolean(KEY_PRIVATE_STREAM, privateStream) }
         _privateStream.value = privateStream
@@ -167,5 +176,6 @@ class SettingsRepositoryImpl @Inject constructor(
         private const val KEY_CONNECTION_APPROVAL = "key_connection_approval"
         private const val KEY_TRUSTED_APPROVAL_IPS = "key_trusted_approval_ips"
         private const val KEY_AUTO_OFF_IDLE_MINUTES = "key_auto_off_idle_minutes"
+        private const val KEY_DEVICE_NAME = "key_device_name"
     }
 }
