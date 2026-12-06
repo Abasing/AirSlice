@@ -171,10 +171,10 @@ jobs:
           fi
           FAQ=$(printf '%s\n%s\n%s\n%s\n%s' \
             '---' \
-            '**Why is the release APK ~5 MB while some dev APKs are 20+ MB?**' \
-            'Release builds run R8 code shrinking (minifyEnabled + shrinkResources), which strips unused code, classes and resources — the dev builds keep everything for debugging and tracing. Same app, different packaging.' \
+            '**Why is the APK this large (~63 MB)?**' \
+            'Since the NextPlayer playback engine swap (v1.4.0) the app bundles the full FFmpeg decoder stack — native .so libraries for four CPU architectures — so every phone decodes HEVC/H.264 on-device with no server-side transcoding. Native libraries dominate the download size and ship identically in release and dev builds; R8 code shrinking only strips the Kotlin/dex portion, which is why release APKs before v1.4.0 were ~5 MB.' \
             '' \
-            '**Update note:** install this APK straight over the previous release; its versionCode is higher.')
+            '**Update note:** install this APK straight over the previous release or development build; its versionCode is higher.')
           # The first formal release signed with the new key cannot update
           # debug-signed installs — tell users to uninstall once. The note
           # retires itself once a formal APK of the new scheme has shipped.
