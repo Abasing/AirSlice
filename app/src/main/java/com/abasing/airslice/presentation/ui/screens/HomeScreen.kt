@@ -1747,7 +1747,7 @@ private fun HeroServerCard(
                         )
                     }
                     HeroCopyChip(
-                        label = ":${port.toAsciiDigits()}",
+                        label = ":${port.toString().toAsciiDigits()}",
                         tint = palette.tintTeal,
                         contentColor = AppColors.AccentTeal,
                         onClick = { onCopyPort(port.toString()) },
