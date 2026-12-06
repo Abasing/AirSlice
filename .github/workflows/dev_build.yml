@@ -1,16 +1,19 @@
 name: AirSlice Development Build
 
-# Every push to develop cuts the next numbered development build:
+# Every push to develop cuts the next development build:
 #
-#   1. compute N from the existing dev-N tag ledger;
+#   1. compute the next SemVer development version X.Y.Z-dev.N — the base
+#      version comes from versionName in app/build.gradle.kts and N counts
+#      the development builds already cut for that same base version;
 #   2. decide per component — Android app, Windows desktop — whether code
 #      changed since the previous build; a component that did not change is
 #      NOT rebuilt: its artifact is copied verbatim from the newest release
 #      that already ships it, so a phone-only fix never pays for a Windows
 #      rebuild and vice versa;
-#   3. build exactly what changed (unit tests gate the Android build);
-#   4. publish ONE prerelease tagged dev-N carrying the APK, the installer
-#      and the portable zip.
+#   3. build exactly what changed (unit tests gate the Android build) and
+#      sign the APK with the repository keystore secrets;
+#   4. publish ONE prerelease tagged vX.Y.Z-dev.N carrying the signed APK
+#      (AirSlice-X.Y.Z-dev.N.apk), the installer and the portable zip.
 #
 # A build or test failure pushes no tag and publishes no release, so the
 # next run reuses the same number. Documentation-only pushes skip the run
@@ -42,6 +45,7 @@ jobs:
 
     outputs:
       next: ${{ steps.plan.outputs.next }}
+      dev_version: ${{ steps.plan.outputs.dev_version }}
       version: ${{ steps.plan.outputs.version }}
       apk_name: ${{ steps.plan.outputs.apk_name }}
       build_android: ${{ steps.plan.outputs.build_android }}
@@ -63,19 +67,23 @@ jobs:
           set -euo pipefail
           REPO="$GITHUB_REPOSITORY"
 
-          # 1. Next build number from the dev-N tag ledger
+          # 1. Next development version X.Y.Z-dev.N, counted per base version.
+          #    The base is the release-ready versionName; each formal release
+          #    vX.Y.Z therefore supersedes every vX.Y.Z-dev.N of the same base.
+          VERSION=$(grep -oP 'airSliceVersionName = .*as String\? \?: "\K[0-9.]+' app/build.gradle.kts) \
+            || { echo "::error::Cannot read the AirSlice version from app/build.gradle.kts" >&2; exit 1; }
           git fetch --tags --force
-          LAST_TAG=$(git tag --list 'dev-*' --sort=-v:refname | head -1)
-          LAST_N=${LAST_TAG#dev-}
+          LAST_DEV_TAG=$(git tag --list "v${VERSION}-dev.*" --sort=-v:refname | head -1)
+          LAST_N=${LAST_DEV_TAG#"v${VERSION}-dev."}
           NEXT_N=$(( ${LAST_N:-0} + 1 ))
-          NEXT="dev-${NEXT_N}"
-          VERSION=$(grep -oP 'versionName = "\K[0-9.]+' app/build.gradle.kts)
-          APK_NAME="AirSlice-v${VERSION}-dev.${NEXT_N}-release.apk"
+          NEXT="v${VERSION}-dev.${NEXT_N}"
+          DEV_VERSION="${VERSION}-dev.${NEXT_N}"
+          APK_NAME="AirSlice-${DEV_VERSION}.apk"
 
           # 2. Which components changed since the previous development build?
           APP_PATHS="app/ gradle/ gradle.properties gradlew settings.gradle.kts build.gradle.kts"
-          if [ -n "$LAST_TAG" ]; then
-            git diff --stat "$LAST_TAG"..HEAD -- $APP_PATHS desktop/
+          if [ -n "$LAST_DEV_TAG" ]; then
+            git diff --stat "$LAST_DEV_TAG"..HEAD -- $APP_PATHS desktop/
           fi
 
           # Newest release ledger, newest first; walked per component below
@@ -93,23 +101,28 @@ jobs:
           lc=$(git log -1 --format='%H' -- $APP_PATHS)
           while IFS=$'\t' read -r tag asset_names; do
             [ -n "$tag" ] || continue
+            # Only development-labelled APKs of the SemVer scheme are reused:
+            # their internal versionName matches their file name, so a reused
+            # artifact never masquerades as a newer build. Legacy APKs are
+            # excluded because they carry the old (debug) signature.
             case "$asset_names" in
-              AirSlice-*-debug.apk|AirSlice-*-dev.*-release.apk) ;;
+              *AirSlice-[0-9]*-dev.*.apk*) ;;
               *) continue ;;
             esac
             commit=$(git rev-parse -q --verify "refs/tags/$tag^{commit}" 2>/dev/null) || continue
             git merge-base --is-ancestor "$lc" "$commit" || continue
             mkdir -p reused-android
             if gh release download "$tag" --repo "$REPO" \
-                 --pattern 'AirSlice-*-debug.apk' \
-                 --pattern 'AirSlice-*-dev.*-release.apk' \
+                 --pattern 'AirSlice-[0-9]*-dev.*.apk' \
                  --dir reused-android --clobber; then
               apk_file=$(find reused-android -name '*.apk' | head -1)
               if [ -n "$apk_file" ]; then
-                mv "$apk_file" "reused-android/$APK_NAME"
+                # Keep the artifact's own name: the APK's internal versionName
+                # (e.g. 1.3.9-dev.4) stays identical to its file name, and the
+                # release body discloses that this component was reused.
                 reuse_android=true
                 build_android=false
-                echo "Android APK reused from $tag (no app change since its build)."
+                echo "Android APK reused from $tag ($(basename "$apk_file"))."
                 break
               fi
             fi
@@ -142,18 +155,32 @@ jobs:
           done < /tmp/releases.tsv
 
           # 4. Changelog: the complete title of every commit made since the
-          #    previous development build, in history order — the same format
-          #    the formal release carries, so a dev build says what changed.
-          if [ -n "$LAST_TAG" ]; then
-            CHANGELOG=$(git log --no-merges --format='- %s' "$LAST_TAG..HEAD")
+          #    newest build tag already merged into this commit, in history
+          #    order — the same format the formal release carries, so a dev
+          #    build says what changed. Both the legacy dev-N ledger and the
+          #    SemVer vX.Y.Z[-dev.N] tags qualify as the baseline.
+          CHANGELOG_BASE=$(git tag --list --merged HEAD --sort=-creatordate \
+            | grep -E '^(dev-[0-9]+|v[0-9]+\.[0-9]+\.[0-9]+(-dev\.[0-9]+)?)$' | head -1 || true)
+          if [ -n "$CHANGELOG_BASE" ]; then
+            CHANGELOG=$(git log --no-merges --format='- %s' "${CHANGELOG_BASE}..HEAD")
           else
             CHANGELOG=$(git log --no-merges --format='- %s' HEAD)
           fi
           [ -n "$CHANGELOG" ] || CHANGELOG='- No tracked changes since the previous build.'
-          BODY=$(printf 'Automated development build %s of commit %s.\n\nThis is a minified release APK (R8-shrunk, signed) for testing the latest development state on develop, shipped together with the Windows installer and portable build. It installs as the same app identity as stable releases, so it updates the installed app in place. Unchanged components are reused from the previous build instead of being rebuilt. Development builds are not stable releases.\n\n### Changelog\n\n%s' "$NEXT" "$GITHUB_SHA" "$CHANGELOG")
+
+          # First build signed with the new release key? Tell testers to
+          # uninstall the old debug-signed build once before updating. The
+          # note retires itself once any APK of the new scheme has shipped.
+          SIG_NOTE=""
+          if ! grep -qE 'AirSlice-[0-9]' /tmp/releases.tsv 2>/dev/null; then
+            SIG_NOTE=$'\n\n**One-time note:** development builds are signed with the new AirSlice release key from this build on. Android refuses to update an app installed with the previous signature — uninstall the app once, then install this build.'
+          fi
+
+          BODY=$(printf 'Automated development build %s of commit %s.\n\nThis is a minified release APK (R8-shrunk, signed) for testing the latest development state on develop, shipped together with the Windows installer and portable build. It installs as the same app identity as stable releases, so it updates the installed app in place. Unchanged components are reused from the previous build instead of being rebuilt. Development builds are not stable releases.%s\n\n### Changelog\n\n%s' "$DEV_VERSION" "$GITHUB_SHA" "$SIG_NOTE" "$CHANGELOG")
 
           {
             echo "next=$NEXT"
+            echo "dev_version=$DEV_VERSION"
             echo "version=$VERSION"
             echo "apk_name=$APK_NAME"
             echo "build_android=$build_android"
@@ -188,7 +215,7 @@ jobs:
     uses: ./.github/workflows/release.yml
     with:
       tag: ${{ needs.plan.outputs.next }}
-      title: Development Build ${{ needs.plan.outputs.next }} (v${{ needs.plan.outputs.version }})
+      title: AirSlice ${{ needs.plan.outputs.dev_version }}
       body: ${{ needs.plan.outputs.body }}
       prerelease: 'true'
       make_latest: 'false'
@@ -197,5 +224,6 @@ jobs:
       build_windows: ${{ needs.plan.outputs.build_windows }}
       apk_task: assembleRelease
       apk_name: ${{ needs.plan.outputs.apk_name }}
+      app_version_name: ${{ needs.plan.outputs.dev_version }}
       run_tests: 'true'
     secrets: inherit
