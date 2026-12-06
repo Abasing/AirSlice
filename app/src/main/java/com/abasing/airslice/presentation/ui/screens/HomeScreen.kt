@@ -21,7 +21,6 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateColorAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
@@ -865,7 +864,9 @@ private fun CompactShareCard(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         // The QR fades and scales in the moment it is ready.
-                        AnimatedVisibility(
+                        // Fully qualified: inside this Row the RowScope
+                        // extension would otherwise shadow the call.
+                        androidx.compose.animation.AnimatedVisibility(
                             visible = uiState.qrCodeImage != null,
                             enter = scaleIn(
                                 initialScale = 0.7f,
