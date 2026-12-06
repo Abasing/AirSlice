@@ -2976,11 +2976,13 @@ private fun VideoPlayerDialog(
         ExoPlayer.Builder(context)
             // NextPlayer engine: platform renderers first, bundled FFmpeg
             // software decoders as fallback, and the shared DecoderManager for
-            // runtime HW/SW/FFmpeg switching.
+            // runtime HW/SW/FFmpeg switching. setDecoderManager must come
+            // first — setExtensionRendererMode returns the base
+            // DefaultRenderersFactory type and breaks the chain.
             .setRenderersFactory(
                 NextRenderersFactory(context)
-                    .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
                     .setDecoderManager(decoderManager)
+                    .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             )
             .setMediaSourceFactory(mediaSourceFactory)
             .setTrackSelector(DefaultTrackSelector(context))
