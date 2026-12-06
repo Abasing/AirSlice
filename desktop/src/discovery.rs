@@ -199,7 +199,9 @@ impl DiscoveryHandle {
 
     /// Starts announcing this PC as an AirSlice host (public mode).
     /// Pass `None` to stop broadcasting (private mode = zero packets).
-    pub fn set_host_announce(&self, name: &str, port: Option<u16>) {
+    /// `requires_pin` rides in the announce so phone guests can show the
+    /// lock icon on protected hosts before they ever connect.
+    pub fn set_host_announce(&self, name: &str, port: Option<u16>, requires_pin: bool) {
         let payload = port.map(|port| {
             let host_name = if name.is_empty() {
                 std::env::var("COMPUTERNAME").unwrap_or_else(|_| "This PC".to_string())
@@ -212,6 +214,7 @@ impl DiscoveryHandle {
                 "name": host_name,
                 "port": port,
                 "platform": "windows",
+                "pin": requires_pin,
             })
             .to_string()
         });

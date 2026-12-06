@@ -244,6 +244,23 @@ class LocalServerEngine @Inject constructor(
             val userAgent = headersMap["user-agent"] ?: "Web Browser"
             val contentLength = headersMap["content-length"]?.toLongOrNull() ?: 0L
 
+            // Method whitelist: the API is read-heavy (GET/HEAD) with exactly two
+            // POST endpoints (login, upload). Everything else — PUT, DELETE,
+            // TRACE, CONNECT, OPTIONS — has no business on this server.
+            when {
+                method.equals("GET", ignoreCase = true) ||
+                    method.equals("HEAD", ignoreCase = true) ||
+                    method.equals("POST", ignoreCase = true) -> Unit
+                else -> {
+                    sendJsonResponse(
+                        outputStream,
+                        "{\"success\":false,\"error\":\"Method not allowed\"}",
+                        405, "Method Not Allowed", acceptEncoding
+                    )
+                    return
+                }
+            }
+
             val rawPath = fullUrl.substringBefore("?")
             val queryString = fullUrl.substringAfter("?", "")
             val queryParamsList = parseQueryParamsList(queryString)
@@ -359,19 +376,52 @@ class LocalServerEngine @Inject constructor(
 
                 "/api/login" -> {
                     if (method.equals("POST", ignoreCase = true)) {
-                        val bodyBytes = readExactBytes(inputStream, contentLength.toInt())
+                        // Login bodies carry a pairing code (form field or JSON) and
+                        // nothing else — a bigger Content-Length is hostile, so the
+                        // read is capped instead of allocating attacker-sized buffers.
+                        val loginBodyBytes = contentLength.coerceIn(0L, MAX_LOGIN_BODY_BYTES).toInt()
+                        val bodyBytes = readExactBytes(inputStream, loginBodyBytes)
                         val bodyText = String(bodyBytes, Charsets.UTF_8)
                         val bodyParams = parseQueryParams(bodyText)
                         val inputPin = bodyParams["pin"] ?: extractJsonField(bodyText, "pin")
 
-                        if (!securityManager.requirePinAuth || (inputPin != null && securityManager.validatePin(inputPin))) {
-                            connectedSessionManager.registerSession(securityManager.sessionToken, clientIp, userAgent)
-                            val jsonSuccess = "{\"success\":true,\"message\":\"Pairing successful\"}"
-                            sendJsonResponseWithCookie(outputStream, jsonSuccess, securityManager.sessionToken, acceptEncoding)
-                        } else {
-                            val jsonFail = "{\"success\":false,\"error\":\"Invalid 4-digit PIN code\"}"
-                            sendJsonResponse(outputStream, jsonFail, 401, "Unauthorized", acceptEncoding)
+                        // Loopback = this phone's own guest preview. The host trusts
+                        // itself, so joining our own share never asks for the PIN.
+                        val isLoopback = clientIp == "127.0.0.1" || clientIp == "::1"
+
+                        // Brute-force guard: a 4-digit PIN falls in seconds without it.
+                        if (!isLoopback && loginRateLimiter.isBlocked(clientIp)) {
+                            sendJsonResponse(
+                                outputStream,
+                                "{\"success\":false,\"error\":\"Too many attempts — wait a minute and try again\"}",
+                                429, "Too Many Requests", acceptEncoding
+                            )
+                            return
                         }
+
+                        val pinOk = isLoopback || !securityManager.requirePinAuth ||
+                                (inputPin != null && securityManager.validatePin(inputPin))
+                        if (!pinOk) {
+                            loginRateLimiter.recordFailure(clientIp)
+                            val jsonFail = "{\"success\":false,\"error\":\"Invalid pairing code\"}"
+                            sendJsonResponse(outputStream, jsonFail, 401, "Unauthorized", acceptEncoding)
+                            return
+                        }
+
+                        // One-tap sign-in: after the PIN phase the host approves the
+                        // device itself (foreground dialog, or a notification when the
+                        // app is backgrounded). Trusted devices skip the prompt.
+                        if (!isLoopback && connectionApprovalRequiredFor(clientIp)) {
+                            val req = connectionApprovalManager.createApprovalRequest(clientIp, userAgent)
+                            val jsonPending = "{\"success\":false,\"pending\":true,\"requestId\":\"${req.requestId}\",\"error\":\"Waiting for the host to approve this connection\"}"
+                            sendJsonResponse(outputStream, jsonPending, 202, "Accepted", acceptEncoding)
+                            return
+                        }
+
+                        loginRateLimiter.clear(clientIp)
+                        connectedSessionManager.registerSession(securityManager.sessionToken, clientIp, userAgent)
+                        val jsonSuccess = "{\"success\":true,\"message\":\"Pairing successful\"}"
+                        sendJsonResponseWithCookie(outputStream, jsonSuccess, securityManager.sessionToken, acceptEncoding)
                     }
                     return
                 }
@@ -387,7 +437,12 @@ class LocalServerEngine @Inject constructor(
             val extractedToken = securityManager.extractSessionTokenFromCookie(cookieHeader ?: "")
             val isPinRequired = securityManager.requirePinAuth
 
-            val isAuthenticated = !isPinRequired || extractedToken != null &&
+            // Loopback traffic (this phone's own guest preview) is always trusted:
+            // only the device itself can address 127.0.0.1, so joining our own
+            // share must never demand the pairing code.
+            val isLoopbackClient = clientIp == "127.0.0.1" || clientIp == "::1"
+
+            val isAuthenticated = isLoopbackClient || !isPinRequired || extractedToken != null &&
                     securityManager.isCookieAuthenticated(cookieHeader) &&
                     connectedSessionManager.isSessionValid(extractedToken, clientIp)
 
@@ -826,8 +881,7 @@ class LocalServerEngine @Inject constructor(
         sb.append("Cache-Control: no-cache, no-store, must-revalidate, max-age=0\r\n")
         sb.append("Pragma: no-cache\r\n")
         sb.append("Expires: 0\r\n")
-        sb.append("Access-Control-Allow-Origin: *\r\n")
-        sb.append("X-Accel-Buffering: no\r\n")
+                sb.append("X-Accel-Buffering: no\r\n")
         sb.append("Connection: close\r\n\r\n")
         outputStream.write(sb.toString().toByteArray(Charsets.UTF_8))
         outputStream.flush()
@@ -1304,10 +1358,9 @@ class LocalServerEngine @Inject constructor(
             sb.append("Content-Encoding: gzip\r\n")
             sb.append("Content-Length: ").append(compressedBytes.size).append("\r\n")
             if (cookieToken != null) {
-                sb.append("Set-Cookie: ").append(SecurityManager.COOKIE_NAME).append("=").append(cookieToken).append("; Path=/; SameSite=Lax\r\n")
+                sb.append("Set-Cookie: ").append(SecurityManager.COOKIE_NAME).append("=").append(cookieToken).append("; Path=/; SameSite=Lax; HttpOnly\r\n")
             }
-            sb.append("Access-Control-Allow-Origin: *\r\n")
-            sb.append("Cache-Control: ").append(cacheControl).append("\r\n")
+                        sb.append("Cache-Control: ").append(cacheControl).append("\r\n")
             sb.append("Pragma: no-cache\r\n")
             sb.append("Expires: 0\r\n")
             sb.append("Connection: close\r\n\r\n")
@@ -1344,7 +1397,7 @@ class LocalServerEngine @Inject constructor(
         val sb = StringBuilder()
         sb.append("HTTP/1.1 302 Found\r\n")
         sb.append("Location: ").append(redirectUrl).append("\r\n")
-        sb.append("Set-Cookie: ").append(SecurityManager.COOKIE_NAME).append("=").append(sessionToken).append("; Path=/; SameSite=Lax\r\n")
+        sb.append("Set-Cookie: ").append(SecurityManager.COOKIE_NAME).append("=").append(sessionToken).append("; Path=/; SameSite=Lax; HttpOnly\r\n")
         sb.append("Content-Length: 0\r\n")
         sb.append("Connection: close\r\n\r\n")
 
@@ -1365,10 +1418,9 @@ class LocalServerEngine @Inject constructor(
             val sb = StringBuilder()
             sb.append("HTTP/1.1 200 OK\r\n")
             sb.append("Content-Type: application/json; charset=UTF-8\r\n")
-            sb.append("Set-Cookie: ").append(SecurityManager.COOKIE_NAME).append("=").append(sessionToken).append("; Path=/; SameSite=Lax\r\n")
+            sb.append("Set-Cookie: ").append(SecurityManager.COOKIE_NAME).append("=").append(sessionToken).append("; Path=/; SameSite=Lax; HttpOnly\r\n")
             sb.append("Content-Length: ").append(bytes.size).append("\r\n")
-            sb.append("Access-Control-Allow-Origin: *\r\n")
-            sb.append("Cache-Control: no-cache, no-store, must-revalidate, max-age=0\r\n")
+                        sb.append("Cache-Control: no-cache, no-store, must-revalidate, max-age=0\r\n")
             sb.append("Pragma: no-cache\r\n")
             sb.append("Expires: 0\r\n")
             sb.append("Connection: close\r\n\r\n")
@@ -1394,8 +1446,7 @@ class LocalServerEngine @Inject constructor(
             sb.append("HTTP/1.1 ").append(statusCode).append(" ").append(statusText).append("\r\n")
             sb.append("Content-Type: application/json; charset=UTF-8\r\n")
             sb.append("Content-Length: ").append(bytes.size).append("\r\n")
-            sb.append("Access-Control-Allow-Origin: *\r\n")
-            sb.append("Cache-Control: no-cache, no-store, must-revalidate, max-age=0\r\n")
+                        sb.append("Cache-Control: no-cache, no-store, must-revalidate, max-age=0\r\n")
             sb.append("Pragma: no-cache\r\n")
             sb.append("Expires: 0\r\n")
             sb.append("Connection: close\r\n\r\n")
@@ -1622,8 +1673,67 @@ class LocalServerEngine @Inject constructor(
         }
     }
 
+    /**
+     * One-tap sign-in gate: when the host requires connection approval, every
+     * newly authenticated guest waits for an explicit host tap — unless the
+     * device was trusted once, which permanently skips the prompt.
+     */
+    private suspend fun connectionApprovalRequiredFor(clientIp: String): Boolean {
+        val required = runCatching {
+            settingsRepository.getConnectionApprovalRequired().first()
+        }.getOrDefault(false)
+        if (!required) return false
+        val normalizedIp = clientIp.trim().removePrefix("::ffff:")
+        val trusted = runCatching {
+            settingsRepository.getTrustedApprovalIps().first()
+        }.getOrDefault(emptySet())
+        return normalizedIp !in trusted
+    }
+
+    /**
+     * Sliding-window per-IP guard against pairing-code brute forcing: eight
+     * wrong codes inside a minute lock the login endpoint for that address
+     * until the window drains. Failures vanish automatically, so a genuine
+     * guest mistyping a few times is never locked out for long.
+     */
+    private class LoginRateLimiter {
+        private val failures = ConcurrentHashMap<String, MutableList<Long>>()
+
+        fun recordFailure(ip: String) {
+            val now = System.currentTimeMillis()
+            val list = failures.getOrPut(ip) { mutableListOf() }
+            synchronized(list) {
+                list += now
+                list.removeAll { it < now - WINDOW_MS }
+            }
+        }
+
+        fun isBlocked(ip: String): Boolean {
+            val now = System.currentTimeMillis()
+            val list = failures[ip] ?: return false
+            return synchronized(list) {
+                list.removeAll { it < now - WINDOW_MS }
+                list.size >= MAX_FAILURES
+            }
+        }
+
+        fun clear(ip: String) {
+            failures.remove(ip)
+        }
+
+        private companion object {
+            const val WINDOW_MS = 60_000L
+            const val MAX_FAILURES = 8
+        }
+    }
+
+    private val loginRateLimiter = LoginRateLimiter()
+
     companion object {
         private const val MAX_REQUEST_HEADERS = 100
         private const val MAX_HEADER_LINE_BYTES = 8 * 1024
+
+        /** /api/login bodies carry a pairing code — anything larger is hostile. */
+        private const val MAX_LOGIN_BODY_BYTES = 8 * 1024L
     }
 }

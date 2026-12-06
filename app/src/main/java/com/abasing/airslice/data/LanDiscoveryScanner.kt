@@ -51,7 +51,10 @@ class LanDiscoveryScanner(private val context: Context) {
         val name: String,
         val host: String,
         val port: Int,
-        val lastSeenMillis: Long
+        val lastSeenMillis: Long,
+        /** The announce carries the host's PIN requirement so the guest list can
+         *  show a lock icon before connecting. Legacy announcers report false. */
+        val requiresPin: Boolean = false
     )
 
     companion object {
@@ -279,7 +282,8 @@ class LanDiscoveryScanner(private val context: Context) {
                     name = name,
                     host = senderAddress,
                     port = port,
-                    lastSeenMillis = System.currentTimeMillis()
+                    lastSeenMillis = System.currentTimeMillis(),
+                    requiresPin = json.optBoolean("pin", false)
                 )
             }
             publishPeers()

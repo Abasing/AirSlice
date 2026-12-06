@@ -19,6 +19,8 @@ import com.abasing.airslice.data.QrCodeGenerator
 import com.abasing.airslice.data.ThumbnailGenerator
 import com.abasing.airslice.data.UploadApprovalManager
 import com.abasing.airslice.data.WatchResumeStore
+import com.abasing.airslice.domain.model.ActivityLogEntry
+import com.abasing.airslice.domain.model.ActivityLogKind
 import com.abasing.airslice.domain.model.ConnectedClient
 import com.abasing.airslice.domain.model.NetworkState
 import com.abasing.airslice.domain.model.PendingClientRequest
@@ -36,6 +38,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -77,6 +80,12 @@ data class HomeUiState(
     val deviceFolderMap: Map<String, Set<String>> = emptyMap(),
     /** Private Stream: this phone stays out of other devices' discovery list. */
     val privateStream: Boolean = false,
+    /** One-tap sign-in: the host approves each new guest after the PIN phase. */
+    val connectionApprovalRequired: Boolean = false,
+    /** Auto-off: stop the server after N idle minutes with no guest (0 = off). */
+    val autoOffIdleMinutes: Int = 0,
+    /** Recent activity feed (newest first), rendered below Connected devices. */
+    val activityLog: List<ActivityLogEntry> = emptyList(),
     /** Most recent guest playback, powering the Home "Continue" chip. */
     val lastWatched: WatchResumeStore.Entry? = null
 )
@@ -143,6 +152,15 @@ class HomeViewModel @Inject constructor(
         }.launchIn(viewModelScope)
         settingsRepository.getPrivateStream().onEach { privateStream ->
             _uiState.value = _uiState.value.copy(privateStream = privateStream)
+        }.launchIn(viewModelScope)
+        settingsRepository.getConnectionApprovalRequired().onEach { required ->
+            _uiState.value = _uiState.value.copy(connectionApprovalRequired = required)
+        }.launchIn(viewModelScope)
+        settingsRepository.getAutoOffIdleMinutes().onEach { minutes ->
+            _uiState.value = _uiState.value.copy(autoOffIdleMinutes = minutes)
+        }.launchIn(viewModelScope)
+        sessionRepository.activityLog.onEach { log ->
+            _uiState.value = _uiState.value.copy(activityLog = log)
         }.launchIn(viewModelScope)
         deviceFolderAccessManager.deviceFolders.onEach { map ->
             _uiState.value = _uiState.value.copy(deviceFolderMap = map)
@@ -326,6 +344,35 @@ class HomeViewModel @Inject constructor(
 
     fun denyConnectionRequest(requestId: String) {
         sessionRepository.denyConnectionRequest(requestId)
+    }
+
+    /** Approve AND trust: this device never sees the one-tap prompt again. */
+    fun trustConnectionDevice(requestId: String, clientIp: String) {
+        sessionRepository.approveConnectionRequest(requestId)
+        viewModelScope.launch {
+            val normalized = clientIp.trim().removePrefix("::ffff:")
+            val current = settingsRepository.getTrustedApprovalIps().first()
+            settingsRepository.setTrustedApprovalIps(current + normalized)
+        }
+    }
+
+    /** Master switch for the one-tap connection approval. */
+    fun setConnectionApprovalRequired(required: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setConnectionApprovalRequired(required)
+        }
+    }
+
+    /** Auto-off window in idle minutes; 0 disables the auto stop. */
+    fun setAutoOffIdleMinutes(minutes: Int) {
+        viewModelScope.launch {
+            settingsRepository.setAutoOffIdleMinutes(minutes)
+        }
+    }
+
+    /** Wipes the Recent Activity feed under the Connected devices card. */
+    fun clearActivityLog() {
+        sessionRepository.clearActivityLog()
     }
 
     /** Host approves one incoming guest file — the guest's browser may transmit. */

@@ -35,6 +35,13 @@ class SettingsRepositoryImpl @Inject constructor(
         prefs.getStringSet(KEY_ALLOWED_SENDER_IPS, null)?.toSet() ?: emptySet()
     )
     private val _privateStream = MutableStateFlow(prefs.getBoolean(KEY_PRIVATE_STREAM, false))
+    private val _connectionApprovalRequired = MutableStateFlow(
+        prefs.getBoolean(KEY_CONNECTION_APPROVAL, false)
+    )
+    private val _trustedApprovalIps = MutableStateFlow(
+        prefs.getStringSet(KEY_TRUSTED_APPROVAL_IPS, null)?.toSet() ?: emptySet()
+    )
+    private val _autoOffIdleMinutes = MutableStateFlow(prefs.getInt(KEY_AUTO_OFF_IDLE_MINUTES, 0))
 
     override fun getAppTheme(): Flow<AppTheme> = _appTheme.asStateFlow()
 
@@ -101,6 +108,27 @@ class SettingsRepositoryImpl @Inject constructor(
 
     override fun getPrivateStream(): Flow<Boolean> = _privateStream.asStateFlow()
 
+    override fun getConnectionApprovalRequired(): Flow<Boolean> = _connectionApprovalRequired.asStateFlow()
+
+    override suspend fun setConnectionApprovalRequired(required: Boolean) {
+        prefs.edit { putBoolean(KEY_CONNECTION_APPROVAL, required) }
+        _connectionApprovalRequired.value = required
+    }
+
+    override fun getTrustedApprovalIps(): Flow<Set<String>> = _trustedApprovalIps.asStateFlow()
+
+    override suspend fun setTrustedApprovalIps(ips: Set<String>) {
+        prefs.edit { putStringSet(KEY_TRUSTED_APPROVAL_IPS, ips) }
+        _trustedApprovalIps.value = ips
+    }
+
+    override fun getAutoOffIdleMinutes(): Flow<Int> = _autoOffIdleMinutes.asStateFlow()
+
+    override suspend fun setAutoOffIdleMinutes(minutes: Int) {
+        prefs.edit { putInt(KEY_AUTO_OFF_IDLE_MINUTES, minutes) }
+        _autoOffIdleMinutes.value = minutes
+    }
+
     override suspend fun setPrivateStream(privateStream: Boolean) {
         prefs.edit { putBoolean(KEY_PRIVATE_STREAM, privateStream) }
         _privateStream.value = privateStream
@@ -136,5 +164,8 @@ class SettingsRepositoryImpl @Inject constructor(
         private const val KEY_ACCEPT_INCOMING_FILES = "key_accept_incoming_files"
         private const val KEY_ALLOWED_SENDER_IPS = "key_allowed_sender_ips"
         private const val KEY_PRIVATE_STREAM = "key_private_stream"
+        private const val KEY_CONNECTION_APPROVAL = "key_connection_approval"
+        private const val KEY_TRUSTED_APPROVAL_IPS = "key_trusted_approval_ips"
+        private const val KEY_AUTO_OFF_IDLE_MINUTES = "key_auto_off_idle_minutes"
     }
 }

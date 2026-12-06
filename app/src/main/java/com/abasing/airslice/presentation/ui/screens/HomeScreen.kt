@@ -67,6 +67,8 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.SyncProblem
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -95,6 +97,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import com.abasing.airslice.domain.model.ActivityLogEntry
+import com.abasing.airslice.domain.model.ActivityLogKind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -169,7 +173,6 @@ fun HomeScreen(
     val context = LocalContext.current
     var showInspectorSheet by remember { mutableStateOf(false) }
     var showFoldersSheet by remember { mutableStateOf(false) }
-    var showLogSheet by remember { mutableStateOf(false) }
     var showQrDialog by remember { mutableStateOf(false) }
     var folderAccessDevice by remember { mutableStateOf<ConnectedClient?>(null) }
 
@@ -336,7 +339,25 @@ fun HomeScreen(
                     }
                 }
             },
-            dismissButton = {}
+            dismissButton = {
+                // "Ignore from this device": approve once and permanently skip
+                // the prompt for this guest, so familiar devices never nag again.
+                TextButton(
+                    onClick = {
+                        viewModel.trustConnectionDevice(
+                            pendingReq.requestId,
+                            pendingReq.clientIp
+                        )
+                    }
+                ) {
+                    Text(
+                        text = stringResource(id = R.string.trust_this_device),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AppColors.TextSecondary
+                    )
+                }
+            }
         )
     }
 
@@ -430,13 +451,8 @@ fun HomeScreen(
         )
     }
 
-    // Session activity log sheet (the dock's list button)
-    if (showLogSheet) {
-        ActivityLogSheet(
-            clients = uiState.connectedClients,
-            onDismiss = { showLogSheet = false }
-        )
-    }
+    // Session activity log sheet removed: Recent Activity now lives inline
+    // below the Connected devices card.
 
     // Tap-to-enlarge QR sheet
     if (showQrDialog) {
@@ -470,7 +486,8 @@ fun HomeScreen(
                 .padding(horizontal = 16.dp)
         ) {
 
-            // Top app bar: logo tile + name + unified server status pill
+            // Top app bar: logo tile + name. The server power control lives in
+            // the bottom dock now, so the header stays clean.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -504,11 +521,20 @@ fun HomeScreen(
                     )
                 }
 
-                StatusTogglePill(
-                    isServerRunning = isServerRunning,
-                    isReconnecting = uiState.serverStatus == ServerStatus.RECONNECTING,
-                    uptime = uiState.formattedUptime.toAsciiDigits(),
-                    onClick = { onToggleServer() }
+                Text(
+                    text = when {
+                        uiState.serverStatus == ServerStatus.RECONNECTING ->
+                            stringResource(id = R.string.reconnecting_status)
+                        isServerRunning ->
+                            stringResource(id = R.string.live_status_format, uiState.formattedUptime.toAsciiDigits())
+                        else ->
+                            stringResource(id = R.string.server_status_stopped)
+                    },
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = AppColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
@@ -567,12 +593,9 @@ fun HomeScreen(
                     onShareUrl = { shareUrl(it) },
                     onCopyPin = { copyToClipboard(it, pairingPinLabel) },
                     onRegeneratePin = {
+                        // No toast: the refreshed PIN chip itself is the feedback,
+                        // and the old toast could carry a stale/wrong number.
                         viewModel.regeneratePin()
-                        Toast.makeText(
-                            context,
-                            String.format(pinRegeneratedFormat, uiState.pinCode),
-                            Toast.LENGTH_SHORT
-                        ).show()
                     },
                     onSetPrivate = { viewModel.setPrivateStream(it) }
                 )
@@ -590,70 +613,27 @@ fun HomeScreen(
                     onToggleSendPermission = { viewModel.toggleDeviceSendPermission(it) },
                     onRevokeSession = { viewModel.revokeClientSession(it) }
                 )
+
+                // Recent activity feed with a Clear action (hidden when empty)
+                RecentActivitySection(
+                    activityLog = uiState.activityLog,
+                    onClear = { viewModel.clearActivityLog() }
+                )
             }
         }
 
-        // Floating glass utility dock: interface pill + logs + settings
+        // Floating glass utility dock: server power + interface pill + settings
         FloatingDock(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 18.dp),
             mode = uiState.networkState.connectionMode,
+            isServerRunning = isServerRunning,
+            isReconnecting = uiState.serverStatus == ServerStatus.RECONNECTING,
+            onToggleServer = { onToggleServer() },
             onOpenInspector = { showInspectorSheet = true },
-            onOpenLogs = { showLogSheet = true },
             onOpenSettings = onOpenSettings
         )
-    }
-}
-
-/** Header status pill: Live • uptime (green) / Reconnecting / Stopped (red). */
-@Composable
-private fun StatusTogglePill(
-    isServerRunning: Boolean,
-    isReconnecting: Boolean,
-    uptime: String,
-    onClick: () -> Unit
-) {
-    val (label, tint, strong) = when {
-        isReconnecting -> Triple(
-            stringResource(id = R.string.reconnecting_status),
-            AppColors.IosAmber,
-            false
-        )
-        isServerRunning -> Triple(
-            stringResource(id = R.string.live_status_format, uptime),
-            AppColors.IosGreen,
-            true
-        )
-        else -> Triple(
-            stringResource(id = R.string.stop_server),
-            AppColors.IosRed,
-            false
-        )
-    }
-
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = tint.copy(alpha = 0.14f),
-        border = BorderStroke(0.5.dp, tint.copy(alpha = 0.3f)),
-        onClick = onClick,
-        modifier = Modifier.widthIn(max = 190.dp)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
-        ) {
-            PulsingStatusDot(color = tint, pulse = isServerRunning)
-            Text(
-                text = label,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = tint,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
     }
 }
 
@@ -1324,137 +1304,156 @@ private fun DeviceRow(
         )
     }
 
-    Row(
+    // Compact deterministic card: header (icon + name + IP + Disconnect),
+    // status strip (Online + Folders + Send pills), then the live activity.
+    // Nothing here shares a weighted Row with the pills, so a long device
+    // name can never squeeze the chip row into wrapping and blowing the
+    // card height up (the 1.3.9 layout bug).
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = AppColors.Surface2
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(
-                imageVector = Icons.Filled.Computer,
-                contentDescription = null,
-                modifier = Modifier
-                    .padding(9.dp)
-                    .size(16.dp),
-                tint = AppColors.AccentText
-            )
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = AppColors.Surface2
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Computer,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .padding(9.dp)
+                        .size(16.dp),
+                    tint = AppColors.AccentText
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = client.deviceAndBrowser,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AppColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = client.ipAddress.toAsciiDigits(),
+                    fontSize = 11.5.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = AppColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = AppColors.IosRed.copy(alpha = 0.14f),
+                onClick = onRevoke
+            ) {
+                Text(
+                    text = stringResource(id = R.string.disconnect),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AppColors.IosRed,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                )
+            }
         }
 
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
-                text = client.deviceAndBrowser,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = AppColors.TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = client.ipAddress.toAsciiDigits(),
-                fontSize = 11.5.sp,
-                fontFamily = FontFamily.Monospace,
-                color = AppColors.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
+                PulsingStatusDot(color = AppColors.IosGreen, pulse = false)
                 Text(
                     text = stringResource(id = R.string.online),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                     color = AppColors.IosGreen
                 )
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = AppColors.IosBlue.copy(alpha = 0.15f),
-                    onClick = onOpenFolders
+            }
+
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = AppColors.IosBlue.copy(alpha = 0.15f),
+                onClick = onOpenFolders
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Folder,
-                            contentDescription = null,
-                            modifier = Modifier.size(12.dp),
-                            tint = AppColors.AccentText
-                        )
-                        Text(
-                            text = stringResource(id = R.string.folders_pill_format, folderSummary),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = AppColors.AccentText,
-                            maxLines = 1
-                        )
-                    }
-                }
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = AppColors.Surface2,
-                    onClick = onToggleSend
-                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Folder,
+                        contentDescription = null,
+                        modifier = Modifier.size(12.dp),
+                        tint = AppColors.AccentText
+                    )
                     Text(
-                        text = stringResource(
-                            id = if (maySendFiles) R.string.send_files_allowed else R.string.send_files_view_only
-                        ),
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = AppColors.TextSecondary,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        text = stringResource(id = R.string.folders_pill_format, folderSummary),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AppColors.AccentText,
+                        maxLines = 1
                     )
                 }
             }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = AppColors.Surface2,
+                onClick = onToggleSend
             ) {
                 Text(
-                    text = activityText,
-                    fontSize = 11.sp,
+                    text = stringResource(
+                        id = if (maySendFiles) R.string.send_files_allowed else R.string.send_files_view_only
+                    ),
+                    fontSize = 10.5.sp,
                     fontWeight = FontWeight.Medium,
-                    color = activityColor,
+                    color = AppColors.TextSecondary,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                 )
             }
         }
 
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = AppColors.IosRed.copy(alpha = 0.14f),
-            onClick = onRevoke
-        ) {
-            Text(
-                text = stringResource(id = R.string.disconnect),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = AppColors.IosRed,
-                maxLines = 1,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-            )
-        }
+        Text(
+            text = activityText,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = activityColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
-/** Floating frosted dock: transport pill, activity log and settings. */
+/** Floating frosted dock: server power, transport pill and settings. */
 @Composable
 private fun FloatingDock(
     modifier: Modifier = Modifier,
     mode: ConnectionMode,
+    isServerRunning: Boolean,
+    isReconnecting: Boolean,
+    onToggleServer: () -> Unit,
     onOpenInspector: () -> Unit,
-    onOpenLogs: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     Row(
@@ -1464,6 +1463,32 @@ private fun FloatingDock(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        // Server power: start/stop lives here now (moved from the top-right pill).
+        val (powerTint, powerIcon) = when {
+            isReconnecting -> Pair(AppColors.IosAmber, Icons.Filled.SyncProblem)
+            isServerRunning -> Pair(AppColors.IosGreen, Icons.Filled.Stop)
+            else -> Pair(AppColors.TextPrimary, Icons.Filled.PlayArrow)
+        }
+        Surface(
+            shape = CircleShape,
+            color = Surface2.copy(alpha = 0.88f),
+            border = BorderStroke(0.5.dp, AppColors.HairlineStrong),
+            shadowElevation = 16.dp,
+            onClick = onToggleServer,
+            modifier = Modifier.size(48.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = powerIcon,
+                    contentDescription = stringResource(
+                        id = if (isServerRunning) R.string.stop_server else R.string.start_server
+                    ),
+                    modifier = Modifier.size(20.dp),
+                    tint = powerTint
+                )
+            }
+        }
+
         Surface(
             shape = RoundedCornerShape(50),
             color = Surface2.copy(alpha = 0.88f),
@@ -1502,24 +1527,6 @@ private fun FloatingDock(
                     contentDescription = null,
                     modifier = Modifier.size(15.dp),
                     tint = AppColors.TextSecondary
-                )
-            }
-        }
-
-        Surface(
-            shape = CircleShape,
-            color = Surface2.copy(alpha = 0.88f),
-            border = BorderStroke(0.5.dp, AppColors.HairlineStrong),
-            shadowElevation = 16.dp,
-            onClick = onOpenLogs,
-            modifier = Modifier.size(48.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.List,
-                    contentDescription = stringResource(id = R.string.recent_activity),
-                    modifier = Modifier.size(18.dp),
-                    tint = AppColors.TextPrimary
                 )
             }
         }
@@ -1837,80 +1844,71 @@ private fun DeviceFolderAccessSheet(
     }
 }
 
-/** Recent session activity, straight from the live client tracker. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** Inline Recent Activity feed below the Connected devices card, with Clear. */
 @Composable
-private fun ActivityLogSheet(
-    clients: List<ConnectedClient>,
-    onDismiss: () -> Unit
+private fun RecentActivitySection(
+    activityLog: List<ActivityLogEntry>,
+    onClear: () -> Unit
 ) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = AppColors.Surface1,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-    ) {
-        Column(
+    if (activityLog.isEmpty()) return
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Text(
+                text = stringResource(id = R.string.recent_activity),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = AppColors.TextPrimary
+            )
+            // The Clear action only exists when there is something to clear.
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = AppColors.Surface1,
+                border = BorderStroke(0.5.dp, AppColors.Hairline),
+                onClick = onClear
             ) {
                 Text(
-                    text = stringResource(id = R.string.recent_activity),
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = AppColors.TextPrimary
-                )
-                Text(
-                    text = stringResource(id = R.string.live_session),
-                    fontSize = 12.sp,
-                    color = AppColors.TextSecondary
+                    text = stringResource(id = R.string.clear_activity),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AppColors.TextSecondary,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                 )
             }
+        }
 
-            if (clients.isEmpty()) {
-                Text(
-                    text = stringResource(id = R.string.no_devices_connected),
-                    fontSize = 13.sp,
-                    color = AppColors.TextSecondary,
-                    modifier = Modifier.padding(vertical = 12.dp)
-                )
-            } else {
-                clients.forEach { client ->
-                    val (activityType, targetFileName) = client.currentActivity
-                    val title = when (activityType) {
-                        ClientActivityType.STREAMING_VIDEO ->
-                            stringResource(id = R.string.client_activity_streaming, targetFileName ?: "")
-                        ClientActivityType.DOWNLOADING ->
-                            stringResource(id = R.string.client_activity_downloading, targetFileName ?: "")
-                        ClientActivityType.UPLOADING ->
-                            stringResource(id = R.string.client_activity_uploading, targetFileName ?: "")
-                        ClientActivityType.VIEWING_MEDIA ->
-                            stringResource(id = R.string.client_activity_viewing, targetFileName ?: "")
-                        ClientActivityType.BROWSING ->
-                            stringResource(id = R.string.client_activity_browsing, targetFileName ?: "")
-                        ClientActivityType.IDLE ->
-                            stringResource(id = R.string.client_activity_idle)
-                    }
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = AppColors.Surface1,
+            border = BorderStroke(0.5.dp, AppColors.Hairline),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column {
+                activityLog.take(MAX_VISIBLE_ACTIVITY_ROWS).forEachIndexed { index, entry ->
+                    val (title, accent) = activityEntryLabel(entry)
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = AppColors.Surface2,
-                        modifier = Modifier.fillMaxWidth()
+                        color = AppColors.Surface1
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(accent)
+                            )
                             Column(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -1924,7 +1922,7 @@ private fun ActivityLogSheet(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "${client.deviceAndBrowser} (${client.ipAddress.toAsciiDigits()})",
+                                    text = "${entry.deviceAndBrowser} (${entry.clientIp.toAsciiDigits()})",
                                     fontSize = 11.5.sp,
                                     color = AppColors.TextSecondary,
                                     maxLines = 1,
@@ -1932,16 +1930,64 @@ private fun ActivityLogSheet(
                                 )
                             }
                             Text(
-                                text = formatRelativeTime(client.lastActiveMillis),
+                                text = formatRelativeTime(entry.timestampMillis),
                                 fontSize = 11.5.sp,
                                 fontFamily = FontFamily.Monospace,
                                 color = AppColors.TextSecondary
                             )
                         }
                     }
+                    if (index < minOf(activityLog.size, MAX_VISIBLE_ACTIVITY_ROWS) - 1) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp)
+                                .height(0.5.dp)
+                                .background(AppColors.HairlineStrong)
+                        )
+                    }
                 }
             }
         }
+    }
+}
+
+private const val MAX_VISIBLE_ACTIVITY_ROWS = 6
+
+/** Localized title + accent color for one activity feed row. */
+@Composable
+private fun activityEntryLabel(entry: ActivityLogEntry): Pair<String, Color> {
+    val name = entry.targetFileName ?: ""
+    return when (entry.kind) {
+        ActivityLogKind.CONNECTED ->
+            Pair(stringResource(id = R.string.activity_connected), AppColors.IosGreen)
+        ActivityLogKind.DISCONNECTED ->
+            Pair(stringResource(id = R.string.activity_disconnected), AppColors.TextTertiary)
+        ActivityLogKind.STREAMING_VIDEO ->
+            Pair(
+                stringResource(id = R.string.client_activity_streaming, name),
+                AppColors.IosGreen
+            )
+        ActivityLogKind.DOWNLOADING ->
+            Pair(
+                stringResource(id = R.string.client_activity_downloading, name),
+                AppColors.AccentText
+            )
+        ActivityLogKind.UPLOADING ->
+            Pair(
+                stringResource(id = R.string.client_activity_uploading, name),
+                AppColors.IosAmber
+            )
+        ActivityLogKind.VIEWING_MEDIA ->
+            Pair(
+                stringResource(id = R.string.client_activity_viewing, name),
+                AppColors.AccentText
+            )
+        ActivityLogKind.BROWSING ->
+            Pair(
+                stringResource(id = R.string.client_activity_browsing, name),
+                AppColors.TextSecondary
+            )
     }
 }
 

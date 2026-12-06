@@ -11,7 +11,7 @@ plugins {
 // AirSlice releases follow SemVer (MAJOR.MINOR.PATCH). Development builds cut
 // by CI pass -PappVersionName=1.3.9-dev.N so every development APK carries its
 // exact version label; the checked-in default stays the next release version.
-val airSliceVersionName = project.findProperty("appVersionName") as String? ?: "1.3.9"
+val airSliceVersionName = project.findProperty("appVersionName") as String? ?: "1.3.10"
 
 android {
     namespace = "com.abasing.airslice"
@@ -21,7 +21,7 @@ android {
         applicationId = "com.abasing.airslice"
         minSdk = 26
         targetSdk = 37
-        versionCode = 13
+        versionCode = 14
         versionName = airSliceVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -153,6 +153,10 @@ dependencies {
     implementation(libs.androidx.hilt.lifecycle.viewmodel.compose)
 
     implementation(libs.zxing.core)
+    implementation(libs.androidx.camera.core)
+    implementation(libs.androidx.camera.camera2)
+    implementation(libs.androidx.camera.lifecycle)
+    implementation(libs.androidx.camera.view)
 
     // Media3 playback engine for Guest Mode (hardware HEVC/AV1 decode, no software fallback)
     implementation(libs.androidx.media3.exoplayer)

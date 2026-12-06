@@ -687,7 +687,7 @@ impl AirSliceApp {
         if let Some(engine) = self.host.take() {
             engine.stop();
         }
-        self.discovery.set_host_announce("", None);
+        self.discovery.set_host_announce("", None, false);
         self.settings.save();
         self.set_status("Hosting stopped — nothing is shared from this PC");
     }
@@ -696,9 +696,11 @@ impl AirSliceApp {
     fn sync_announce(&mut self) {
         if let (true, Some(engine)) = (self.settings.host_public, self.host.as_ref()) {
             let port = engine.port();
-            self.discovery.set_host_announce("", Some(port));
+            // host_public == false means the PC demands its share key, so the
+            // announce carries pin:true and phone guests show the lock icon.
+            self.discovery.set_host_announce("", Some(port), !self.settings.host_public);
         } else {
-            self.discovery.set_host_announce("", None);
+            self.discovery.set_host_announce("", None, false);
         }
     }
 

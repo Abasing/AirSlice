@@ -23,6 +23,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.HowToReg
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -84,7 +86,19 @@ fun SettingsScreen(
     var showThemeDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showPortDialog by remember { mutableStateOf(false) }
+    var showAutoOffDialog by remember { mutableStateOf(false) }
     var expandedSharedFolders by remember { mutableStateOf(false) }
+
+    if (showAutoOffDialog) {
+        AutoOffSelectionDialog(
+            currentMinutes = uiState.autoOffIdleMinutes,
+            onSelectMinutes = { minutes ->
+                viewModel.setAutoOffIdleMinutes(minutes)
+                showAutoOffDialog = false
+            },
+            onDismiss = { showAutoOffDialog = false }
+        )
+    }
 
     if (showThemeDialog) {
         ThemeSelectionDialog(
@@ -306,6 +320,107 @@ fun SettingsScreen(
                             Switch(
                                 checked = uiState.requirePinAuth,
                                 onCheckedChange = { viewModel.setRequirePinAuth(it) }
+                            )
+                        }
+                    )
+                }
+
+                // One-tap sign-in: the host explicitly approves every new guest
+                // after the PIN phase (foreground dialog, background notification);
+                // devices trusted once skip the prompt forever.
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    ListItem(
+                        headlineContent = {
+                            Text(
+                                text = stringResource(id = R.string.connection_approval_title),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp
+                            )
+                        },
+                        supportingContent = {
+                            Text(
+                                text = stringResource(id = R.string.connection_approval_desc),
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        leadingContent = {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.HowToReg,
+                                    contentDescription = "Approval",
+                                    modifier = Modifier.size(20.dp),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        },
+                        trailingContent = {
+                            Switch(
+                                checked = uiState.connectionApprovalRequired,
+                                onCheckedChange = { viewModel.setConnectionApprovalRequired(it) }
+                            )
+                        }
+                    )
+                }
+
+                // Auto-off: politely stop the server when nobody is using it.
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { showAutoOffDialog = true }
+                ) {
+                    ListItem(
+                        headlineContent = {
+                            Text(
+                                text = stringResource(id = R.string.auto_off_title),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp
+                            )
+                        },
+                        supportingContent = {
+                            Text(
+                                text = stringResource(id = R.string.auto_off_desc),
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        leadingContent = {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Timer,
+                                    contentDescription = "Auto off",
+                                    modifier = Modifier.size(20.dp),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        },
+                        trailingContent = {
+                            Text(
+                                text = formatAutoOffMinutes(uiState.autoOffIdleMinutes),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
                     )
@@ -913,6 +1028,72 @@ private fun LanguageSelectionDialog(
             }
         }
     )
+}
+
+@Composable
+private fun AutoOffSelectionDialog(
+    currentMinutes: Int,
+    onSelectMinutes: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val options = listOf(0, 5, 10, 30)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = stringResource(id = R.string.auto_off_dialog_title),
+                fontWeight = FontWeight.Bold,
+                fontSize = 20.sp
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                options.forEach { minutes ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectable(
+                                selected = minutes == currentMinutes,
+                                onClick = { onSelectMinutes(minutes) }
+                            ),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = minutes == currentMinutes,
+                            onClick = null
+                        )
+                        Text(
+                            text = formatAutoOffMinutes(minutes),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = if (minutes == currentMinutes) FontWeight.Bold else FontWeight.Normal
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(id = R.string.cancel))
+            }
+        }
+    )
+}
+
+/** "Off" for 0, otherwise "5 min" / "10 min" / "30 min". */
+@Composable
+private fun formatAutoOffMinutes(minutes: Int): String {
+    return if (minutes <= 0) {
+        stringResource(id = R.string.auto_off_disabled)
+    } else {
+        stringResource(id = R.string.auto_off_minutes_format, minutes.toString())
+    }
 }
 
 @Composable

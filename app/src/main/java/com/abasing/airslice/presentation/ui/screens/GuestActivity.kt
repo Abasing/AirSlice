@@ -2,12 +2,16 @@
 
 package com.abasing.airslice.presentation.ui.screens
 
+import android.Manifest
 import android.app.Activity
 import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.Intent
 import android.content.res.Configuration
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -18,11 +22,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,6 +56,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Backspace
+import androidx.compose.material.icons.filled.Brightness6
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
@@ -100,9 +110,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
@@ -117,6 +129,7 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
@@ -147,6 +160,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * Guest Mode host screen: browse and stream media from another AirSlice device
@@ -215,6 +229,25 @@ private fun speedLabel(speed: Float): String = when (speed) {
     1.25f -> "1.25×"
     1.5f -> "1.5×"
     else -> "1.0×"
+}
+
+/**
+ * Parses a scanned QR payload: "http://ip:port?token=..." (host QR) or a bare
+ * "ip:port". Returns (hostAddress, token-or-null); null when unrecognizable.
+ */
+internal fun parseScannedHostUrl(payload: String): Pair<String, String?>? {
+    val trimmed = payload.trim()
+    if (trimmed.isEmpty()) return null
+    val withoutScheme = trimmed.substringAfter("://", trimmed)
+    val hostPart = withoutScheme.substringBefore("?").trimEnd('/').trim()
+    if (hostPart.isEmpty() || hostPart.contains('/')) return null
+    val token = withoutScheme
+        .substringAfter("?", "")
+        .split('&')
+        .firstOrNull { it.startsWith("token=") }
+        ?.substringAfter("token=")
+        ?.takeIf { it.isNotBlank() }
+    return Pair(hostPart, token)
 }
 
 private fun subtitleMimeType(extension: String): String = when (extension) {
@@ -320,9 +353,44 @@ private class GuestHttpClient {
 
     private fun baseUrl(): String = "http://$host"
 
-    data class ServerInfo(val deviceName: String, val requirePin: Boolean)
-    data class LoginResult(val success: Boolean, val error: String?)
+    data class ServerInfo(
+        val deviceName: String,
+        val requirePin: Boolean,
+        val approvalRequiredHint: Boolean = false
+    )
+
+    data class LoginResult(
+        val success: Boolean,
+        val error: String?,
+        /** Host demanded a one-tap approval; poll [requestId] until decided. */
+        val pendingApproval: Boolean = false,
+        val requestId: String? = null
+    )
+
+    data class ApprovalPoll(val approved: Boolean, val denied: Boolean)
+
     data class Listing(val folderName: String, val entries: List<GuestEntry>)
+
+    /**
+     * QR auto-auth: the host QR encodes `http://ip:port?token=...`. One plain
+     * GET against that URL makes the host register the session and hand back
+     * the pairing cookie — no PIN entry for anything scanned from the host.
+     */
+    fun loginWithToken(token: String): Boolean {
+        val connection = openConnection("/?token=" + URLEncoder.encode(token, "UTF-8"))
+        return try {
+            // The server answers with a Set-Cookie redirect; do NOT follow it.
+            connection.instanceFollowRedirects = false
+            val code = connection.responseCode
+            val cookie = extractSessionCookie(connection)
+            if (cookie != null) {
+                sessionCookie = cookie
+            }
+            code in 200..399
+        } finally {
+            connection.disconnect()
+        }
+    }
 
     fun fetchServerInfo(): ServerInfo {
         val connection = openConnection("/api/server-info")
@@ -335,7 +403,8 @@ private class GuestHttpClient {
             val json = JSONObject(body)
             return ServerInfo(
                 deviceName = json.optString("deviceName").ifBlank { "AirSlice host" },
-                requirePin = json.optBoolean("requirePin", false)
+                requirePin = json.optBoolean("requirePin", false),
+                approvalRequiredHint = json.optBoolean("approvalRequired", false)
             )
         } finally {
             connection.disconnect()
@@ -358,14 +427,70 @@ private class GuestHttpClient {
                 sessionCookie = extractSessionCookie(connection)
                 LoginResult(success = true, error = null)
             } else {
-                val body = readBodyQuietly(connection.errorStream)
+                // 202 (approval pending) and 2xx bodies ride inputStream; 4xx
+                // failures ride errorStream.
+                val body = if (code >= 400) {
+                    readBodyQuietly(connection.errorStream)
+                } else {
+                    readBodyQuietly(connection.inputStream)
+                }
                 val error = try {
                     JSONObject(body).optString("error")
                 } catch (_: Exception) {
                     ""
                 }
-                LoginResult(success = false, error = error.ifBlank { "HTTP $code" })
+                val requestId = try {
+                    JSONObject(body).optString("requestId").ifBlank { null }
+                } catch (_: Exception) {
+                    null
+                }
+                val pending = try {
+                    JSONObject(body).optBoolean("pending", false)
+                } catch (_: Exception) {
+                    false
+                }
+                LoginResult(
+                    success = false,
+                    error = error.ifBlank { "HTTP $code" },
+                    pendingApproval = pending || code == 202,
+                    requestId = requestId
+                )
             }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /**
+     * One-tap sign-in waiting room: polls the host until it approves or denies
+     * the connection request. An APPROVED verdict also delivers the cookie.
+     */
+    fun pollApproval(requestId: String): ApprovalPoll {
+        val connection = openConnection(
+            "/auth/check-approval?requestId=" + URLEncoder.encode(requestId, "UTF-8")
+        )
+        return try {
+            val code = connection.responseCode
+            val body = if (code == HttpURLConnection.HTTP_OK) {
+                readBodyQuietly(connection.inputStream)
+            } else {
+                readBodyQuietly(connection.errorStream)
+            }
+            val status = try {
+                JSONObject(body).optString("status")
+            } catch (_: Exception) {
+                ""
+            }
+            when (status) {
+                "APPROVED" -> {
+                    extractSessionCookie(connection)?.let { sessionCookie = it }
+                    ApprovalPoll(approved = true, denied = false)
+                }
+                "DENIED" -> ApprovalPoll(approved = false, denied = true)
+                else -> ApprovalPoll(approved = false, denied = false)
+            }
+        } catch (_: Exception) {
+            ApprovalPoll(approved = false, denied = false)
         } finally {
             connection.disconnect()
         }
@@ -550,12 +675,24 @@ private fun GuestScreen(
     var playingEntry by remember { mutableStateOf<GuestEntry?>(null) }
     var resumePositionMs by remember { mutableLongStateOf(0L) }
 
+    // Connect flow states: hosts that need a code open the PIN pad sheet,
+    // private connections open the compact hostname sheet, and a scanned QR
+    // connects token-authenticated without any prompt at all.
+    var pinPromptHost by remember { mutableStateOf<String?>(null) }
+    var sheetPin by remember { mutableStateOf("") }
+    var waitingApproval by remember { mutableStateOf(false) }
+    var approvalDenied by remember { mutableStateOf(false) }
+    var showPrivateSheet by remember { mutableStateOf(false) }
+    var showQrScanner by remember { mutableStateOf(false) }
+
     val isConnected = deviceName != null
     val currentPath = pathStack.lastOrNull()
 
     val connectFailedText = stringResource(id = R.string.guest_connect_failed)
     val pinRequiredText = stringResource(id = R.string.guest_pin_required)
     val listingErrorText = stringResource(id = R.string.guest_listing_error)
+    val approvalDeniedText = stringResource(id = R.string.guest_approval_denied)
+    val invalidQrText = stringResource(id = R.string.guest_invalid_qr)
 
     val stateIdleText = stringResource(id = R.string.guest_state_idle)
     val stateConnectingText = stringResource(id = R.string.guest_state_connecting)
@@ -597,14 +734,16 @@ private fun GuestScreen(
     }
 
     /**
-     * Connects to [targetHost] (defaults to the typed address). On any failure
-     * that needs the manual form — missing PIN, wrong PIN, unreachable host —
-     * the inline Private Connection card is focused with the error so the user
-     * can correct it in one place.
+     * Connects to [targetHost]. Two-phase by design: the first probe reads the
+     * host's server-info; a host that demands a code only opens the PIN pad
+     * sheet, and a host that demands host approval parks the sheet in the
+     * one-tap sign-in waiting room until the phone taps Approve or Deny.
+     * QR connects carry the pairing token and skip every prompt.
      */
     fun connectToHost(
         targetHost: String = host,
         targetPin: String = pin,
+        targetToken: String? = null,
         autoResumePath: String? = null,
         autoResumePositionMs: Long = 0L
     ) {
@@ -614,22 +753,82 @@ private fun GuestScreen(
         scope.launch {
             try {
                 client.setHost(targetHost)
+
+                // QR payload: token auto-auth first, no PIN phase at all
+                if (targetToken != null) {
+                    val ok = withContext(Dispatchers.IO) { client.loginWithToken(targetToken) }
+                    if (!ok) {
+                        host = targetHost
+                        connectError = connectFailedText
+                        return@launch
+                    }
+                }
+
                 val info = withContext(Dispatchers.IO) { client.fetchServerInfo() }
 
-                if (info.requirePin && targetPin.isBlank()) {
+                // Loopback = this phone's own share; the host always trusts
+                // itself, so the own-host preview never asks for the PIN.
+                val loopHost = targetHost.substringBefore(":").trim()
+                val isSelfHost = loopHost == "127.0.0.1" || loopHost == "::1"
+
+                if (info.requirePin && targetPin.isBlank() && !isSelfHost) {
+                    // Phase 1: show the numbering pad for this host
                     host = targetHost
                     pin = ""
-                    connectError = pinRequiredText
+                    sheetPin = ""
+                    approvalDenied = false
+                    waitingApproval = false
+                    pinPromptHost = targetHost
                     return@launch
                 }
 
-                if (info.requirePin) {
+                if (info.requirePin && !isSelfHost) {
                     val login = withContext(Dispatchers.IO) { client.login(targetPin) }
-                    if (!login.success) {
-                        host = targetHost
-                        pin = targetPin
-                        connectError = login.error ?: pinRequiredText
-                        return@launch
+                    when {
+                        login.pendingApproval && login.requestId != null -> {
+                            // Phase 2: waiting for the host's one-tap approval.
+                            // Poll quietly; a sheet dismissal cancels the wait.
+                            host = targetHost
+                            pinPromptHost = targetHost
+                            approvalDenied = false
+                            waitingApproval = true
+                            var approved = false
+                            var polls = 0
+                            while (polls < 150 && pinPromptHost != null) {
+                                delay(2_000)
+                                if (pinPromptHost == null) return@launch
+                                val poll = withContext(Dispatchers.IO) {
+                                    client.pollApproval(login.requestId)
+                                }
+                                if (poll.approved) {
+                                    approved = true
+                                    break
+                                }
+                                if (poll.denied) {
+                                    waitingApproval = false
+                                    approvalDenied = true
+                                    return@launch
+                                }
+                                polls++
+                            }
+                            if (!approved || pinPromptHost == null) {
+                                waitingApproval = false
+                                if (pinPromptHost != null) {
+                                    approvalDenied = false
+                                    connectError = connectFailedText
+                                }
+                                return@launch
+                            }
+                        }
+                        !login.success -> {
+                            host = targetHost
+                            pin = targetPin
+                            sheetPin = targetPin
+                            connectError = login.error ?: pinRequiredText
+                            pinPromptHost = targetHost
+                            waitingApproval = false
+                            return@launch
+                        }
                     }
                 }
 
@@ -638,6 +837,12 @@ private fun GuestScreen(
                 pathStack = emptyList()
                 entries = emptyList()
                 connectError = null
+                pinPromptHost = null
+                waitingApproval = false
+                approvalDenied = false
+                showPrivateSheet = false
+                showQrScanner = false
+                sheetPin = ""
 
                 // Continue-chip deep link: open the saved video right away
                 if (autoResumePath != null) {
@@ -695,24 +900,22 @@ private fun GuestScreen(
     ) {
         if (!isConnected) {
             DiscoverScreen(
-                host = host,
-                onHostChange = { host = it },
-                pin = pin,
-                onPinChange = { pin = it.take(32) },
                 connectError = connectError,
                 isConnecting = isConnecting,
                 discoveredHosts = discoveredHosts,
                 scanSettled = scanSettled,
                 resumeEntries = resumeEntries,
                 onConnectPeer = { peerHost ->
+                    // No-PIN hosts connect straight away; PIN hosts only open
+                    // the numbering pad sheet.
                     connectToHost(targetHost = peerHost, targetPin = pin)
                 },
                 onConnectSelf = {
                     ActiveServerPort.port.value?.let { port ->
-                        connectToHost(targetHost = "127.0.0.1:$port", targetPin = pin)
+                        connectToHost(targetHost = "127.0.0.1:$port", targetPin = "")
                     }
                 },
-                onConnectManual = { connectToHost() },
+                onOpenPrivateSheet = { showPrivateSheet = true },
                 connectionStateText = connectionStateText,
                 onClose = onClose
             )
@@ -752,6 +955,76 @@ private fun GuestScreen(
         }
     }
 
+    // PIN pad sheet: opens for any host that requires a code, with a numbering
+    // pad for phone PINs and a text fallback for PC share keys.
+    pinPromptHost?.let { promptHost ->
+        PinEntrySheet(
+            hostAddress = promptHost,
+            pin = sheetPin,
+            onPinChange = { sheetPin = it },
+            isConnecting = isConnecting,
+            waitingApproval = waitingApproval,
+            denied = approvalDenied,
+            errorText = if (approvalDenied) approvalDeniedText else connectError,
+            onConfirm = {
+                connectToHost(targetHost = promptHost, targetPin = sheetPin)
+            },
+            onDismiss = {
+                // Closing the sheet cancels a running approval wait too — the
+                // poll loop checks pinPromptHost between polls.
+                pinPromptHost = null
+                waitingApproval = false
+                approvalDenied = false
+                connectError = null
+                sheetPin = ""
+            }
+        )
+    }
+
+    // Compact Private Connection sheet: hostname only (numpad keyboard), with
+    // an optional QR scanner. When the host hands over to the PIN pad, the pad
+    // takes over the screen instead of stacking a second sheet.
+    if (showPrivateSheet && pinPromptHost == null) {
+        PrivateConnectSheet(
+            host = host,
+            onHostChange = { host = it },
+            isConnecting = isConnecting,
+            connectError = connectError,
+            pinPhase = false,
+            onConnect = {
+                connectToHost(targetHost = host, targetPin = "")
+            },
+            onScanQr = {
+                showPrivateSheet = false
+                showQrScanner = true
+            },
+            onDismiss = {
+                showPrivateSheet = false
+                connectError = null
+            }
+        )
+    }
+
+    // QR scanner: point at the host's QR code — the payload carries the
+    // pairing token, so scanning never needs the PIN.
+    if (showQrScanner) {
+        QrScanSheet(
+            onResult = { scannedUrl ->
+                showQrScanner = false
+                val parsed = parseScannedHostUrl(scannedUrl)
+                if (parsed != null) {
+                    connectToHost(
+                        targetHost = parsed.first,
+                        targetToken = parsed.second
+                    )
+                } else {
+                    connectError = invalidQrText
+                }
+            },
+            onDismiss = { showQrScanner = false }
+        )
+    }
+
     // Immersive NextPlayer-style video overlay
     playingEntry?.let { entry ->
         VideoPlayerDialog(
@@ -776,10 +1049,6 @@ private fun GuestScreen(
 
 @Composable
 private fun DiscoverScreen(
-    host: String,
-    onHostChange: (String) -> Unit,
-    pin: String,
-    onPinChange: (String) -> Unit,
     connectError: String?,
     isConnecting: Boolean,
     discoveredHosts: List<LanDiscoveryScanner.DiscoveredHost>,
@@ -787,7 +1056,7 @@ private fun DiscoverScreen(
     resumeEntries: Map<String, WatchResumeStore.Entry>,
     onConnectPeer: (String) -> Unit,
     onConnectSelf: () -> Unit,
-    onConnectManual: () -> Unit,
+    onOpenPrivateSheet: () -> Unit,
     connectionStateText: String,
     onClose: () -> Unit
 ) {
@@ -917,6 +1186,7 @@ private fun DiscoverScreen(
                                 address = "${peer.host}:${peer.port}",
                                 isPhone = true,
                                 hasResume = resumeEntries.keys.any { it.startsWith("${peer.host}:${peer.port}|") },
+                                requiresPin = peer.requiresPin,
                                 onClick = { onConnectPeer("${peer.host}:${peer.port}") }
                             )
                         }
@@ -934,18 +1204,79 @@ private fun DiscoverScreen(
                         onClick = onConnectSelf
                     )
                 }
+
+                // Inline connect error stays visible even with the sheets closed
+                if (!connectError.isNullOrBlank()) {
+                    Text(
+                        text = connectError,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = AppColors.IosRed,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                }
             }
 
-            // Private Connection: inline card with filled inputs (2026 redesign)
-            PrivateConnectionCard(
-                host = host,
-                onHostChange = onHostChange,
-                pin = pin,
-                onPinChange = onPinChange,
-                connectError = connectError,
-                isConnecting = isConnecting,
-                onConnect = onConnectManual
-            )
+            // Bottom of the scroll column: the Private Connection launcher
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.Bottom
+            ) {
+                Spacer(modifier = Modifier.weight(1f))
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = AppColors.Surface1,
+                    border = BorderStroke(0.5.dp, AppColors.Hairline),
+                    onClick = onOpenPrivateSheet,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = AppColors.Surface2
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = null,
+                                modifier = Modifier
+                                    .padding(7.dp)
+                                    .size(15.dp),
+                                tint = AppColors.AccentText
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                        ) {
+                            Text(
+                                text = stringResource(id = R.string.guest_private_connect_title),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AppColors.TextPrimary
+                            )
+                            Text(
+                                text = stringResource(id = R.string.guest_private_connect_short),
+                                fontSize = 11.5.sp,
+                                color = AppColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Filled.QrCodeScanner,
+                            contentDescription = stringResource(id = R.string.guest_scan_qr),
+                            modifier = Modifier.size(18.dp),
+                            tint = AppColors.AccentText
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -956,6 +1287,7 @@ private fun PeerCard(
     address: String,
     isPhone: Boolean,
     hasResume: Boolean,
+    requiresPin: Boolean = false,
     selfHost: Boolean = false,
     onClick: () -> Unit
 ) {
@@ -1039,39 +1371,323 @@ private fun PeerCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            // Amber lock: this host demands a pairing code — tapping opens the
+            // numbering pad. Unlocked hosts connect with a single tap.
             Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
+                imageVector = if (requiresPin) Icons.Filled.Lock
+                else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = if (requiresPin) {
+                    stringResource(id = R.string.guest_pin_required_badge)
+                } else null,
                 modifier = Modifier.size(16.dp),
-                tint = AppColors.TextTertiary
+                tint = if (requiresPin) AppColors.IosAmber else AppColors.TextTertiary
+            )
+        }
+    }
+}
+@Composable
+private fun PinEntrySheet(
+    hostAddress: String,
+    pin: String,
+    onPinChange: (String) -> Unit,
+    isConnecting: Boolean,
+    waitingApproval: Boolean,
+    denied: Boolean,
+    errorText: String?,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    // PC hosts may use alphanumeric share keys ("neon-942"): the numbering pad
+    // covers phone PINs, and a small toggle switches to a plain text field.
+    var useTextKeyboard by remember { mutableStateOf(false) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = AppColors.Surface1,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 26.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = AppColors.IosAmber.copy(alpha = 0.15f)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .padding(11.dp)
+                        .size(22.dp),
+                    tint = AppColors.IosAmber
+                )
+            }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = stringResource(id = R.string.guest_pin_sheet_title),
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AppColors.TextPrimary
+                )
+                Text(
+                    text = hostAddress,
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = AppColors.TextSecondary
+                )
+            }
+
+            when {
+                waitingApproval -> {
+                    CircularProgressIndicator(
+                        modifier = Modifier
+                            .padding(vertical = 14.dp)
+                            .size(34.dp),
+                        strokeWidth = 3.dp,
+                        color = AppColors.IosBlue
+                    )
+                    Text(
+                        text = stringResource(id = R.string.guest_waiting_approval),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = AppColors.TextSecondary,
+                        textAlign = TextAlign.Center
+                    )
+                }
+                else -> {
+                    if (useTextKeyboard) {
+                        GuestFilledTextField(
+                            value = pin,
+                            onValueChange = onPinChange,
+                            placeholder = stringResource(id = R.string.guest_pin_placeholder),
+                            monospace = true,
+                            keyboardType = KeyboardType.Text
+                        )
+                    } else {
+                        PinDots(pin = pin)
+                    }
+
+                    if (!errorText.isNullOrBlank()) {
+                        Text(
+                            text = errorText,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = AppColors.IosRed,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+
+                    if (useTextKeyboard) {
+                        Button(
+                            onClick = onConfirm,
+                            enabled = !isConnecting && pin.isNotBlank(),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AppColors.IosBlue,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
+                        ) {
+                            if (isConnecting) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(15.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color.White
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                            }
+                            Text(
+                                text = stringResource(id = R.string.guest_connect_button),
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    } else {
+                        PinPad(
+                            onDigit = { digit ->
+                                if (pin.length < 8) onPinChange(pin + digit)
+                            },
+                            onBackspace = {
+                                if (pin.isNotEmpty()) onPinChange(pin.dropLast(1))
+                            },
+                            onConfirm = onConfirm,
+                            confirmEnabled = !isConnecting && pin.isNotBlank(),
+                            confirming = isConnecting
+                        )
+                    }
+
+                    TextButton(onClick = { useTextKeyboard = !useTextKeyboard }) {
+                        Text(
+                            text = stringResource(
+                                id = if (useTextKeyboard) R.string.guest_use_number_pad
+                                else R.string.guest_use_text_keyboard
+                            ),
+                            fontSize = 12.sp,
+                            color = AppColors.TextSecondary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 4-8 slot code display above the numbering pad. */
+@Composable
+private fun PinDots(pin: String) {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        repeat(4) { index ->
+            Box(
+                modifier = Modifier
+                    .size(14.dp)
+                    .clip(CircleShape)
+                    .background(
+                        when {
+                            index < pin.length -> AppColors.IosBlue
+                            else -> AppColors.Surface2
+                        }
+                    )
+            )
+        }
+        if (pin.length > 4) {
+            Text(
+                text = "+${pin.length - 4}",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = AppColors.AccentText,
+                modifier = Modifier.padding(start = 4.dp)
             )
         }
     }
 }
 
+/** Compact numbering pad: digits 0-9, backspace and a connect action. */
 @Composable
-private fun PrivateConnectionCard(
+private fun PinPad(
+    onDigit: (String) -> Unit,
+    onBackspace: () -> Unit,
+    onConfirm: () -> Unit,
+    confirmEnabled: Boolean,
+    confirming: Boolean
+) {
+    val rows = listOf(
+        listOf("1", "2", "3"),
+        listOf("4", "5", "6"),
+        listOf("7", "8", "9"),
+        listOf("", "0", "del")
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        rows.forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { key ->
+                    when (key) {
+                        "" -> Spacer(modifier = Modifier.size(72.dp, 54.dp))
+                        "del" -> Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = AppColors.Surface2,
+                            onClick = onBackspace,
+                            modifier = Modifier.size(72.dp, 54.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Backspace,
+                                    contentDescription = stringResource(id = R.string.delete),
+                                    modifier = Modifier.size(20.dp),
+                                    tint = AppColors.TextPrimary
+                                )
+                            }
+                        }
+                        else -> Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = AppColors.Surface2,
+                            onClick = { onDigit(key) },
+                            modifier = Modifier.size(72.dp, 54.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = key.toAsciiDigits(),
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = AppColors.TextPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Button(
+            onClick = onConfirm,
+            enabled = confirmEnabled,
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = AppColors.IosBlue,
+                contentColor = Color.White
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(46.dp)
+        ) {
+            if (confirming) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(15.dp),
+                    strokeWidth = 2.dp,
+                    color = Color.White
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+            }
+            Text(
+                text = stringResource(id = R.string.guest_connect_button),
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+/**
+ * Compact Private Connection sheet: hostname only on phase 1 (numeric keypad
+ * with quick . and : chips), plus the QR scanner entry. The PIN never lives
+ * here — a host that demands one hands over to the PinEntrySheet.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PrivateConnectSheet(
     host: String,
     onHostChange: (String) -> Unit,
-    pin: String,
-    onPinChange: (String) -> Unit,
-    connectError: String?,
     isConnecting: Boolean,
-    onConnect: () -> Unit
+    connectError: String?,
+    pinPhase: Boolean,
+    onConnect: () -> Unit,
+    onScanQr: () -> Unit,
+    onDismiss: () -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = AppColors.Surface1,
-        border = BorderStroke(0.5.dp, AppColors.Hairline),
-        modifier = Modifier.fillMaxWidth()
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = AppColors.Surface1,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Top
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
@@ -1094,88 +1710,318 @@ private fun PrivateConnectionCard(
                         color = AppColors.TextPrimary
                     )
                     Text(
-                        text = stringResource(id = R.string.guest_private_connect_desc),
-                        fontSize = 12.5.sp,
-                        lineHeight = 16.sp,
+                        text = if (pinPhase) {
+                            stringResource(id = R.string.guest_private_connect_pin_phase)
+                        } else {
+                            stringResource(id = R.string.guest_private_connect_short)
+                        },
+                        fontSize = 12.sp,
                         color = AppColors.TextSecondary
                     )
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(id = R.string.guest_host_label),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = AppColors.TextSecondary,
-                    modifier = Modifier.padding(horizontal = 2.dp)
-                )
+            if (!pinPhase) {
                 GuestFilledTextField(
                     value = host,
                     onValueChange = onHostChange,
                     placeholder = stringResource(id = R.string.guest_host_placeholder),
-                    monospace = true
+                    monospace = true,
+                    keyboardType = KeyboardType.NumberPassword
                 )
-            }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // The numeric keypad hides '.' and ':' — quick-insert chips.
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(".", ":").forEach { symbol ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = AppColors.Surface2,
+                            onClick = { onHostChange(host + symbol) }
+                        ) {
+                            Text(
+                                text = symbol,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AppColors.TextPrimary,
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = stringResource(id = R.string.guest_host_hint),
+                        fontSize = 11.sp,
+                        color = AppColors.TextTertiary
+                    )
+                }
+
+                if (!connectError.isNullOrBlank()) {
+                    Text(
+                        text = connectError,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = AppColors.IosRed
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = AppColors.Surface2,
+                        border = BorderStroke(0.5.dp, AppColors.Hairline),
+                        onClick = onScanQr,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.QrCodeScanner,
+                                contentDescription = stringResource(id = R.string.guest_scan_qr),
+                                modifier = Modifier.size(20.dp),
+                                tint = AppColors.AccentText
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = onConnect,
+                        enabled = !isConnecting && host.isNotBlank(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = AppColors.IosBlue,
+                            contentColor = Color.White
+                        ),
+                        contentPadding = PaddingValues(vertical = 12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                    ) {
+                        if (isConnecting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(15.dp),
+                                strokeWidth = 2.dp,
+                                color = Color.White
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                        }
+                        Text(
+                            text = stringResource(id = R.string.guest_connect_button),
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            } else {
                 Text(
-                    text = stringResource(id = R.string.guest_code_label),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
+                    text = stringResource(id = R.string.guest_pin_sheet_opened),
+                    fontSize = 12.5.sp,
                     color = AppColors.TextSecondary,
-                    modifier = Modifier.padding(horizontal = 2.dp)
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
                 )
-                GuestFilledTextField(
-                    value = pin,
-                    onValueChange = onPinChange,
-                    placeholder = stringResource(id = R.string.guest_pin_placeholder),
-                    monospace = true
-                )
-                Text(
-                    text = stringResource(id = R.string.guest_pin_optional_hint),
-                    fontSize = 11.sp,
-                    lineHeight = 15.sp,
-                    color = AppColors.TextSecondary
-                )
+                TextButton(onClick = onDismiss) {
+                    Text(text = stringResource(id = R.string.cancel))
+                }
             }
+        }
+    }
+}
 
-            if (!connectError.isNullOrBlank()) {
-                Text(
-                    text = connectError,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = AppColors.IosRed,
-                    modifier = Modifier.padding(horizontal = 2.dp)
+/**
+ * In-app QR scanner (CameraX + zxing): camera frames stream through a
+ * zxing luminance analyzer, and the first decoded payload wins. Scanning
+ * never requires a PIN — the host's QR carries the pairing token itself.
+ */
+private class QrFrameAnalyzer(
+    private val onFound: (String) -> Unit
+) : androidx.camera.core.ImageAnalysis.Analyzer {
+
+    private val reader = com.google.zxing.MultiFormatReader()
+
+    override fun analyze(imageProxy: androidx.camera.core.ImageProxy) {
+        try {
+            val plane = imageProxy.planes[0]
+            val bytes = ByteArray(plane.buffer.remaining())
+            plane.buffer.get(bytes)
+            val source = com.google.zxing.PlanarYUVLuminanceSource(
+                bytes,
+                imageProxy.width,
+                imageProxy.height,
+                0, 0,
+                imageProxy.width,
+                imageProxy.height,
+                false
+            )
+            val result = try {
+                reader.decodeWithState(
+                    com.google.zxing.BinaryBitmap(
+                        com.google.zxing.common.HybridBinarizer(source)
+                    )
                 )
+            } catch (_: Exception) {
+                null
+            } finally {
+                reader.reset()
             }
+            result?.text?.let(onFound)
+        } catch (_: Exception) {
+            // Undecodable frame: the next one arrives immediately
+        } finally {
+            imageProxy.close()
+        }
+    }
+}
 
-            Button(
-                onClick = onConnect,
-                enabled = !isConnecting && host.isNotBlank(),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = AppColors.IosBlue,
-                    contentColor = Color.White
-                ),
-                contentPadding = PaddingValues(vertical = 12.dp),
+@Composable
+private fun QrScanSheet(
+    onResult: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var hasCameraPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted -> hasCameraPermission = granted }
+
+    LaunchedEffect(hasCameraPermission) {
+        if (!hasCameraPermission) {
+            permissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    // Stable camera wiring: one preview surface, one analyzer, one executor.
+    val previewView = remember { androidx.camera.view.PreviewView(context) }
+    val decodedFirst = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    val analyzerExecutor = remember { java.util.concurrent.Executors.newSingleThreadExecutor() }
+
+    if (hasCameraPermission) {
+        DisposableEffect(lifecycleOwner) {
+            val providerFuture = androidx.camera.lifecycle.ProcessCameraProvider
+                .getInstance(context.applicationContext)
+            providerFuture.addListener({
+                try {
+                    val cameraProvider = providerFuture.get()
+                    val preview = androidx.camera.core.Preview.Builder().build().apply {
+                        setSurfaceProvider(previewView.surfaceProvider)
+                    }
+                    val analysis = androidx.camera.core.ImageAnalysis.Builder()
+                        .setBackpressureStrategy(
+                            androidx.camera.core.ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST
+                        )
+                        .build()
+                        .apply {
+                            setAnalyzer(
+                                analyzerExecutor,
+                                QrFrameAnalyzer { payload ->
+                                    if (decodedFirst.compareAndSet(false, true)) {
+                                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                            onResult(payload)
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                    cameraProvider.unbindAll()
+                    cameraProvider.bindToLifecycle(
+                        lifecycleOwner,
+                        androidx.camera.core.CameraSelector.DEFAULT_BACK_CAMERA,
+                        preview,
+                        analysis
+                    )
+                } catch (_: Exception) {
+                    // Camera busy or unavailable: the sheet still renders
+                }
+            }, ContextCompat.getMainExecutor(context))
+
+            onDispose {
+                try {
+                    providerFuture.get().unbindAll()
+                } catch (_: Exception) {
+                }
+                analyzerExecutor.shutdown()
+            }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = AppColors.Surface1,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 26.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = stringResource(id = R.string.guest_scan_qr),
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = AppColors.TextPrimary
+            )
+            Text(
+                text = stringResource(id = R.string.guest_scan_qr_hint),
+                fontSize = 12.sp,
+                color = AppColors.TextSecondary,
+                textAlign = TextAlign.Center
+            )
+
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(44.dp)
+                    .height(320.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color.Black)
             ) {
-                if (isConnecting) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(15.dp),
-                        strokeWidth = 2.dp,
-                        color = Color.White
+                if (hasCameraPermission) {
+                    AndroidView(
+                        factory = { previewView },
+                        modifier = Modifier.fillMaxSize()
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = stringResource(id = R.string.guest_camera_permission),
+                            fontSize = 13.sp,
+                            color = Color.White,
+                            textAlign = TextAlign.Center
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = AppColors.IosBlue,
+                            onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }
+                        ) {
+                            Text(
+                                text = stringResource(id = R.string.guest_grant_camera),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
                 }
-                Text(
-                    text = stringResource(id = R.string.guest_connect_button),
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+            }
+
+            TextButton(onClick = onDismiss) {
+                Text(text = stringResource(id = R.string.cancel))
             }
         }
     }
@@ -1187,7 +2033,8 @@ private fun GuestFilledTextField(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,
-    monospace: Boolean = false
+    monospace: Boolean = false,
+    keyboardType: KeyboardType = KeyboardType.Text
 ) {
     androidx.compose.material3.OutlinedTextField(
         value = value,
@@ -1202,6 +2049,7 @@ private fun GuestFilledTextField(
         },
         singleLine = true,
         shape = RoundedCornerShape(14.dp),
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = keyboardType),
         colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
             focusedBorderColor = AppColors.IosBlue,
             unfocusedBorderColor = Color.Transparent,
@@ -1915,6 +2763,13 @@ private fun VideoPlayerDialog(
     // Seek gesture indicator: "+42s • 18:15"
     var seekFeedbackDeltaMs by remember { mutableLongStateOf(0L) }
 
+    // NextPlayer-style vertical gestures: left half = brightness, right half
+    // = volume, with a transient percentage pill while dragging.
+    var gestureSide by remember { mutableIntStateOf(0) } // 0 none, 1 brightness, 2 volume
+    var gestureBrightness by remember { mutableFloatStateOf(0.5f) }
+    var gestureVolume by remember { mutableFloatStateOf(0f) }
+    var gestureVisible by remember { mutableStateOf(false) }
+
     // Playback sheet state
     var showPlaybackSheet by remember { mutableStateOf(false) }
     var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
@@ -1949,14 +2804,28 @@ private fun VideoPlayerDialog(
         val httpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent("AirSlice Guest")
             .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(10_000)
+            .setReadTimeoutMs(30_000)
             .setDefaultRequestProperties(
                 if (cookie.isBlank()) emptyMap() else mapOf("Cookie" to cookie)
             )
         // DefaultDataSource routes http(s) to the cookie-carrying factory and
         // file:// picks to a local file data source
+        val loadControl = DefaultLoadControl.Builder()
+            // Deep buffer: a crowded Wi-Fi router links stalls far apart, so the
+            // player should ride through them instead of re-buffering every time.
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 60_000,
+                /* maxBufferMs = */ 120_000,
+                /* bufferForPlaybackMs = */ 2_500,
+                /* bufferForPlaybackAfterRebufferMs = */ 15_000
+            )
+            .setBackBuffer(30_000, true)
+            .build()
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, httpFactory)))
             .setTrackSelector(DefaultTrackSelector(context))
+            .setLoadControl(loadControl)
             .build()
             .apply {
                 addListener(object : androidx.media3.common.Player.Listener {
@@ -2087,6 +2956,23 @@ private fun VideoPlayerDialog(
         val activity = context.findActivity()
         var isInPip by remember { mutableStateOf(false) }
 
+        // Auto-rotate: a video wants landscape (NextPlayer behavior). Closing
+        // the player hands orientation control straight back to the system.
+        DisposableEffect(Unit) {
+            val previousOrientation = activity?.requestedOrientation
+            try {
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            } catch (_: Exception) {
+            }
+            onDispose {
+                try {
+                    activity?.requestedOrientation = previousOrientation
+                        ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                } catch (_: Exception) {
+                }
+            }
+        }
+
         // PiP state: polled cheaply while the player is open, so the HUD
         // stays hidden inside the picture and returns when it closes
         LaunchedEffect(activity) {
@@ -2149,6 +3035,67 @@ private fun VideoPlayerDialog(
                         seekFeedbackDeltaMs = accumulatedMs.toLong()
                     }
                 }
+                .pointerInput(Unit) {
+                    // Vertical drags (NextPlayer-style): the left half of the
+                    // screen drives screen brightness, the right half media
+                    // volume — the classic one-handed player gestures.
+                    val audioManager = context.getSystemService(Context.AUDIO_SERVICE)
+                        as? AudioManager
+                    detectVerticalDragGestures(
+                        onDragStart = { offset ->
+                            gestureSide = if (offset.x < size.width / 2f) 1 else 2
+                            if (gestureSide == 1) {
+                                val attrs = activity?.window?.attributes
+                                gestureBrightness = attrs?.screenBrightness
+                                    ?.takeIf { it >= 0f } ?: 0.5f
+                            } else {
+                                val max = audioManager
+                                    ?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 15
+                                val current = audioManager
+                                    ?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0
+                                gestureVolume = current.toFloat() / max
+                            }
+                            gestureVisible = true
+                        },
+                        onDragEnd = {
+                            gestureVisible = false
+                            gestureSide = 0
+                        },
+                        onDragCancel = {
+                            gestureVisible = false
+                            gestureSide = 0
+                        }
+                    ) { change, dragAmount ->
+                        change.consume()
+                        val delta = -dragAmount / size.height
+                        when (gestureSide) {
+                            1 -> {
+                                gestureBrightness = (gestureBrightness + delta).coerceIn(0.01f, 1f)
+                                try {
+                                    activity?.window?.let { window ->
+                                        window.attributes = window.attributes.apply {
+                                            screenBrightness = gestureBrightness
+                                        }
+                                    }
+                                } catch (_: Exception) {
+                                }
+                            }
+                            2 -> {
+                                val max = audioManager
+                                    ?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 15
+                                val target = ((gestureVolume + delta) * max)
+                                    .roundToInt().coerceIn(0, max)
+                                try {
+                                    audioManager?.setStreamVolume(
+                                        AudioManager.STREAM_MUSIC, target, 0
+                                    )
+                                } catch (_: Exception) {
+                                }
+                                gestureVolume = target.toFloat() / max
+                            }
+                        }
+                    }
+                }
         ) {
             // Video surface: no default controller, our HUD paints the chrome.
             // Subtitles render through PlayerView's built-in SubtitleView.
@@ -2181,6 +3128,39 @@ private fun VideoPlayerDialog(
                     strokeWidth = 3.dp,
                     color = Color.White
                 )
+            }
+
+            // Brightness / volume gesture pill
+            if (gestureVisible && !isInPip) {
+                val gesturePercent =
+                    ((if (gestureSide == 1) gestureBrightness else gestureVolume) * 100)
+                        .roundToInt()
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.Black.copy(alpha = 0.65f),
+                    modifier = Modifier.align(Alignment.Center)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (gestureSide == 1) Icons.Filled.Brightness6
+                            else Icons.Filled.VolumeUp,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = Color.White
+                        )
+                        Text(
+                            text = "$gesturePercent%",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = FontFamily.Monospace,
+                            color = Color.White
+                        )
+                    }
+                }
             }
 
             // Scrims keep the HUD legible over bright frames

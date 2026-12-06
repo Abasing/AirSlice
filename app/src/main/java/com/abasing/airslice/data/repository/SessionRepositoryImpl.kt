@@ -2,6 +2,7 @@ package com.abasing.airslice.data.repository
 
 import com.abasing.airslice.data.ConnectedSessionManager
 import com.abasing.airslice.data.ConnectionApprovalManager
+import com.abasing.airslice.domain.model.ActivityLogEntry
 import com.abasing.airslice.domain.model.ConnectedClient
 import com.abasing.airslice.domain.model.PendingClientRequest
 import com.abasing.airslice.domain.repository.SessionRepository
@@ -20,6 +21,13 @@ class SessionRepositoryImpl @Inject constructor(
 
     override val connectedClients: StateFlow<List<ConnectedClient>>
         get() = connectedSessionManager.connectedClients
+
+    override val activityLog: StateFlow<List<ActivityLogEntry>>
+        get() = connectedSessionManager.activityLog
+
+    override fun clearActivityLog() {
+        connectedSessionManager.clearActivityLog()
+    }
 
     override fun approveConnectionRequest(requestId: String) {
         connectionApprovalManager.approveRequest(requestId)
