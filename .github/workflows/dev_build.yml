@@ -47,6 +47,7 @@ jobs:
       next: ${{ steps.plan.outputs.next }}
       dev_version: ${{ steps.plan.outputs.dev_version }}
       version: ${{ steps.plan.outputs.version }}
+      version_code: ${{ steps.plan.outputs.version_code }}
       apk_name: ${{ steps.plan.outputs.apk_name }}
       build_android: ${{ steps.plan.outputs.build_android }}
       build_windows: ${{ steps.plan.outputs.build_windows }}
@@ -79,6 +80,13 @@ jobs:
           NEXT="v${VERSION}-dev.${NEXT_N}"
           DEV_VERSION="${VERSION}-dev.${NEXT_N}"
           APK_NAME="AirSlice-${DEV_VERSION}.apk"
+
+          # versionCode grows with every build so dev builds always install
+          # over their predecessors and a formal release outranks every dev
+          # build of its base: MAJOR*10M + MINOR*100k + PATCH*100 + devCounter.
+          IFS='.' read -r VMAJOR VMINOR VPATCH <<< "$VERSION"
+          [ "${VPATCH:-0}" -gt 99 ] && VPATCH=99
+          VERSION_CODE=$(( VMAJOR*10000000 + VMINOR*100000 + VPATCH*100 + NEXT_N ))
 
           # 2. Which components changed since the previous development build?
           APP_PATHS="app/ gradle/ gradle.properties gradlew settings.gradle.kts build.gradle.kts"
@@ -182,6 +190,7 @@ jobs:
             echo "next=$NEXT"
             echo "dev_version=$DEV_VERSION"
             echo "version=$VERSION"
+            echo "version_code=$VERSION_CODE"
             echo "apk_name=$APK_NAME"
             echo "build_android=$build_android"
             echo "build_windows=$build_windows"
@@ -225,5 +234,6 @@ jobs:
       apk_task: assembleRelease
       apk_name: ${{ needs.plan.outputs.apk_name }}
       app_version_name: ${{ needs.plan.outputs.dev_version }}
+      app_version_code: ${{ needs.plan.outputs.version_code }}
       run_tests: 'true'
     secrets: inherit

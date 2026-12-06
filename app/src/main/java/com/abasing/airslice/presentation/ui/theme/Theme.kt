@@ -124,4 +124,12 @@ object AppColors {
     val IosGreen: Color @Composable get() = LocalAppPalette.current.iosGreen
     val IosAmber: Color @Composable get() = LocalAppPalette.current.iosAmber
     val IosRed: Color @Composable get() = LocalAppPalette.current.iosRed
+    val AccentPurple: Color @Composable get() = LocalAppPalette.current.accentPurple
+    val AccentTeal: Color @Composable get() = LocalAppPalette.current.accentTeal
+    val TintBlue: Color @Composable get() = LocalAppPalette.current.tintBlue
+    val TintGreen: Color @Composable get() = LocalAppPalette.current.tintGreen
+    val TintAmber: Color @Composable get() = LocalAppPalette.current.tintAmber
+    val TintRed: Color @Composable get() = LocalAppPalette.current.tintRed
+    val TintPurple: Color @Composable get() = LocalAppPalette.current.tintPurple
+    val TintTeal: Color @Composable get() = LocalAppPalette.current.tintTeal
 }

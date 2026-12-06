@@ -27,6 +27,24 @@ class HostUrlChangeTest {
     private lateinit var hostUrlChangeHandler: HostUrlChangeHandler
 
     private class FakeSettingsRepository : SettingsRepository {
+
+        override fun getConnectionApprovalRequired(): kotlinx.coroutines.flow.Flow<Boolean> =
+            kotlinx.coroutines.flow.MutableStateFlow(false)
+
+        override suspend fun setConnectionApprovalRequired(required: Boolean) {
+        }
+
+        override fun getTrustedApprovalIps(): kotlinx.coroutines.flow.Flow<Set<String>> =
+            kotlinx.coroutines.flow.MutableStateFlow(emptySet())
+
+        override suspend fun setTrustedApprovalIps(ips: Set<String>) {
+        }
+
+        override fun getAutoOffIdleMinutes(): kotlinx.coroutines.flow.Flow<Int> =
+            kotlinx.coroutines.flow.MutableStateFlow(0)
+
+        override suspend fun setAutoOffIdleMinutes(minutes: Int) {
+        }
         private val pinFlow = MutableStateFlow(true)
         override fun getAppTheme(): Flow<AppTheme> = emptyFlow()
         override suspend fun setAppTheme(theme: AppTheme) {}

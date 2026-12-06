@@ -233,4 +233,34 @@
     <string name="guest_aspect_stretch">تمدد</string>
     <string name="guest_aspect_zoom">تكبير</string>
     <string name="server_still_running_toast">يعمل خادم إرسال الملفات في الخلفية — أوقفه من الإشعار</string>
+
+    <!-- 1.3.10: dock power, recent activity feed, approvals, auto-off, QR + PIN pad -->
+    <string name="server_status_stopped">متوقف</string>
+    <string name="trust_this_device">وثق بهذا الجهاز</string>
+    <string name="clear_activity">مسح</string>
+    <string name="activity_connected">تم الاتصال</string>
+    <string name="activity_disconnected">انقطع الاتصال</string>
+    <string name="connection_approval_title">اعتماد الاتصالات</string>
+    <string name="connection_approval_desc">بعد إدخال الضيف الرمز الصحيح، يظهر على هذا الهاتف زر اعتماد بضغطة واحدة. الأجهزة الموثوقة لا ترى الطلب مجددًا.</string>
+    <string name="auto_off_title">إيقاف تلقائي عند الخمول</string>
+    <string name="auto_off_desc">يوقف الخادم تلقائيًا عند عدم اتصال أي جهاز لفترة من الوقت</string>
+    <string name="auto_off_dialog_title">إيقاف تلقائي عند الخمول</string>
+    <string name="auto_off_disabled">إيقاف</string>
+    <string name="auto_off_minutes_format">%1$s دقيقة</string>
+    <string name="delete">حذف</string>
+    <string name="guest_private_connect_short">أدخل العنوان أو امسح رمز QR للجهاز المضيف</string>
+    <string name="guest_private_connect_pin_phase">هذا الجهاز المضيف يحتاج رمز اقتران — أدخله على اللوحة</string>
+    <string name="guest_pin_sheet_title">أدخل رمز الاقتران</string>
+    <string name="guest_waiting_approval">في انتظار اعتماد الاتصال من المضيف…</string>
+    <string name="guest_approval_denied">رفض المضيف هذا الاتصال</string>
+    <string name="guest_invalid_qr">رمز QR ليس لجهاز AirSlice مضيف</string>
+    <string name="guest_scan_qr">مسح رمز QR</string>
+    <string name="guest_scan_qr_hint">وجّه الكاميرا نحو رمز QR المعروض على شاشة المضيف. المسح لا يطلب رمز PIN أبدًا.</string>
+    <string name="guest_camera_permission">يُلزم الوصول إلى الكاميرا لمسح رمز QR</string>
+    <string name="guest_grant_camera">منح الوصول إلى الكاميرا</string>
+    <string name="guest_use_number_pad">استخدام لوحة الأرقام</string>
+    <string name="guest_use_text_keyboard">استخدام لوحة النص</string>
+    <string name="guest_pin_sheet_opened">فتحت لوحة الاقتران لهذا المضيف</string>
+    <string name="guest_pin_required_badge">يتطلب رمز اقتران</string>
+    <string name="guest_host_hint">مثال 192.168.1.42:8080</string>
 </resources>

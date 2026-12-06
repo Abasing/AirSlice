@@ -1,11 +1,15 @@
 package com.abasing.airslice.data
 
+import com.abasing.airslice.domain.model.ActivityLogEntry
+import com.abasing.airslice.domain.model.ActivityLogKind
 import com.abasing.airslice.domain.model.ClientActivity
 import com.abasing.airslice.domain.model.ClientActivityType
 import com.abasing.airslice.domain.model.ConnectedClient
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,10 +23,45 @@ import javax.inject.Singleton
 class ConnectedSessionManager @Inject constructor() {
     private val sessionsMap = ConcurrentHashMap<String, ConnectedClient>()
     private val activityJobs = ConcurrentHashMap<String, Job>()
-    private val scope = CoroutineScope(Dispatchers.IO + Job())
+    // SupervisorJob + handler: the 4s session ticker and per-client activity
+    // jobs are siblings — one malformed session update must not cancel the
+    // ticker (which froze the connected-devices list) nor crash the app.
+    private val sessionExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        android.util.Log.w("ConnectedSessionManager", "Session task failed: ${throwable.message}")
+    }
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob() + sessionExceptionHandler)
+
+    private companion object {
+        const val MAX_ACTIVITY_LOG_ENTRIES = 24
+    }
 
     private val _connectedClients = MutableStateFlow<List<ConnectedClient>>(emptyList())
     val connectedClients: StateFlow<List<ConnectedClient>> = _connectedClients.asStateFlow()
+
+    /** Recent activity feed (connect / disconnect / media events), newest first.
+     *  In-memory and capped — the host home screen renders it with a Clear action. */
+    private val _activityLog = MutableStateFlow<List<ActivityLogEntry>>(emptyList())
+    val activityLog: StateFlow<List<ActivityLogEntry>> = _activityLog.asStateFlow()
+
+    fun clearActivityLog() {
+        _activityLog.value = emptyList()
+    }
+
+    private fun appendActivity(
+        kind: ActivityLogKind,
+        clientIp: String,
+        deviceAndBrowser: String,
+        targetFileName: String? = null
+    ) {
+        val entry = ActivityLogEntry(
+            deviceAndBrowser = deviceAndBrowser,
+            clientIp = clientIp,
+            kind = kind,
+            targetFileName = targetFileName,
+            timestampMillis = System.currentTimeMillis()
+        )
+        _activityLog.value = (listOf(entry) + _activityLog.value).take(MAX_ACTIVITY_LOG_ENTRIES)
+    }
 
     fun registerSession(token: String, clientIp: String, userAgent: String) {
         val normalizedIp = normalizeIp(clientIp)
@@ -60,6 +99,9 @@ class ConnectedSessionManager @Inject constructor() {
             )
         }
         sessionsMap[normalizedIp] = updatedClient
+        if (existing == null) {
+            appendActivity(ActivityLogKind.CONNECTED, normalizedIp, summary)
+        }
         emitStateFlow()
     }
 
@@ -107,6 +149,21 @@ class ConnectedSessionManager @Inject constructor() {
             rawActivity = newActivity
         )
         sessionsMap[normalizedIp] = updatedClient
+        when (type) {
+            ClientActivityType.STREAMING_VIDEO -> appendActivity(
+                ActivityLogKind.STREAMING_VIDEO, normalizedIp, client.deviceAndBrowser, fileName
+            )
+            ClientActivityType.DOWNLOADING -> appendActivity(
+                ActivityLogKind.DOWNLOADING, normalizedIp, client.deviceAndBrowser, fileName
+            )
+            ClientActivityType.UPLOADING -> appendActivity(
+                ActivityLogKind.UPLOADING, normalizedIp, client.deviceAndBrowser, fileName
+            )
+            ClientActivityType.VIEWING_MEDIA -> appendActivity(
+                ActivityLogKind.VIEWING_MEDIA, normalizedIp, client.deviceAndBrowser, fileName
+            )
+            else -> Unit
+        }
         emitStateFlow()
 
         // Schedule automatic 4-second hold timer before returning to IDLE
@@ -138,6 +195,11 @@ class ConnectedSessionManager @Inject constructor() {
         if (entry != null) {
             activityJobs[entry.key]?.cancel()
             activityJobs.remove(entry.key)
+            appendActivity(
+                ActivityLogKind.DISCONNECTED,
+                entry.key,
+                entry.value.deviceAndBrowser
+            )
             sessionsMap.remove(entry.key)
             emitStateFlow()
         }
@@ -146,6 +208,9 @@ class ConnectedSessionManager @Inject constructor() {
     fun clearAllSessions() {
         activityJobs.values.forEach { it.cancel() }
         activityJobs.clear()
+        sessionsMap.values.forEach { client ->
+            appendActivity(ActivityLogKind.DISCONNECTED, client.ipAddress, client.deviceAndBrowser)
+        }
         sessionsMap.clear()
         emitStateFlow()
     }

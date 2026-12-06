@@ -40,8 +40,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -57,16 +59,20 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.SyncProblem
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -94,7 +100,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import com.abasing.airslice.domain.model.ActivityLogEntry
+import com.abasing.airslice.domain.model.ActivityLogKind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -106,6 +115,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -126,6 +136,7 @@ import com.abasing.airslice.presentation.ui.theme.IosAmber
 import com.abasing.airslice.presentation.ui.theme.IosBlue
 import com.abasing.airslice.presentation.ui.theme.IosGreen
 import com.abasing.airslice.presentation.ui.theme.IosRed
+import com.abasing.airslice.presentation.ui.theme.LocalAppPalette
 import com.abasing.airslice.presentation.ui.theme.Surface1
 import com.abasing.airslice.presentation.ui.theme.Surface2
 import com.abasing.airslice.presentation.ui.theme.Surface3
@@ -159,6 +170,12 @@ internal fun formatWatchDuration(millis: Long): String {
     }
 }
 
+/**
+ * Scanner-safe tile behind the QR bitmap: always near-white so the dark QR
+ * modules keep maximum contrast for the guest's camera in either theme.
+ */
+private val QrTileColor = Color(0xFFF4F4F6)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
@@ -169,8 +186,8 @@ fun HomeScreen(
     val context = LocalContext.current
     var showInspectorSheet by remember { mutableStateOf(false) }
     var showFoldersSheet by remember { mutableStateOf(false) }
-    var showLogSheet by remember { mutableStateOf(false) }
     var showQrDialog by remember { mutableStateOf(false) }
+    var showPortEditor by remember { mutableStateOf(false) }
     var folderAccessDevice by remember { mutableStateOf<ConnectedClient?>(null) }
 
     val notificationReqText = stringResource(id = R.string.notification_permission_required)
@@ -187,6 +204,8 @@ fun HomeScreen(
     val isServerRunning = uiState.serverStatus == ServerStatus.RUNNING || uiState.serverStatus == ServerStatus.RECONNECTING
     val isNetworkAvailable = uiState.networkState.isConnected && (uiState.networkState.selectedIpAddress != null)
     val scope = rememberCoroutineScope()
+    val hostnameCopiedText = stringResource(id = R.string.hostname_copied)
+    val portCopiedText = stringResource(id = R.string.port_copied)
 
     fun restartServer() {
         viewModel.stopServer(context)
@@ -336,7 +355,25 @@ fun HomeScreen(
                     }
                 }
             },
-            dismissButton = {}
+            dismissButton = {
+                // "Ignore from this device": approve once and permanently skip
+                // the prompt for this guest, so familiar devices never nag again.
+                TextButton(
+                    onClick = {
+                        viewModel.trustConnectionDevice(
+                            pendingReq.requestId,
+                            pendingReq.clientIp
+                        )
+                    }
+                ) {
+                    Text(
+                        text = stringResource(id = R.string.trust_this_device),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AppColors.TextSecondary
+                    )
+                }
+            }
         )
     }
 
@@ -413,6 +450,7 @@ fun HomeScreen(
         InspectorSheet(
             uiState = uiState,
             onDismiss = { showInspectorSheet = false },
+            onCopyHostname = { copyToClipboard(it, hostnameCopiedText) },
             onOpenHotspotSettings = {
                 showInspectorSheet = false
                 HotspotHelper.openHotspotSettings(context)
@@ -430,13 +468,8 @@ fun HomeScreen(
         )
     }
 
-    // Session activity log sheet (the dock's list button)
-    if (showLogSheet) {
-        ActivityLogSheet(
-            clients = uiState.connectedClients,
-            onDismiss = { showLogSheet = false }
-        )
-    }
+    // Session activity log sheet removed: Recent Activity now lives inline
+    // below the Connected devices card.
 
     // Tap-to-enlarge QR sheet
     if (showQrDialog) {
@@ -467,10 +500,16 @@ fun HomeScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                // Android 15/16 enforce edge-to-edge for apps targeting SDK
+                // 35+ — every 2025/2026 flagship. Without this padding the
+                // header logo sat underneath the status bar and the camera
+                // cutout; the themed background stays full-bleed.
+                .statusBarsPadding()
                 .padding(horizontal = 16.dp)
         ) {
 
-            // Top app bar: logo tile + name + unified server status pill
+            // Top app bar: logo tile + name. The server power control lives in
+            // the bottom dock now, so the header stays clean.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -504,11 +543,20 @@ fun HomeScreen(
                     )
                 }
 
-                StatusTogglePill(
-                    isServerRunning = isServerRunning,
-                    isReconnecting = uiState.serverStatus == ServerStatus.RECONNECTING,
-                    uptime = uiState.formattedUptime.toAsciiDigits(),
-                    onClick = { onToggleServer() }
+                Text(
+                    text = when {
+                        uiState.serverStatus == ServerStatus.RECONNECTING ->
+                            stringResource(id = R.string.reconnecting_status)
+                        isServerRunning ->
+                            stringResource(id = R.string.live_status_format, uiState.formattedUptime.toAsciiDigits())
+                        else ->
+                            stringResource(id = R.string.server_status_stopped)
+                    },
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = AppColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
@@ -531,6 +579,21 @@ fun HomeScreen(
                 if (isServerRunning && !uiState.storageScanHealthy) {
                     StorageHealthBanner(onRestart = { restartServer() })
                 }
+
+                // Hero server power card: the single most important control,
+                // full-width with a large power button and the copyable
+                // endpoint/hostname/port chips. Replaces the tiny 48dp dock
+                // button as the way to start and stop sharing.
+                HeroServerCard(
+                    uiState = uiState,
+                    isServerRunning = isServerRunning,
+                    isReconnecting = uiState.serverStatus == ServerStatus.RECONNECTING,
+                    onToggleServer = { onToggleServer() },
+                    onCopyEndpoint = { copyToClipboard(it, serverUrlLabel) },
+                    onCopyHostname = { copyToClipboard(it, hostnameCopiedText) },
+                    onCopyPort = { copyToClipboard(it, portCopiedText) },
+                    onEditPort = { showPortEditor = true }
+                )
 
                 // Quick action: watch another device (guest mode entry)
                 WatchDeviceCard(
@@ -561,20 +624,19 @@ fun HomeScreen(
                     displayUrl = uiState.qrTargetUrl?.substringBefore("?")
                         ?: uiState.networkState.serverUrl
                         ?: "",
-                    onToggleServer = { onToggleServer() },
                     onQrTap = { showQrDialog = true },
                     onCopyUrl = { copyToClipboard(it, serverUrlLabel) },
                     onShareUrl = { shareUrl(it) },
                     onCopyPin = { copyToClipboard(it, pairingPinLabel) },
                     onRegeneratePin = {
+                        // No toast: the refreshed PIN chip itself is the feedback,
+                        // and the old toast could carry a stale/wrong number.
                         viewModel.regeneratePin()
-                        Toast.makeText(
-                            context,
-                            String.format(pinRegeneratedFormat, uiState.pinCode),
-                            Toast.LENGTH_SHORT
-                        ).show()
                     },
-                    onSetPrivate = { viewModel.setPrivateStream(it) }
+                    onSetPrivate = { viewModel.setPrivateStream(it) },
+                    onCopyHostname = { copyToClipboard(it, hostnameCopiedText) },
+                    onCopyPort = { copyToClipboard(it, portCopiedText) },
+                    onEditPort = { showPortEditor = true }
                 )
 
                 // Scoped shared folders chips + manage
@@ -590,70 +652,44 @@ fun HomeScreen(
                     onToggleSendPermission = { viewModel.toggleDeviceSendPermission(it) },
                     onRevokeSession = { viewModel.revokeClientSession(it) }
                 )
+
+                // Recent activity feed with a Clear action (hidden when empty)
+                RecentActivitySection(
+                    activityLog = uiState.activityLog,
+                    onClear = { viewModel.clearActivityLog() }
+                )
             }
         }
 
-        // Floating glass utility dock: interface pill + logs + settings
+        // Floating glass utility dock: interface pill (opens network/server
+        // status) + settings. The server power control moved to the hero card
+        // at the top — start/stop is the important action and gets the big
+        // surface, this dock stays for the smaller utilities.
         FloatingDock(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                // Clear the gesture bar / 3-button nav on enforced
+                // edge-to-edge devices instead of floating behind it.
+                .navigationBarsPadding()
                 .padding(bottom = 18.dp),
             mode = uiState.networkState.connectionMode,
+            isServerRunning = isServerRunning,
+            isReconnecting = uiState.serverStatus == ServerStatus.RECONNECTING,
             onOpenInspector = { showInspectorSheet = true },
-            onOpenLogs = { showLogSheet = true },
             onOpenSettings = onOpenSettings
         )
     }
-}
 
-/** Header status pill: Live • uptime (green) / Reconnecting / Stopped (red). */
-@Composable
-private fun StatusTogglePill(
-    isServerRunning: Boolean,
-    isReconnecting: Boolean,
-    uptime: String,
-    onClick: () -> Unit
-) {
-    val (label, tint, strong) = when {
-        isReconnecting -> Triple(
-            stringResource(id = R.string.reconnecting_status),
-            AppColors.IosAmber,
-            false
+    // Port editor dialog (default stays 8080)
+    if (showPortEditor) {
+        PortEditDialog(
+            currentPort = uiState.networkState.selectedPort,
+            onConfirm = { port ->
+                viewModel.setServerPort(port)
+                showPortEditor = false
+            },
+            onDismiss = { showPortEditor = false }
         )
-        isServerRunning -> Triple(
-            stringResource(id = R.string.live_status_format, uptime),
-            AppColors.IosGreen,
-            true
-        )
-        else -> Triple(
-            stringResource(id = R.string.stop_server),
-            AppColors.IosRed,
-            false
-        )
-    }
-
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = tint.copy(alpha = 0.14f),
-        border = BorderStroke(0.5.dp, tint.copy(alpha = 0.3f)),
-        onClick = onClick,
-        modifier = Modifier.widthIn(max = 190.dp)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
-        ) {
-            PulsingStatusDot(color = tint, pulse = isServerRunning)
-            Text(
-                text = label,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = tint,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
     }
 }
 
@@ -796,13 +832,15 @@ private fun CompactShareCard(
     uiState: HomeUiState,
     isServerRunning: Boolean,
     displayUrl: String,
-    onToggleServer: () -> Unit,
     onQrTap: () -> Unit,
     onCopyUrl: (String) -> Unit,
     onShareUrl: (String) -> Unit,
     onCopyPin: (String) -> Unit,
     onRegeneratePin: () -> Unit,
-    onSetPrivate: (Boolean) -> Unit
+    onSetPrivate: (Boolean) -> Unit,
+    onCopyHostname: (String) -> Unit,
+    onCopyPort: (String) -> Unit,
+    onEditPort: () -> Unit
 ) {
     val endpoint = displayUrl.substringAfter("://").ifBlank { displayUrl }
     val isReconnecting = uiState.serverStatus == ServerStatus.RECONNECTING
@@ -813,7 +851,7 @@ private fun CompactShareCard(
         border = BorderStroke(0.5.dp, AppColors.Hairline),
         modifier = Modifier
             .fillMaxWidth()
-            .alpha(if (isServerRunning) 1f else 0.55f)
+            .alpha(if (isServerRunning) 1f else 0.7f)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -823,10 +861,13 @@ private fun CompactShareCard(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // 116dp warm-white QR tile, tap to enlarge
+                // 116dp scanner-safe tile, tap to enlarge. The tile stays
+                // light in BOTH themes so the dark QR modules keep their
+                // contrast for the guest's camera — that is why it ignores
+                // the dark palette.
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = Color(0xFFF4F4F6),
+                    color = QrTileColor,
                     onClick = onQrTap,
                     enabled = uiState.qrCodeImage != null,
                     modifier = Modifier.size(116.dp)
@@ -845,7 +886,7 @@ private fun CompactShareCard(
                                 imageVector = Icons.Filled.Wifi,
                                 contentDescription = null,
                                 modifier = Modifier.size(28.dp),
-                                tint = Color(0xFF111215)
+                                tint = AppColors.TextPrimary
                             )
                         }
                         Surface(
@@ -889,6 +930,34 @@ private fun CompactShareCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.basicMarquee()
                         )
+                        // Device hostname: tap to copy (per-device sharing hint)
+                        if (uiState.deviceHostname.isNotBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.clickable {
+                                    onCopyHostname(uiState.deviceHostname)
+                                }
+                            ) {
+                                Text(
+                                    text = stringResource(id = R.string.hostname_label),
+                                    fontSize = 11.5.sp,
+                                    color = AppColors.TextTertiary
+                                )
+                                Text(
+                                    text = uiState.deviceHostname,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = AppColors.AccentPurple
+                                )
+                                Icon(
+                                    imageVector = Icons.Filled.ContentCopy,
+                                    contentDescription = stringResource(id = R.string.hostname_copied),
+                                    modifier = Modifier.size(10.dp),
+                                    tint = AppColors.TextTertiary
+                                )
+                            }
+                        }
                     }
 
                     Row(
@@ -978,7 +1047,7 @@ private fun CompactShareCard(
                 }
             }
 
-            // Metadata strip: Port | PIN (tap to regenerate) | visibility note
+            // Metadata strip: Port (tap = copy, pencil = edit) | PIN | state
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -986,9 +1055,16 @@ private fun CompactShareCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                // Port tile: tap copies the port, the pencil opens the editor.
+                // The default stays 8080.
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.clickable {
+                        onCopyPort(
+                            (uiState.activeServerPort ?: uiState.networkState.selectedPort).toString()
+                        )
+                    }
                 ) {
                     Text(
                         text = stringResource(id = R.string.port_tile),
@@ -1001,8 +1077,22 @@ private fun CompactShareCard(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         fontFamily = FontFamily.Monospace,
-                        color = AppColors.TextPrimary
+                        color = AppColors.AccentPurple
                     )
+                    Surface(
+                        shape = CircleShape,
+                        color = AppColors.TintPurple,
+                        onClick = onEditPort
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = stringResource(id = R.string.port_edit_title),
+                            modifier = Modifier
+                                .padding(4.dp)
+                                .size(11.dp),
+                            tint = AppColors.AccentPurple
+                        )
+                    }
                 }
 
                 Surface(
@@ -1043,15 +1133,37 @@ private fun CompactShareCard(
                     }
                 }
 
-                Text(
-                    text = stringResource(
-                        id = if (uiState.privateStream) R.string.visibility_unlisted
-                        else R.string.visibility_discoverable
-                    ),
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = if (uiState.privateStream) AppColors.IosAmber else AppColors.TextSecondary
-                )
+                // State-aware visibility note: an offline server must not
+                // claim to be discoverable — it is simply offline.
+                val visibilityState = when {
+                    !isServerRunning && !isReconnecting -> Triple(
+                        stringResource(id = R.string.offline_short),
+                        AppColors.IosRed,
+                        AppColors.TintRed
+                    )
+                    uiState.privateStream -> Triple(
+                        stringResource(id = R.string.visibility_unlisted),
+                        AppColors.IosAmber,
+                        AppColors.TintAmber
+                    )
+                    else -> Triple(
+                        stringResource(id = R.string.visibility_discoverable),
+                        AppColors.IosGreen,
+                        AppColors.TintGreen
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = visibilityState.third
+                ) {
+                    Text(
+                        text = visibilityState.first,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = visibilityState.second,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
             }
         }
     }
@@ -1150,11 +1262,20 @@ private fun SharedFoldersSection(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                uiState.sharedFolders.sorted().forEach { folderPath ->
+                // Rotating accent washes so the folder chips carry color in
+                // both themes instead of uniform grey.
+                val folderAccents = listOf(
+                    Triple(AppColors.TintBlue, AppColors.IosBlue, Icons.Filled.Folder),
+                    Triple(AppColors.TintGreen, AppColors.IosGreen, Icons.Filled.Folder),
+                    Triple(AppColors.TintPurple, AppColors.AccentPurple, Icons.Filled.Folder),
+                    Triple(AppColors.TintTeal, AppColors.AccentTeal, Icons.Filled.Folder),
+                    Triple(AppColors.TintAmber, AppColors.IosAmber, Icons.Filled.Folder)
+                )
+                uiState.sharedFolders.sorted().forEachIndexed { index, folderPath ->
+                    val accent = folderAccents[index % folderAccents.size]
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = AppColors.Surface1,
-                        border = BorderStroke(0.5.dp, AppColors.Hairline),
+                        color = accent.first,
                         onClick = onManage
                     ) {
                         Row(
@@ -1163,16 +1284,16 @@ private fun SharedFoldersSection(
                             horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Folder,
+                                imageVector = accent.third,
                                 contentDescription = null,
                                 modifier = Modifier.size(14.dp),
-                                tint = AppColors.AccentText
+                                tint = accent.second
                             )
                             Text(
                                 text = File(folderPath).name,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = AppColors.TextPrimary,
+                                color = accent.second,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1324,137 +1445,165 @@ private fun DeviceRow(
         )
     }
 
-    Row(
+    // Compact deterministic card: header (icon + name + IP + Disconnect),
+    // status strip (Online + Folders + Send pills), then the live activity.
+    // Nothing here shares a weighted Row with the pills, so a long device
+    // name can never squeeze the chip row into wrapping and blowing the
+    // card height up (the 1.3.9 layout bug).
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = AppColors.Surface2
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(
-                imageVector = Icons.Filled.Computer,
-                contentDescription = null,
-                modifier = Modifier
-                    .padding(9.dp)
-                    .size(16.dp),
-                tint = AppColors.AccentText
+            // Device icon chip: alternate blue/green/purple tints per row so
+            // the device list carries color instead of uniform grey.
+            val deviceAccents = listOf(
+                Pair(AppColors.TintBlue, AppColors.IosBlue),
+                Pair(AppColors.TintGreen, AppColors.IosGreen),
+                Pair(AppColors.TintPurple, AppColors.AccentPurple)
             )
+            val deviceAccent = deviceAccents[
+                (client.deviceAndBrowser.length + client.ipAddress.length) % deviceAccents.size
+            ]
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = deviceAccent.first
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Computer,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .padding(9.dp)
+                        .size(16.dp),
+                    tint = deviceAccent.second
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = client.deviceAndBrowser,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AppColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = client.ipAddress.toAsciiDigits(),
+                    fontSize = 11.5.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = AppColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = AppColors.IosRed.copy(alpha = 0.14f),
+                onClick = onRevoke
+            ) {
+                Text(
+                    text = stringResource(id = R.string.disconnect),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AppColors.IosRed,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                )
+            }
         }
 
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
-                text = client.deviceAndBrowser,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = AppColors.TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = client.ipAddress.toAsciiDigits(),
-                fontSize = 11.5.sp,
-                fontFamily = FontFamily.Monospace,
-                color = AppColors.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
+                PulsingStatusDot(color = AppColors.IosGreen, pulse = false)
                 Text(
                     text = stringResource(id = R.string.online),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                     color = AppColors.IosGreen
                 )
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = AppColors.IosBlue.copy(alpha = 0.15f),
-                    onClick = onOpenFolders
+            }
+
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = AppColors.IosBlue.copy(alpha = 0.15f),
+                onClick = onOpenFolders
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Folder,
-                            contentDescription = null,
-                            modifier = Modifier.size(12.dp),
-                            tint = AppColors.AccentText
-                        )
-                        Text(
-                            text = stringResource(id = R.string.folders_pill_format, folderSummary),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = AppColors.AccentText,
-                            maxLines = 1
-                        )
-                    }
-                }
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = AppColors.Surface2,
-                    onClick = onToggleSend
-                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Folder,
+                        contentDescription = null,
+                        modifier = Modifier.size(12.dp),
+                        tint = AppColors.AccentText
+                    )
                     Text(
-                        text = stringResource(
-                            id = if (maySendFiles) R.string.send_files_allowed else R.string.send_files_view_only
-                        ),
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = AppColors.TextSecondary,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        text = stringResource(id = R.string.folders_pill_format, folderSummary),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AppColors.AccentText,
+                        maxLines = 1
                     )
                 }
             }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = AppColors.Surface2,
+                onClick = onToggleSend
             ) {
                 Text(
-                    text = activityText,
-                    fontSize = 11.sp,
+                    text = stringResource(
+                        id = if (maySendFiles) R.string.send_files_allowed else R.string.send_files_view_only
+                    ),
+                    fontSize = 10.5.sp,
                     fontWeight = FontWeight.Medium,
-                    color = activityColor,
+                    color = AppColors.TextSecondary,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                 )
             }
         }
 
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = AppColors.IosRed.copy(alpha = 0.14f),
-            onClick = onRevoke
-        ) {
-            Text(
-                text = stringResource(id = R.string.disconnect),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = AppColors.IosRed,
-                maxLines = 1,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-            )
-        }
+        Text(
+            text = activityText,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = activityColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
-/** Floating frosted dock: transport pill, activity log and settings. */
+/** Floating frosted dock: server power, transport pill and settings. */
 @Composable
 private fun FloatingDock(
     modifier: Modifier = Modifier,
     mode: ConnectionMode,
+    isServerRunning: Boolean,
+    isReconnecting: Boolean,
     onOpenInspector: () -> Unit,
-    onOpenLogs: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     Row(
@@ -1472,7 +1621,7 @@ private fun FloatingDock(
             onClick = onOpenInspector,
             modifier = Modifier
                 .weight(1f)
-                .height(48.dp)
+                .height(46.dp)
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 14.dp),
@@ -1480,8 +1629,13 @@ private fun FloatingDock(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 PulsingStatusDot(
-                    color = if (mode == ConnectionMode.DISCONNECTED) AppColors.TextTertiary else AppColors.IosGreen,
-                    pulse = mode != ConnectionMode.DISCONNECTED
+                    color = when {
+                        isReconnecting -> AppColors.IosAmber
+                        isServerRunning -> AppColors.IosGreen
+                        mode == ConnectionMode.DISCONNECTED -> AppColors.TextTertiary
+                        else -> AppColors.TextTertiary
+                    },
+                    pulse = isServerRunning
                 )
                 Text(
                     text = when (mode) {
@@ -1490,7 +1644,7 @@ private fun FloatingDock(
                         ConnectionMode.WIFI_ROUTER -> stringResource(id = R.string.wifi_router_short)
                         ConnectionMode.DISCONNECTED -> stringResource(id = R.string.offline_short)
                     },
-                    fontSize = 13.5.sp,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = AppColors.TextPrimary,
                     maxLines = 1,
@@ -1511,26 +1665,8 @@ private fun FloatingDock(
             color = Surface2.copy(alpha = 0.88f),
             border = BorderStroke(0.5.dp, AppColors.HairlineStrong),
             shadowElevation = 16.dp,
-            onClick = onOpenLogs,
-            modifier = Modifier.size(48.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.List,
-                    contentDescription = stringResource(id = R.string.recent_activity),
-                    modifier = Modifier.size(18.dp),
-                    tint = AppColors.TextPrimary
-                )
-            }
-        }
-
-        Surface(
-            shape = CircleShape,
-            color = Surface2.copy(alpha = 0.88f),
-            border = BorderStroke(0.5.dp, AppColors.HairlineStrong),
-            shadowElevation = 16.dp,
             onClick = onOpenSettings,
-            modifier = Modifier.size(48.dp)
+            modifier = Modifier.size(46.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
@@ -1542,6 +1678,229 @@ private fun FloatingDock(
             }
         }
     }
+}
+
+/**
+ * The hero control of the home screen: a large power button with the live
+ * server state, plus the endpoint/hostname/port chips — each tap copies it.
+ * Start/stop used to be a 48dp dock button at the bottom left while the less
+ * important network status got the big card; this is the swap the other way.
+ */
+@Composable
+private fun HeroServerCard(
+    uiState: HomeUiState,
+    isServerRunning: Boolean,
+    isReconnecting: Boolean,
+    onToggleServer: () -> Unit,
+    onCopyEndpoint: (String) -> Unit,
+    onCopyHostname: (String) -> Unit,
+    onCopyPort: (String) -> Unit,
+    onEditPort: () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    val endpoint = uiState.networkState.selectedIpAddress
+        ?.let { "$it:${uiState.activeServerPort ?: uiState.networkState.selectedPort}" }
+        .orEmpty()
+    val port = uiState.activeServerPort ?: uiState.networkState.selectedPort
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = AppColors.Surface1,
+        border = BorderStroke(0.5.dp, AppColors.Hairline)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = stringResource(
+                        id = when {
+                            isReconnecting -> R.string.hero_reconnecting_title
+                            isServerRunning -> R.string.hero_running_title
+                            else -> R.string.hero_off_title
+                        }
+                    ),
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = AppColors.TextPrimary
+                )
+                Text(
+                    text = stringResource(
+                        id = if (isServerRunning || isReconnecting) R.string.hero_running_desc
+                        else R.string.hero_off_desc
+                    ),
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = AppColors.TextSecondary
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(top = 6.dp)
+                ) {
+                    if (endpoint.isNotBlank() && isServerRunning) {
+                        HeroCopyChip(
+                            label = endpoint,
+                            tint = palette.tintBlue,
+                            contentColor = AppColors.IosBlue,
+                            onClick = { onCopyEndpoint(endpoint) }
+                        )
+                    }
+                    if (uiState.deviceHostname.isNotBlank()) {
+                        HeroCopyChip(
+                            label = uiState.deviceHostname,
+                            tint = palette.tintPurple,
+                            contentColor = AppColors.AccentPurple,
+                            onClick = { onCopyHostname(uiState.deviceHostname) }
+                        )
+                    }
+                    HeroCopyChip(
+                        label = ":${port.toString().toAsciiDigits()}",
+                        tint = palette.tintTeal,
+                        contentColor = AppColors.AccentTeal,
+                        onClick = { onCopyPort(port.toString()) },
+                        trailing = {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = stringResource(id = R.string.port_edit_title),
+                                modifier = Modifier.size(11.dp),
+                                tint = AppColors.AccentTeal
+                            )
+                        },
+                        onTrailingClick = onEditPort
+                    )
+                }
+            }
+
+            // The big power button — gradient fill so the most important
+            // control reads as such in both themes.
+            val buttonBrush = when {
+                isReconnecting -> Brush.linearGradient(listOf(AppColors.IosAmber, AppColors.IosAmber.copy(alpha = 0.75f)))
+                isServerRunning -> Brush.linearGradient(palette.powerOnGradient)
+                else -> Brush.linearGradient(palette.powerOffGradient)
+            }
+            Surface(
+                shape = CircleShape,
+                color = Color.Transparent,
+                onClick = onToggleServer,
+                modifier = Modifier.size(78.dp)
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                        .background(buttonBrush)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PowerSettingsNew,
+                        contentDescription = stringResource(
+                            id = if (isServerRunning) R.string.stop_server else R.string.start_server
+                        ),
+                        modifier = Modifier.size(32.dp),
+                        tint = Color.White
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Small tinted "tap · copy" chip used by the hero card. */
+@Composable
+private fun HeroCopyChip(
+    label: String,
+    tint: Color,
+    contentColor: Color,
+    onClick: () -> Unit,
+    trailing: (@Composable () -> Unit)? = null,
+    onTrailingClick: (() -> Unit)? = null
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = tint,
+        onClick = onClick
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Text(
+                text = label,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace,
+                color = contentColor
+            )
+            Text(
+                text = stringResource(id = R.string.tap_to_copy),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Medium,
+                color = contentColor.copy(alpha = 0.65f)
+            )
+            if (trailing != null && onTrailingClick != null) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Transparent,
+                    onClick = onTrailingClick
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(16.dp)) {
+                        trailing()
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Inline port editor shown from the hero card; default stays 8080. */
+@Composable
+private fun PortEditDialog(
+    currentPort: Int,
+    onConfirm: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var text by remember { mutableStateOf(currentPort.toString()) }
+    val parsed = text.toIntOrNull()
+    val valid = parsed != null && parsed in 1024..65535
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text = stringResource(id = R.string.port_edit_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(id = R.string.port_edit_hint),
+                    fontSize = 12.5.sp,
+                    color = AppColors.TextSecondary
+                )
+                androidx.compose.material3.OutlinedTextField(
+                    value = text,
+                    onValueChange = { value -> text = value.filter { it.isDigit() }.take(5) },
+                    singleLine = true,
+                    isError = !valid,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number
+                    )
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { parsed?.let(onConfirm) },
+                enabled = valid
+            ) {
+                Text(text = stringResource(id = R.string.save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = stringResource(id = R.string.cancel))
+            }
+        }
+    )
 }
 
 /** Scoped shared folders manager sheet (the global host pool). */
@@ -1837,80 +2196,71 @@ private fun DeviceFolderAccessSheet(
     }
 }
 
-/** Recent session activity, straight from the live client tracker. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** Inline Recent Activity feed below the Connected devices card, with Clear. */
 @Composable
-private fun ActivityLogSheet(
-    clients: List<ConnectedClient>,
-    onDismiss: () -> Unit
+private fun RecentActivitySection(
+    activityLog: List<ActivityLogEntry>,
+    onClear: () -> Unit
 ) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = AppColors.Surface1,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-    ) {
-        Column(
+    if (activityLog.isEmpty()) return
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Text(
+                text = stringResource(id = R.string.recent_activity),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = AppColors.TextPrimary
+            )
+            // The Clear action only exists when there is something to clear.
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = AppColors.Surface1,
+                border = BorderStroke(0.5.dp, AppColors.Hairline),
+                onClick = onClear
             ) {
                 Text(
-                    text = stringResource(id = R.string.recent_activity),
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = AppColors.TextPrimary
-                )
-                Text(
-                    text = stringResource(id = R.string.live_session),
-                    fontSize = 12.sp,
-                    color = AppColors.TextSecondary
+                    text = stringResource(id = R.string.clear_activity),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AppColors.TextSecondary,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                 )
             }
+        }
 
-            if (clients.isEmpty()) {
-                Text(
-                    text = stringResource(id = R.string.no_devices_connected),
-                    fontSize = 13.sp,
-                    color = AppColors.TextSecondary,
-                    modifier = Modifier.padding(vertical = 12.dp)
-                )
-            } else {
-                clients.forEach { client ->
-                    val (activityType, targetFileName) = client.currentActivity
-                    val title = when (activityType) {
-                        ClientActivityType.STREAMING_VIDEO ->
-                            stringResource(id = R.string.client_activity_streaming, targetFileName ?: "")
-                        ClientActivityType.DOWNLOADING ->
-                            stringResource(id = R.string.client_activity_downloading, targetFileName ?: "")
-                        ClientActivityType.UPLOADING ->
-                            stringResource(id = R.string.client_activity_uploading, targetFileName ?: "")
-                        ClientActivityType.VIEWING_MEDIA ->
-                            stringResource(id = R.string.client_activity_viewing, targetFileName ?: "")
-                        ClientActivityType.BROWSING ->
-                            stringResource(id = R.string.client_activity_browsing, targetFileName ?: "")
-                        ClientActivityType.IDLE ->
-                            stringResource(id = R.string.client_activity_idle)
-                    }
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = AppColors.Surface1,
+            border = BorderStroke(0.5.dp, AppColors.Hairline),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column {
+                activityLog.take(MAX_VISIBLE_ACTIVITY_ROWS).forEachIndexed { index, entry ->
+                    val (title, accent) = activityEntryLabel(entry)
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = AppColors.Surface2,
-                        modifier = Modifier.fillMaxWidth()
+                        color = AppColors.Surface1
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(accent)
+                            )
                             Column(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -1924,7 +2274,7 @@ private fun ActivityLogSheet(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "${client.deviceAndBrowser} (${client.ipAddress.toAsciiDigits()})",
+                                    text = "${entry.deviceAndBrowser} (${entry.clientIp.toAsciiDigits()})",
                                     fontSize = 11.5.sp,
                                     color = AppColors.TextSecondary,
                                     maxLines = 1,
@@ -1932,16 +2282,64 @@ private fun ActivityLogSheet(
                                 )
                             }
                             Text(
-                                text = formatRelativeTime(client.lastActiveMillis),
+                                text = formatRelativeTime(entry.timestampMillis),
                                 fontSize = 11.5.sp,
                                 fontFamily = FontFamily.Monospace,
                                 color = AppColors.TextSecondary
                             )
                         }
                     }
+                    if (index < minOf(activityLog.size, MAX_VISIBLE_ACTIVITY_ROWS) - 1) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp)
+                                .height(0.5.dp)
+                                .background(AppColors.HairlineStrong)
+                        )
+                    }
                 }
             }
         }
+    }
+}
+
+private const val MAX_VISIBLE_ACTIVITY_ROWS = 6
+
+/** Localized title + accent color for one activity feed row. */
+@Composable
+private fun activityEntryLabel(entry: ActivityLogEntry): Pair<String, Color> {
+    val name = entry.targetFileName ?: ""
+    return when (entry.kind) {
+        ActivityLogKind.CONNECTED ->
+            Pair(stringResource(id = R.string.activity_connected), AppColors.IosGreen)
+        ActivityLogKind.DISCONNECTED ->
+            Pair(stringResource(id = R.string.activity_disconnected), AppColors.TextTertiary)
+        ActivityLogKind.STREAMING_VIDEO ->
+            Pair(
+                stringResource(id = R.string.client_activity_streaming, name),
+                AppColors.IosGreen
+            )
+        ActivityLogKind.DOWNLOADING ->
+            Pair(
+                stringResource(id = R.string.client_activity_downloading, name),
+                AppColors.AccentText
+            )
+        ActivityLogKind.UPLOADING ->
+            Pair(
+                stringResource(id = R.string.client_activity_uploading, name),
+                AppColors.IosAmber
+            )
+        ActivityLogKind.VIEWING_MEDIA ->
+            Pair(
+                stringResource(id = R.string.client_activity_viewing, name),
+                AppColors.AccentText
+            )
+        ActivityLogKind.BROWSING ->
+            Pair(
+                stringResource(id = R.string.client_activity_browsing, name),
+                AppColors.TextSecondary
+            )
     }
 }
 
@@ -2206,6 +2604,7 @@ private fun Context.findActivity(): Activity? {
 private fun InspectorSheet(
     uiState: HomeUiState,
     onDismiss: () -> Unit,
+    onCopyHostname: (String) -> Unit,
     onOpenHotspotSettings: () -> Unit
 ) {
     val mode = uiState.networkState.connectionMode
@@ -2249,6 +2648,8 @@ private fun InspectorSheet(
                 mode = mode,
                 interfaceName = interfaceName,
                 endpoint = endpoint,
+                hostname = uiState.deviceHostname,
+                onCopyHostname = onCopyHostname,
                 showTip = true
             )
 
@@ -2275,6 +2676,8 @@ private fun InspectorDiagnosticContent(
     mode: ConnectionMode,
     interfaceName: String,
     endpoint: String,
+    hostname: String,
+    onCopyHostname: (String) -> Unit,
     showTip: Boolean = true
 ) {
     Surface(
@@ -2305,6 +2708,43 @@ private fun InspectorDiagnosticContent(
                     maxLines = 1,
                     modifier = Modifier.basicMarquee()
                 )
+            }
+
+            // Hostname row: tap anywhere on it to copy the share name.
+            if (hostname.isNotBlank()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(AppColors.TintPurple)
+                        .clickable { onCopyHostname(hostname) }
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ContentCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(13.dp),
+                        tint = AppColors.AccentPurple
+                    )
+                    Text(
+                        text = stringResource(id = R.string.hostname_label),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = AppColors.TextSecondary
+                    )
+                    Text(
+                        text = hostname,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace,
+                        color = AppColors.AccentPurple,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
 
             Box(

@@ -14,6 +14,8 @@ import com.abasing.airslice.BuildConfig
 import com.abasing.airslice.R
 import com.abasing.airslice.presentation.MainActivity
 import com.abasing.airslice.data.ActiveServerPort
+import com.abasing.airslice.data.ConnectionApprovalManager
+import com.abasing.airslice.data.ConnectedSessionManager
 import com.abasing.airslice.data.DiscoveryBroadcaster
 import com.abasing.airslice.data.LocalServerEngine
 import com.abasing.airslice.data.LockManager
@@ -22,10 +24,13 @@ import com.abasing.airslice.data.UploadApprovalManager
 import com.abasing.airslice.domain.model.PendingUploadRequest
 import com.abasing.airslice.domain.repository.SettingsRepository
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -51,12 +56,32 @@ class ServerForegroundService : Service() {
     @Inject
     lateinit var uploadApprovalManager: UploadApprovalManager
 
-    private val serviceScope = CoroutineScope(Dispatchers.IO + Job())
+    @Inject
+    lateinit var connectionApprovalManager: ConnectionApprovalManager
+
+    @Inject
+    lateinit var connectedSessionManager: ConnectedSessionManager
+
+    // Contained failures: any of the service's monitor loops (idle auto-off,
+    // reconnect, URL watcher) throwing must neither cancel its siblings nor
+    // kill the process — with a plain Job one exception silently disabled
+    // every background loop of the running server.
+    private val serviceExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        android.util.Log.w("ServerForegroundService", "Service task failed: ${throwable.message}")
+    }
+    private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob() + serviceExceptionHandler)
     private var networkMonitorJob: Job? = null
     private var reconnectJob: Job? = null
     private var uploadApprovalObserverJob: Job? = null
+    private var connectionApprovalObserverJob: Job? = null
+    private var idleAutoOffJob: Job? = null
+    private var clientSeenJob: Job? = null
     private var urlChangeConfirmJob: Job? = null
     private var discoveryPrivacyJob: Job? = null
+
+    /** Wall-clock moment the last guest was seen — the idle auto-off baseline. */
+    @Volatile
+    private var lastClientSeenMillis: Long = 0L
 
     @Volatile
     private var isUserStopping = false
@@ -138,6 +163,8 @@ class ServerForegroundService : Service() {
         isUserStopping = false
         startNetworkMonitoring(networkState.selectedPort)
         startUploadApprovalMonitoring()
+        startConnectionApprovalMonitoring()
+        startIdleAutoOffMonitoring()
     }
 
     /** Mirrors the Private Stream setting onto the LAN announcer in real time:
@@ -153,6 +180,109 @@ class ServerForegroundService : Service() {
                 }
             }
         }
+    }
+
+    /**
+     * One-tap sign-in in the background: when the app is not on screen the
+     * approval prompt cannot be seen, so a high-priority notification carries
+     * it instead — one tap on the notification opens the approval dialog.
+     */
+    private fun startConnectionApprovalMonitoring() {
+        connectionApprovalObserverJob?.cancel()
+        connectionApprovalObserverJob = serviceScope.launch {
+            connectionApprovalManager.pendingRequest.collectLatest { request ->
+                val notificationManager = getSystemService(NOTIFICATION_SERVICE) as? NotificationManager
+                if (request != null && isAppBackgrounded()) {
+                    createApprovalNotificationChannel()
+                    val openAppIntent = Intent(this@ServerForegroundService, MainActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    }
+                    val openAppPendingIntent = PendingIntent.getActivity(
+                        this@ServerForegroundService,
+                        4,
+                        openAppIntent,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                    val approvalNotification = NotificationCompat.Builder(this@ServerForegroundService, APPROVAL_CHANNEL_ID)
+                        .setContentTitle("Device wants to connect")
+                        .setContentText("${request.userAgentSummary} • ${request.clientIp} • Tap to approve")
+                        .setStyle(NotificationCompat.BigTextStyle()
+                            .bigText("${request.userAgentSummary} (${request.clientIp}) wants to join this phone's shared folders. Tap to approve or deny the connection."))
+                        .setSmallIcon(R.drawable.ic_server_notification)
+                        .setContentIntent(openAppPendingIntent)
+                        .setOngoing(false)
+                        .setAutoCancel(true)
+                        .setPriority(NotificationCompat.PRIORITY_HIGH)
+                        .setCategory(NotificationCompat.CATEGORY_CALL)
+                        .build()
+                    notificationManager?.notify(CONNECTION_APPROVAL_NOTIFICATION_ID, approvalNotification)
+                } else {
+                    notificationManager?.cancel(CONNECTION_APPROVAL_NOTIFICATION_ID)
+                }
+            }
+        }
+    }
+
+    private fun isAppBackgrounded(): Boolean {
+        return try {
+            val activityManager = getSystemService(ACTIVITY_SERVICE) as? android.app.ActivityManager
+            val processInfo = activityManager?.runningAppProcesses
+                ?.firstOrNull { it.pid == android.os.Process.myPid() }
+            processInfo == null ||
+                processInfo.importance > android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    /**
+     * Auto-off: when nobody is connected, the server politely shuts itself down
+     * after the configured idle window so it never burns battery or stays
+     * reachable overnight. Any guest resets the countdown by connecting.
+     */
+    private fun startIdleAutoOffMonitoring() {
+        idleAutoOffJob?.cancel()
+        idleAutoOffJob = serviceScope.launch {
+            while (true) {
+                delay(IDLE_CHECK_INTERVAL_MS)
+                if (isUserStopping) break
+                val idleMinutes = settingsRepository.getAutoOffIdleMinutes().first()
+                if (idleMinutes <= 0) continue
+                if (connectedSessionManager.connectedClients.value.isNotEmpty()) continue
+                val idleFor = System.currentTimeMillis() - lastClientSeenMillis
+                if (lastClientSeenMillis > 0L && idleFor >= idleMinutes * 60_000L) {
+                    autoStopServer()
+                    break
+                }
+            }
+        }
+
+        // Keep the idle baseline fresh: any connected guest keeps pushing the
+        // moment forward, and the first guestless observation starts the clock.
+        clientSeenJob?.cancel()
+        clientSeenJob = serviceScope.launch {
+            connectedSessionManager.connectedClients.collect { clients ->
+                if (clients.isNotEmpty()) {
+                    lastClientSeenMillis = System.currentTimeMillis()
+                } else if (lastClientSeenMillis == 0L) {
+                    lastClientSeenMillis = System.currentTimeMillis()
+                }
+            }
+        }
+    }
+
+    private fun autoStopServer() {
+        createNotificationChannel()
+        val notificationManager = getSystemService(NOTIFICATION_SERVICE) as? NotificationManager
+        val doneNotification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("Server turned off automatically")
+            .setContentText("No devices were connected, so AirSlice stopped sharing to save battery.")
+            .setSmallIcon(R.drawable.ic_server_notification)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+        notificationManager?.notify(AUTO_OFF_NOTIFICATION_ID, doneNotification)
+        handleStopServer()
     }
 
     private fun startUploadApprovalMonitoring() {
@@ -325,6 +455,12 @@ class ServerForegroundService : Service() {
         reconnectJob = null
         uploadApprovalObserverJob?.cancel()
         uploadApprovalObserverJob = null
+        connectionApprovalObserverJob?.cancel()
+        connectionApprovalObserverJob = null
+        idleAutoOffJob?.cancel()
+        idleAutoOffJob = null
+        clientSeenJob?.cancel()
+        clientSeenJob = null
 
         // 2. Stop server engine safely (flushes & closes all open sockets)
         localServerEngine.stopServer("Stop Requested")
@@ -350,6 +486,20 @@ class ServerForegroundService : Service() {
         ).apply {
             description = "Maintains AirSlice background HTTP server and network connectivity"
             setShowBadge(false)
+        }
+        val manager = getSystemService(NOTIFICATION_SERVICE) as? NotificationManager
+        manager?.createNotificationChannel(channel)
+    }
+
+    /** Distinct high-importance channel so one-tap approval prompts surface. */
+    private fun createApprovalNotificationChannel() {
+        val channel = NotificationChannel(
+            APPROVAL_CHANNEL_ID,
+            "Connection approvals",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Guests asking to connect to this phone"
+            setShowBadge(true)
         }
         val manager = getSystemService(NOTIFICATION_SERVICE) as? NotificationManager
         manager?.createNotificationChannel(channel)
@@ -446,5 +596,9 @@ class ServerForegroundService : Service() {
         val CHANNEL_ID = BuildConfig.NOTIFICATION_CHANNEL_ID
         val NOTIFICATION_ID = BuildConfig.NOTIFICATION_ID
         const val INCOMING_FILE_NOTIFICATION_ID = 1002
+        const val CONNECTION_APPROVAL_NOTIFICATION_ID = 1003
+        const val AUTO_OFF_NOTIFICATION_ID = 1004
+        const val APPROVAL_CHANNEL_ID = "airslice_approvals"
+        const val IDLE_CHECK_INTERVAL_MS = 30_000L
     }
 }

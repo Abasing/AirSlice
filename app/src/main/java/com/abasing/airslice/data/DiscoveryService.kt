@@ -32,7 +32,8 @@ import javax.inject.Singleton
  */
 @Singleton
 class DiscoveryBroadcaster @Inject constructor(
-    @param:ApplicationContext private val context: Context
+    @param:ApplicationContext private val context: Context,
+    private val securityManager: SecurityManager
 ) {
 
     companion object {
@@ -209,6 +210,8 @@ class DiscoveryBroadcaster @Inject constructor(
             put("name", Build.MODEL)
             put("port", port)
             put("platform", "android")
+            // Guests show a lock icon on PIN-protected hosts before connecting
+            put("pin", securityManager.requirePinAuth)
         }.toString()
     }
 

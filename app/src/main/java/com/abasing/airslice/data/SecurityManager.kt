@@ -3,7 +3,10 @@ package com.abasing.airslice.data
 import com.abasing.airslice.BuildConfig
 import com.abasing.airslice.domain.repository.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
+import java.security.MessageDigest
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import java.util.Collections
@@ -36,7 +39,7 @@ class SecurityManager @Inject constructor(
     init {
         settingsRepository.getRequirePinAuth().onEach { enabled ->
             requirePinAuth = enabled
-        }.launchIn(CoroutineScope(Dispatchers.IO))
+        }.launchIn(CoroutineScope(Dispatchers.IO + SupervisorJob() + CoroutineExceptionHandler { _, _ -> }))
     }
 
     @Synchronized
@@ -71,12 +74,22 @@ class SecurityManager @Inject constructor(
 
     fun validatePin(inputPin: String): Boolean {
         if (!requirePinAuth) return true
-        return currentPin.isNotEmpty() && currentPin == inputPin.trim()
+        if (currentPin.isEmpty()) return false
+        // Constant-time comparison: a LAN attacker measuring response latency
+        // must not be able to peel the PIN off digit by digit.
+        return MessageDigest.isEqual(
+            currentPin.toByteArray(Charsets.UTF_8),
+            inputPin.trim().toByteArray(Charsets.UTF_8)
+        )
     }
 
     fun validateToken(inputToken: String): Boolean {
         if (!requirePinAuth) return true
-        return sessionToken.isNotEmpty() && sessionToken == inputToken.trim()
+        if (sessionToken.isEmpty()) return false
+        return MessageDigest.isEqual(
+            sessionToken.toByteArray(Charsets.UTF_8),
+            inputToken.trim().toByteArray(Charsets.UTF_8)
+        )
     }
 
     fun isCookieAuthenticated(cookieHeader: String?): Boolean {

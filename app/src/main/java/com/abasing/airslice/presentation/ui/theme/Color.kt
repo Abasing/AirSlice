@@ -35,9 +35,11 @@ val PurpleGrey40 = Surface3
 val Pink40 = IosAmber
 
 /**
- * The full token set the screens paint with. The dark instance is the classic
- * OLED identity; the light instance mirrors the iOS light palette so the
- * dark/light setting in the app actually restyles every surface and text.
+ * The full token set the screens paint with. Each mode carries its own accent
+ * set AND its own tint fills — the translucent washes that sit behind icons,
+ * chips and badges. The light instance is deliberately colorful (iOS-settings
+ * style tinted icons on grouped white cards); the dark instance mirrors the
+ * OLED identity with the same hue structure so both modes feel like one app.
  */
 @Immutable
 data class AppPalette(
@@ -57,6 +59,20 @@ data class AppPalette(
     val iosGreen: Color,
     val iosAmber: Color,
     val iosRed: Color,
+    // Extended accent set — the "where are the colors" hues.
+    val accentPurple: Color = iosBlue,
+    val accentTeal: Color = iosGreen,
+    // Translucent washes behind icons/chips/badges. Alpha stays mode-specific:
+    // light mode needs a stronger wash to read on white, dark mode sits on ink.
+    val tintBlue: Color = iosBlue.copy(alpha = 0.14f),
+    val tintGreen: Color = iosGreen.copy(alpha = 0.14f),
+    val tintAmber: Color = iosAmber.copy(alpha = 0.14f),
+    val tintRed: Color = iosRed.copy(alpha = 0.14f),
+    val tintPurple: Color = accentPurple.copy(alpha = 0.14f),
+    val tintTeal: Color = accentTeal.copy(alpha = 0.14f),
+    // Power/hero button fills.
+    val powerOnGradient: List<Color> = listOf(iosGreen, iosBlue),
+    val powerOffGradient: List<Color> = listOf(iosBlue, iosBlueDeep),
 )
 
 val DarkAppPalette = AppPalette(
@@ -76,13 +92,16 @@ val DarkAppPalette = AppPalette(
     iosGreen = IosGreen,
     iosAmber = IosAmber,
     iosRed = IosRed,
+    accentPurple = Color(0xFFA78BFA),
+    accentTeal = Color(0xFF2DD4BF),
 )
 
-// High-contrast light alternative from the 2026 spec: #F5F6F8 canvas, white
-// inset cards, slate ink, saturated #2563EB accent.
+// High-contrast, colorful light palette: #F2F4F8 canvas, white inset cards,
+// slate ink, saturated accents and iOS-style tinted washes behind every icon
+// and chip so light mode reads as designed rather than "plain white".
 val LightAppPalette = AppPalette(
-    canvas = Color(0xFFF5F6F8),
-    deepInk = Color(0xFFF0F2F5),
+    canvas = Color(0xFFF2F4F8),
+    deepInk = Color(0xFFEAECEF),
     surface1 = Color(0xFFFFFFFF),
     surface2 = Color(0xFFF0F2F5),
     surface3 = Color(0xFFE6E9EF),
@@ -97,7 +116,16 @@ val LightAppPalette = AppPalette(
     iosGreen = Color(0xFF16A34A),
     iosAmber = Color(0xFFD97706),
     iosRed = Color(0xFFDC2626),
+    accentPurple = Color(0xFF7C3AED),
+    accentTeal = Color(0xFF0D9488),
+    tintBlue = Color(0xFF2563EB).copy(alpha = 0.10f),
+    tintGreen = Color(0xFF16A34A).copy(alpha = 0.11f),
+    tintAmber = Color(0xFFD97706).copy(alpha = 0.12f),
+    tintRed = Color(0xFFDC2626).copy(alpha = 0.10f),
+    tintPurple = Color(0xFF7C3AED).copy(alpha = 0.10f),
+    tintTeal = Color(0xFF0D9488).copy(alpha = 0.11f),
+    powerOnGradient = listOf(Color(0xFF34C759), Color(0xFF16A34A)),
+    powerOffGradient = listOf(Color(0xFF3B82F6), Color(0xFF2563EB)),
 )
 
 val LocalAppPalette = staticCompositionLocalOf { DarkAppPalette }
-

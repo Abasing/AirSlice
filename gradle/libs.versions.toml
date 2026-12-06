@@ -13,7 +13,9 @@ activityCompose = "1.13.0"
 kotlin = "2.4.21"
 composeBom = "2026.09.00"
 zxing = "3.5.3"
-media3 = "1.4.1"
+media3 = "1.11.1"
+nextlib = "1.11.1-0.19.0"
+cameraX = "1.4.2"
 
 [libraries]
 androidx-appcompat = { module = "androidx.appcompat:appcompat", version.ref = "appcompat" }
@@ -41,6 +43,15 @@ zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 androidx-media3-exoplayer = { module = "androidx.media3:media3-exoplayer", version.ref = "media3" }
 androidx-media3-ui = { module = "androidx.media3:media3-ui", version.ref = "media3" }
 androidx-media3-session = { module = "androidx.media3:media3-session", version.ref = "media3" }
+# NextLib (github.com/anilbeesetti/nextlib, GPL-3.0): the FFmpeg software-decoder
+# stack NextPlayer ships with — AC3/EAC3/DTS audio, HEVC/AV1/VP9 video fallbacks,
+# ASS/PGS/VobSub/DVB subtitles — used when the platform decoder cannot handle a
+# format. Licensed GPL-3.0; see NOTICE in the README.
+nextlib-media3ext = { module = "io.github.anilbeesetti:nextlib-media3ext", version.ref = "nextlib" }
+androidx-camera-core = { module = "androidx.camera:camera-core", version.ref = "cameraX" }
+androidx-camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "cameraX" }
+androidx-camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "cameraX" }
+androidx-camera-view = { module = "androidx.camera:camera-view", version.ref = "cameraX" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

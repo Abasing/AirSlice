@@ -54,6 +54,11 @@ on:
         required: false
         type: string
         default: ''
+      app_version_code:
+        description: 'Optional versionCode passed as -PappVersionCode (MAJOR*10M + MINOR*100k + PATCH*100 + dev counter)'
+        required: false
+        type: string
+        default: ''
       run_tests:
         description: 'true runs the unit test suite before building'
         required: true
@@ -127,12 +132,16 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || secrets.KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.KEY_PASSWORD }}
           APP_VERSION_NAME: ${{ inputs.app_version_name }}
+          APP_VERSION_CODE: ${{ inputs.app_version_code }}
         run: |
-          VERSION_ARG=""
+          VERSION_ARGS=""
           if [ -n "$APP_VERSION_NAME" ]; then
-            VERSION_ARG="-PappVersionName=$APP_VERSION_NAME"
+            VERSION_ARGS="$VERSION_ARGS -PappVersionName=$APP_VERSION_NAME"
           fi
-          ./gradlew ${{ inputs.apk_task }} $VERSION_ARG --stacktrace
+          if [ -n "$APP_VERSION_CODE" ]; then
+            VERSION_ARGS="$VERSION_ARGS -PappVersionCode=$APP_VERSION_CODE"
+          fi
+          ./gradlew ${{ inputs.apk_task }} $VERSION_ARGS --stacktrace
 
       - name: Verify the APK signature
         run: |
@@ -155,6 +164,63 @@ jobs:
           else
             echo "::warning::$APK is not signed with the release key (no keystore secret set)."
           fi
+
+      # Devices with 16 KB memory-page kernels (Pixel 11, Galaxy S26 series,
+      # Xiaomi 17/18, OnePlus 15 — the whole 2025/2026 flagship wave) refuse to
+      # load ELF libraries whose PT_LOAD segments are only 4 KB aligned: the
+      # app crashes at startup. Google Play has required 16 KB support since
+      # Nov 2025 for targetSdk 35+ apps. Every bundled .so — including the
+      # FFmpeg decoder stack from nextlib — is parsed straight from the APK and
+      # checked, so a future dependency bump cannot silently regress it.
+      - name: Verify 16 KB page-size alignment of native libraries
+        run: |
+          APK=$( (find app/build/outputs/apk -name '*.apk' -type f 2>/dev/null || true) | head -1)
+          if [ -z "$APK" ]; then
+            echo "No APK found for the native alignment check" >&2
+            exit 1
+          fi
+          python3 - "$APK" <<'PYEOF'
+          import struct, sys, zipfile
+
+          apk = sys.argv[1]
+          bad, checked = [], 0
+          with zipfile.ZipFile(apk) as zf:
+              for name in sorted(zf.namelist()):
+                  if not (name.startswith('lib/') and name.endswith('.so')):
+                      continue
+                  data = zf.read(name)
+                  checked += 1
+                  if len(data) < 64 or data[:4] != b'\x7fELF':
+                      bad.append((name, 'not an ELF file'))
+                      continue
+                  ei_class = data[4]
+                  if ei_class == 2:  # ELF64
+                      phoff = struct.unpack_from('<Q', data, 0x20)[0]
+                      phentsize = struct.unpack_from('<H', data, 0x36)[0]
+                      phnum = struct.unpack_from('<H', data, 0x38)[0]
+                      fmt = '<IIQQQQQQ'
+                  else:  # ELF32
+                      phoff = struct.unpack_from('<I', data, 0x1C)[0]
+                      phentsize = struct.unpack_from('<H', data, 0x2A)[0]
+                      phnum = struct.unpack_from('<H', data, 0x2C)[0]
+                      fmt = '<IIIIIIII'
+                  for i in range(phnum):
+                      off = phoff + i * phentsize
+                      if off + struct.calcsize(fmt) > len(data):
+                          bad.append((name, 'truncated program header'))
+                          break
+                      fields = struct.unpack_from(fmt, data, off)
+                      p_type, p_align = fields[0], fields[-1]
+                      if p_type == 1 and p_align < 16384:  # PT_LOAD
+                          bad.append((name, 'PT_LOAD alignment 0x%x < 0x4000' % p_align))
+                          break
+          print(f'Checked {checked} native libraries for 16 KB page-size alignment.')
+          if bad:
+              for name, why in bad:
+                  print(f'  NOT 16 KB-ALIGNED: {name} ({why})')
+              print('::error::Native libraries are not 16 KB page-size aligned — the app would crash on devices with 16 KB kernels (Pixel 11, Galaxy S26 series, Xiaomi 17/18 ...). Bump or replace the offending dependency.')
+              sys.exit(1)
+          PYEOF
 
       - name: Stage the APK
         run: |

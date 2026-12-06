@@ -234,4 +234,57 @@
     <string name="guest_aspect_stretch">Stretch</string>
     <string name="guest_aspect_zoom">Zoom</string>
     <string name="server_still_running_toast">The file server keeps running in the background — stop it from the notification</string>
+
+    <!-- 1.3.10: dock power, recent activity feed, approvals, auto-off, QR + PIN pad -->
+    <string name="server_status_stopped">Stopped</string>
+    <string name="trust_this_device">Trust this device</string>
+    <string name="clear_activity">Clear</string>
+    <string name="activity_connected">Connected</string>
+    <string name="activity_disconnected">Disconnected</string>
+    <string name="connection_approval_title">Approve connections</string>
+    <string name="connection_approval_desc">After a guest enters the correct PIN, this phone shows a one-tap Approve prompt. Devices you trust skip future prompts.</string>
+    <string name="auto_off_title">Auto-off when idle</string>
+    <string name="auto_off_desc">Stop the server automatically when no device is connected for a while</string>
+    <string name="auto_off_dialog_title">Auto-off when idle</string>
+    <string name="auto_off_disabled">Off</string>
+    <string name="auto_off_minutes_format">%1$s min</string>
+    <string name="delete">Delete</string>
+    <string name="guest_private_connect_short">Enter an address or scan the host QR code</string>
+    <string name="guest_private_connect_pin_phase">This host needs a pairing code — enter it on the pad</string>
+    <string name="guest_pin_sheet_title">Enter pairing code</string>
+    <string name="guest_waiting_approval">Waiting for the host to approve this connection…</string>
+    <string name="guest_approval_denied">The host denied this connection</string>
+    <string name="guest_invalid_qr">That QR code is not an AirSlice host</string>
+    <string name="guest_scan_qr">Scan QR code</string>
+    <string name="guest_scan_qr_hint">Point the camera at the QR shown on the host screen. Scanning never asks for a PIN.</string>
+    <string name="guest_camera_permission">Camera access is needed to scan the QR code</string>
+    <string name="guest_grant_camera">Grant camera access</string>
+    <string name="guest_use_number_pad">Use the number pad</string>
+    <string name="guest_use_text_keyboard">Use text keyboard</string>
+    <string name="guest_pin_sheet_opened">The pairing pad opened for this host</string>
+    <string name="guest_pin_required_badge">Requires pairing code</string>
+    <string name="guest_host_hint">e.g. 192.168.1.42:8080</string>
+    <!-- 1.4.0: hero power card, copyable hostname/port, inline auto-off -->
+    <string name="hero_running_title">Server is running</string>
+    <string name="hero_running_desc">Guests can browse your shared folders</string>
+    <string name="hero_off_title">Server is off</string>
+    <string name="hero_off_desc">Tap the power button to start sharing</string>
+    <string name="hero_reconnecting_title">Reconnecting…</string>
+    <string name="tap_to_copy">tap · copy</string>
+    <string name="hostname_label">Hostname</string>
+    <string name="hostname_copied">Hostname copied</string>
+    <string name="port_copied">Port copied</string>
+    <string name="port_edit_title">Change port</string>
+    <string name="port_edit_hint">1024–65535 · default 8080</string>
+    <string name="auto_off_state_never">Runs until you stop it — nothing shuts down on its own</string>
+    <string name="auto_off_state_format">Stops %1$s after the last viewer leaves</string>
+    <string name="auto_off_footnote">Saves battery — nothing is shared while idle. Guests see the server go to sleep.</string>
+    <string name="save">Save</string>
+    <string name="backspace">Backspace</string>
+    <!-- Player: decoder switch (NextPlayer engine) -->
+    <string name="guest_decoder_row">Decoder</string>
+    <string name="decoder_auto">Auto</string>
+    <string name="decoder_hardware">Hardware</string>
+    <string name="decoder_software">Software</string>
+    <string name="decoder_ffmpeg">FFmpeg</string>
 </resources>

@@ -39,6 +39,7 @@ jobs:
       title: ${{ steps.plan.outputs.title }}
       body: ${{ steps.plan.outputs.body }}
       apk_name: ${{ steps.plan.outputs.apk_name }}
+      version_code: ${{ steps.plan.outputs.version_code }}
       build_android: ${{ steps.plan.outputs.build_android }}
       build_windows: ${{ steps.plan.outputs.build_windows }}
 
@@ -82,6 +83,16 @@ jobs:
           done
 
           APK_NAME="AirSlice-${VERSION}.apk"
+
+          # versionCode for the formal release: the dev-build formula
+          # (MAJOR*10M + MINOR*100k + PATCH*100 + devCounter) with the dev
+          # counter replaced by the reserved 100-slot, so v1.4.0 (10400100)
+          # outranks every v1.4.0-dev.N build (dev.3 = 10400003) — testers
+          # can install it straight over a dev build — while dev builds of
+          # the NEXT base (1.4.1-dev.1 = 10401101) still outrank it, and
+          # every later formal release outranks both.
+          [ "${PATCH:-0}" -gt 99 ] && PATCH=99
+          VERSION_CODE=$(( MAJOR*10000000 + MINOR*100000 + PATCH*100 + 100 ))
           APP_PATHS="app/ gradle/ gradle.properties gradlew settings.gradle.kts build.gradle.kts"
           if [ -n "$LAST_MAIN" ]; then
             git diff --stat "$LAST_MAIN"..HEAD -- $APP_PATHS desktop/
@@ -177,6 +188,7 @@ jobs:
             echo "tag=$TAG"
             echo "title=AirSlice ${VERSION}"
             echo "apk_name=$APK_NAME"
+            echo "version_code=$VERSION_CODE"
             echo "build_android=$build_android"
             echo "build_windows=$build_windows"
             echo "reuse_android=$reuse_android"
@@ -218,5 +230,6 @@ jobs:
       build_windows: ${{ needs.plan.outputs.build_windows }}
       apk_task: assembleRelease
       apk_name: ${{ needs.plan.outputs.apk_name }}
+      app_version_code: ${{ needs.plan.outputs.version_code }}
       run_tests: 'true'
     secrets: inherit

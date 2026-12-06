@@ -29,6 +29,10 @@ data class SettingsUiState(
     val acceptIncomingFiles: Boolean = false,
     /** Private Stream: host invisible to automatic LAN discovery (default OFF). */
     val privateStream: Boolean = false,
+    /** One-tap sign-in: host approves each new guest after the PIN phase. */
+    val connectionApprovalRequired: Boolean = false,
+    /** Auto-off window in idle minutes with no guest connected (0 = off). */
+    val autoOffIdleMinutes: Int = 0,
     /** Top-level storage folders offered in the share picker. */
     val topLevelFolders: List<String> = emptyList(),
 )
@@ -79,6 +83,14 @@ class SettingsViewModel @Inject constructor(
             _uiState.value = _uiState.value.copy(privateStream = privateStream)
         }.launchIn(viewModelScope)
 
+        settingsRepository.getConnectionApprovalRequired().onEach { required ->
+            _uiState.value = _uiState.value.copy(connectionApprovalRequired = required)
+        }.launchIn(viewModelScope)
+
+        settingsRepository.getAutoOffIdleMinutes().onEach { minutes ->
+            _uiState.value = _uiState.value.copy(autoOffIdleMinutes = minutes)
+        }.launchIn(viewModelScope)
+
         viewModelScope.launch(Dispatchers.IO) {
             val folders = fileManager.listTopLevelFolders().map { it.absolutePath }
             _uiState.value = _uiState.value.copy(topLevelFolders = folders)
@@ -112,6 +124,18 @@ class SettingsViewModel @Inject constructor(
     fun setPrivateStream(privateStream: Boolean) {
         viewModelScope.launch {
             settingsRepository.setPrivateStream(privateStream)
+        }
+    }
+
+    fun setConnectionApprovalRequired(required: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setConnectionApprovalRequired(required)
+        }
+    }
+
+    fun setAutoOffIdleMinutes(minutes: Int) {
+        viewModelScope.launch {
+            settingsRepository.setAutoOffIdleMinutes(minutes)
         }
     }
 

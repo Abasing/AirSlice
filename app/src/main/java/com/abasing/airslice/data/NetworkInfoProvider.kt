@@ -287,15 +287,21 @@ class NetworkInfoProvider @Inject constructor(
             while (true) {
                 delay(15_000L.milliseconds)
 
-                val hasActiveTransfer = connectedSessionManager.connectedClients.value.any { client ->
-                    val t = client.currentActivity.type
-                    t == ClientActivityType.STREAMING_VIDEO ||
-                            t == ClientActivityType.DOWNLOADING ||
-                            t == ClientActivityType.UPLOADING
-                }
+                // One bad tick must not kill the fallback ticker — a throw
+                // here would end the flow's 15s refresh loop permanently.
+                try {
+                    val hasActiveTransfer = connectedSessionManager.connectedClients.value.any { client ->
+                        val t = client.currentActivity.type
+                        t == ClientActivityType.STREAMING_VIDEO ||
+                                t == ClientActivityType.DOWNLOADING ||
+                                t == ClientActivityType.UPLOADING
+                    }
 
-                if (!hasActiveTransfer) {
-                    trySend(getNetworkState(activePort))
+                    if (!hasActiveTransfer) {
+                        trySend(getNetworkState(activePort))
+                    }
+                } catch (_: Exception) {
+                    // Skip this tick; retry on the next interval
                 }
             }
         }

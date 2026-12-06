@@ -40,4 +40,19 @@ interface SettingsRepository {
      *  address + PIN connections keep working. */
     fun getPrivateStream(): Flow<Boolean>
     suspend fun setPrivateStream(privateStream: Boolean)
+
+    /** One-tap sign-in: after a guest passes the PIN phase, the host must still
+     *  approve the connection with a single tap (or a notification from the
+     *  background). Trusted devices skip the prompt. */
+    fun getConnectionApprovalRequired(): Flow<Boolean>
+    suspend fun setConnectionApprovalRequired(required: Boolean)
+
+    /** Guest IPs the host trusted once — they never see the approval prompt again. */
+    fun getTrustedApprovalIps(): Flow<Set<String>>
+    suspend fun setTrustedApprovalIps(ips: Set<String>)
+
+    /** Auto-off: stop the server after this many idle minutes with no connected
+     *  guest. 0 = never auto-stop. */
+    fun getAutoOffIdleMinutes(): Flow<Int>
+    suspend fun setAutoOffIdleMinutes(minutes: Int)
 }

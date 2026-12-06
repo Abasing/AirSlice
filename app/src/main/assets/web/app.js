@@ -69,7 +69,8 @@
             directory: 'Directory',
             folder: 'Folder',
             emptyFolder: 'This folder is empty',
-            offlineBadge: 'Offline',
+            offlineBadge: 'Disconnected',
+            reconnectingBadge: 'Reconnecting…',
             reconnectingNow: 'Connection lost — reconnecting automatically. Your library stays right where it is.',
             offlineCached: 'Offline — showing the folder you already loaded',
             noMatchQuery: (q) => `No files matching "${q}"`,
@@ -226,7 +227,8 @@
             directory: 'مجلد',
             folder: 'مجلد',
             emptyFolder: 'هذا المجلد فارغ',
-            offlineBadge: 'غير متصل',
+            offlineBadge: 'غير متصل — تم قطع الاتصال',
+            reconnectingBadge: 'إعادة الاتصال…',
             reconnectingNow: 'انقطع الاتصال — إعادة اتصال تلقائية. تبقى مكتبتك كما هي تمامًا.',
             offlineCached: 'غير متصل — عرض المجلد الذي تم تحميله مسبقًا',
             noMatchQuery: (q) => `لا توجد ملفات تطابق "${q}"`,
@@ -1006,14 +1008,14 @@
 
                 if (connBadge) {
                     const connText = connBadge.querySelector('.conn-text') || connBadge;
+                    // Color = connection STATUS (green while healthy); the text
+                    // still names the transport so users know how they connect.
+                    connBadge.className = 'connection-badge connection-connected';
                     if (data.connectionMode === 'HOTSPOT_DIRECT') {
-                        connBadge.className = 'connection-badge connection-hotspot';
                         connText.textContent = t.hotspotTurbo;
                     } else if (data.connectionMode === 'USB_TETHERING') {
-                        connBadge.className = 'connection-badge connection-usb';
                         connText.textContent = t.usbTethering;
                     } else {
-                        connBadge.className = 'connection-badge connection-wifi';
                         connText.textContent = t.wifiRouter;
                     }
                 }
@@ -2693,7 +2695,18 @@
 
     function noteFetchFailure() {
         heartbeatFailures++;
+        if (heartbeatFailures === 1 && !offlineMode) setReconnectingBadge();
         if (heartbeatFailures >= 2 && !offlineMode) setOnline(false);
+    }
+
+    /** Yellow state: the link started failing but we are still retrying. */
+    function setReconnectingBadge() {
+        const connBadge = document.getElementById('conn-badge');
+        if (connBadge) {
+            connBadge.className = 'connection-badge connection-reconnecting';
+            const text = connBadge.querySelector('.conn-text') || connBadge;
+            text.textContent = t.reconnectingBadge;
+        }
     }
 
     function setOnline(online) {
@@ -2709,7 +2722,7 @@
             text.textContent = t.offlineBadge;
         }
         if (!offlineMode && connBadge) {
-            loadServerInfo(); // restores the real connection-mode label
+            loadServerInfo(); // restores the green badge + real mode label
         }
     }
 
@@ -3749,14 +3762,51 @@
                 await loadServerInfo();
                 await loadStorageStats();
                 await loadFolder(currentPath);
+            } else if (data.pending && data.requestId) {
+                // One-tap sign-in: the host validates the PIN but wants an
+                // explicit tap on the phone. Poll until approved or denied.
+                loginError.innerText = t.waitingApproval;
+                const approved = await pollConnectionApproval(data.requestId);
+                if (approved) {
+                    hasEverAuthenticated = true;
+                    const modal = document.getElementById('login-modal');
+                    if (modal) modal.classList.add('hidden');
+                    loginError.innerText = '';
+                    pinInput.value = '';
+                    await loadServerInfo();
+                    await loadStorageStats();
+                    await loadFolder(currentPath);
+                } else {
+                    loginError.innerText = t.declined;
+                    pinInput.value = '';
+                    pinInput.focus();
+                }
             } else {
-                loginError.innerText = t.invalidPin;
+                loginError.innerText = data.error && !/HTTP/i.test(data.error)
+                    ? data.error
+                    : t.invalidPin;
                 pinInput.value = '';
                 pinInput.focus();
             }
         } catch (err) {
             loginError.innerText = t.connectionError(err.message);
         }
+    }
+
+    /** Polls /auth/check-approval until the host approves or denies (≤3 min). */
+    async function pollConnectionApproval(requestId) {
+        for (let i = 0; i < 90; i++) {
+            try {
+                const res = await fetch('/auth/check-approval?requestId=' + encodeURIComponent(requestId));
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data.status === 'APPROVED') return true;
+                    if (data.status === 'DENIED') return false;
+                }
+            } catch (err) { /* transient — keep waiting */ }
+            await new Promise((resolve) => setTimeout(resolve, 2000));
+        }
+        return false;
     }
 
     function isAudioFile(item) {
