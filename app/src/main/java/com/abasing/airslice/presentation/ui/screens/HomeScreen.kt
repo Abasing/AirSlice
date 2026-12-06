@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 
 package com.abasing.airslice.presentation.ui.screens
 
@@ -10,24 +10,19 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.res.Configuration
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
@@ -36,7 +31,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -53,21 +49,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Upload
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Usb
-import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
@@ -79,9 +76,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -94,12 +92,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -109,21 +105,22 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.abasing.airslice.R
 import com.abasing.airslice.data.HotspotHelper
+import com.abasing.airslice.data.WatchResumeStore
 import com.abasing.airslice.domain.model.ClientActivityType
 import com.abasing.airslice.domain.model.ConnectedClient
 import com.abasing.airslice.domain.model.ConnectionMode
 import com.abasing.airslice.domain.model.ServerStatus
 import com.abasing.airslice.presentation.state.HomeUiState
 import com.abasing.airslice.presentation.state.HomeViewModel
-import com.abasing.airslice.presentation.ui.theme.Hairline
 import com.abasing.airslice.presentation.ui.theme.AppColors
+import com.abasing.airslice.presentation.ui.theme.Hairline
 import com.abasing.airslice.presentation.ui.theme.HairlineStrong
 import com.abasing.airslice.presentation.ui.theme.IosAmber
 import com.abasing.airslice.presentation.ui.theme.IosBlue
@@ -136,6 +133,8 @@ import com.abasing.airslice.presentation.ui.theme.TextSecondary
 import com.abasing.airslice.presentation.ui.theme.TextTertiary
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
+import java.util.Locale
 
 fun String.toAsciiDigits(): String = buildString(length) {
     for (ch in this@toAsciiDigits) {
@@ -147,6 +146,19 @@ fun String.toAsciiDigits(): String = buildString(length) {
     }
 }
 
+/** 1:33:05 / 17:33 style clock used by the Continue chip and log rows. */
+internal fun formatWatchDuration(millis: Long): String {
+    val totalSeconds = (millis / 1000).coerceAtLeast(0L)
+    val hours = totalSeconds / 3600
+    val minutes = (totalSeconds % 3600) / 60
+    val seconds = totalSeconds % 60
+    return if (hours > 0) {
+        String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format(Locale.US, "%02d:%02d", minutes, seconds)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
@@ -155,9 +167,11 @@ fun HomeScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
-    val configuration = LocalConfiguration.current
-    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     var showInspectorSheet by remember { mutableStateOf(false) }
+    var showFoldersSheet by remember { mutableStateOf(false) }
+    var showLogSheet by remember { mutableStateOf(false) }
+    var showQrDialog by remember { mutableStateOf(false) }
+    var folderAccessDevice by remember { mutableStateOf<ConnectedClient?>(null) }
 
     val notificationReqText = stringResource(id = R.string.notification_permission_required)
     val storageReqText = stringResource(id = R.string.storage_permission_required)
@@ -168,6 +182,7 @@ fun HomeScreen(
     val shareSubjectText = stringResource(id = R.string.share_subject)
     val shareTextFormat = stringResource(id = R.string.share_text_format)
     val shareChooserTitle = stringResource(id = R.string.share_chooser_title)
+    val pinRegeneratedFormat = stringResource(id = R.string.pin_regenerated_format)
 
     val isServerRunning = uiState.serverStatus == ServerStatus.RUNNING || uiState.serverStatus == ServerStatus.RECONNECTING
     val isNetworkAvailable = uiState.networkState.isConnected && (uiState.networkState.selectedIpAddress != null)
@@ -265,7 +280,7 @@ fun HomeScreen(
             onDismissRequest = { viewModel.denyConnectionRequest(pendingReq.requestId) },
             icon = {
                 Icon(
-                    imageVector = Icons.Filled.Lock,
+                    imageVector = Icons.Filled.Computer,
                     contentDescription = stringResource(id = R.string.connection_request_title),
                     modifier = Modifier.size(32.dp),
                     tint = AppColors.IosBlue
@@ -333,7 +348,7 @@ fun HomeScreen(
             onDismissRequest = { viewModel.denyUploadRequest(pendingUpload.requestId) },
             icon = {
                 Icon(
-                    imageVector = Icons.Filled.Upload,
+                    imageVector = Icons.Filled.Computer,
                     contentDescription = stringResource(id = R.string.incoming_file_title),
                     modifier = Modifier.size(32.dp),
                     tint = AppColors.IosAmber
@@ -393,11 +408,10 @@ fun HomeScreen(
         )
     }
 
-    // Connection Inspector bottom sheet
+    // Connection Inspector bottom sheet (the dock's network pill)
     if (showInspectorSheet) {
         InspectorSheet(
             uiState = uiState,
-            isLandscape = isLandscape,
             onDismiss = { showInspectorSheet = false },
             onOpenHotspotSettings = {
                 showInspectorSheet = false
@@ -406,177 +420,761 @@ fun HomeScreen(
         )
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        bottomBar = {
-            FloatingDock(
-                mode = uiState.networkState.connectionMode,
-                onOpenInspector = { showInspectorSheet = true },
-                onOpenSettings = onOpenSettings
-            )
-        }
-    ) { innerPadding ->
+    // Scoped shared folders manager (the "+ Manage" chip)
+    if (showFoldersSheet) {
+        ScopedFoldersSheet(
+            uiState = uiState,
+            onDismiss = { showFoldersSheet = false },
+            onToggleFolder = { viewModel.toggleSharedFolder(it) },
+            onShareEverything = { viewModel.clearSharedFolders() }
+        )
+    }
+
+    // Session activity log sheet (the dock's list button)
+    if (showLogSheet) {
+        ActivityLogSheet(
+            clients = uiState.connectedClients,
+            onDismiss = { showLogSheet = false }
+        )
+    }
+
+    // Tap-to-enlarge QR sheet
+    if (showQrDialog) {
+        QrEnlargeSheet(
+            uiState = uiState,
+            onDismiss = { showQrDialog = false }
+        )
+    }
+
+    // Per-device folder access sheet (the "Folders • X/Y" pill)
+    folderAccessDevice?.let { device ->
+        DeviceFolderAccessSheet(
+            device = device,
+            uiState = uiState,
+            onDismiss = { folderAccessDevice = null },
+            onApply = { folders ->
+                viewModel.setDeviceFolderAccess(device.ipAddress.trim().removePrefix("::ffff:"), folders)
+                folderAccessDevice = null
+            }
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = 16.dp)
         ) {
 
-            // Minimalist large-title header with live status pill
+            // Top app bar: logo tile + name + unified server status pill
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 8.dp, bottom = 6.dp),
+                    .padding(top = 10.dp, bottom = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = AppColors.IosBlue.copy(alpha = 0.15f)
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_broadcast),
+                            contentDescription = null,
+                            modifier = Modifier
+                                .padding(7.dp)
+                                .size(16.dp),
+                            tint = AppColors.AccentText
+                        )
+                    }
+                    Text(
+                        text = stringResource(id = R.string.app_name),
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.4).sp,
+                        color = AppColors.TextPrimary
+                    )
+                }
+
+                StatusTogglePill(
+                    isServerRunning = isServerRunning,
+                    isReconnecting = uiState.serverStatus == ServerStatus.RECONNECTING,
+                    uptime = uiState.formattedUptime.toAsciiDigits(),
+                    onClick = { onToggleServer() }
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 108.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+
+                // Storage Access Permission Warning Banner (if missing)
+                if (!uiState.hasStorageAccess) {
+                    StoragePermissionBanner(
+                        onRequestAccess = { viewModel.requestStorageAccess(context) }
+                    )
+                }
+
+                // Storage health: grant reported but scan still empty
+                if (isServerRunning && !uiState.storageScanHealthy) {
+                    StorageHealthBanner(onRestart = { restartServer() })
+                }
+
+                // Quick action: watch another device (guest mode entry)
+                WatchDeviceCard(
+                    onOpen = {
+                        context.startActivity(Intent(context, GuestActivity::class.java))
+                    }
+                )
+
+                // Synced Continue chip from the last guest playback
+                uiState.lastWatched?.let { last ->
+                    ContinueWatchingChip(
+                        entry = last,
+                        onResume = {
+                            val intent = Intent(context, GuestActivity::class.java).apply {
+                                putExtra(GuestActivity.EXTRA_CONNECT_HOST, last.host)
+                                putExtra(GuestActivity.EXTRA_RESUME_PATH, last.path)
+                                putExtra(GuestActivity.EXTRA_RESUME_POSITION_MS, last.positionMillis)
+                            }
+                            context.startActivity(intent)
+                        }
+                    )
+                }
+
+                // Compact share card: QR, endpoint, actions, visibility, metadata
+                CompactShareCard(
+                    uiState = uiState,
+                    isServerRunning = isServerRunning,
+                    displayUrl = uiState.qrTargetUrl?.substringBefore("?")
+                        ?: uiState.networkState.serverUrl
+                        ?: "",
+                    onToggleServer = { onToggleServer() },
+                    onQrTap = { showQrDialog = true },
+                    onCopyUrl = { copyToClipboard(it, serverUrlLabel) },
+                    onShareUrl = { shareUrl(it) },
+                    onCopyPin = { copyToClipboard(it, pairingPinLabel) },
+                    onRegeneratePin = {
+                        viewModel.regeneratePin()
+                        Toast.makeText(
+                            context,
+                            String.format(pinRegeneratedFormat, uiState.pinCode),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    onSetPrivate = { viewModel.setPrivateStream(it) }
+                )
+
+                // Scoped shared folders chips + manage
+                SharedFoldersSection(
+                    uiState = uiState,
+                    onManage = { showFoldersSheet = true }
+                )
+
+                // Connected devices with per-device folder access
+                ConnectedDevicesSection(
+                    uiState = uiState,
+                    onOpenDeviceFolders = { folderAccessDevice = it },
+                    onToggleSendPermission = { viewModel.toggleDeviceSendPermission(it) },
+                    onRevokeSession = { viewModel.revokeClientSession(it) }
+                )
+            }
+        }
+
+        // Floating glass utility dock: interface pill + logs + settings
+        FloatingDock(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 18.dp),
+            mode = uiState.networkState.connectionMode,
+            onOpenInspector = { showInspectorSheet = true },
+            onOpenLogs = { showLogSheet = true },
+            onOpenSettings = onOpenSettings
+        )
+    }
+}
+
+/** Header status pill: Live • uptime (green) / Reconnecting / Stopped (red). */
+@Composable
+private fun StatusTogglePill(
+    isServerRunning: Boolean,
+    isReconnecting: Boolean,
+    uptime: String,
+    onClick: () -> Unit
+) {
+    val (label, tint, strong) = when {
+        isReconnecting -> Triple(
+            stringResource(id = R.string.reconnecting_status),
+            AppColors.IosAmber,
+            false
+        )
+        isServerRunning -> Triple(
+            stringResource(id = R.string.live_status_format, uptime),
+            AppColors.IosGreen,
+            true
+        )
+        else -> Triple(
+            stringResource(id = R.string.stop_server),
+            AppColors.IosRed,
+            false
+        )
+    }
+
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = tint.copy(alpha = 0.14f),
+        border = BorderStroke(0.5.dp, tint.copy(alpha = 0.3f)),
+        onClick = onClick,
+        modifier = Modifier.widthIn(max = 190.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            PulsingStatusDot(color = tint, pulse = isServerRunning)
+            Text(
+                text = label,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = tint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/** Full-width guest-mode entry card from the prototype. */
+@Composable
+private fun WatchDeviceCard(onOpen: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = AppColors.Surface1,
+        border = BorderStroke(0.5.dp, AppColors.Hairline),
+        onClick = onOpen,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = AppColors.Surface2
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Computer,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .padding(9.dp)
+                        .size(18.dp),
+                    tint = AppColors.TextPrimary
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Text(
-                    text = stringResource(id = R.string.app_name),
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 28.sp,
-                    letterSpacing = (-0.5).sp,
+                    text = stringResource(id = R.string.guest_mode_title),
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AppColors.TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-
-                HeaderStatusPill(
-                    uiState = uiState,
-                    isServerRunning = isServerRunning,
-                    onClick = { showInspectorSheet = true }
-                )
-            }
-
-            // Storage Access Permission Warning Banner (if missing)
-            if (!uiState.hasStorageAccess) {
-                StoragePermissionBanner(
-                    onRequestAccess = { viewModel.requestStorageAccess(context) },
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
-            }
-
-            // Guest Mode entry: browse and stream from another device on this network
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedButton(
-                    onClick = {
-                        context.startActivity(Intent(context, GuestActivity::class.java))
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Computer,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(id = R.string.guest_mode_title),
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp
-                    )
-                }
                 Text(
                     text = stringResource(id = R.string.guest_mode_hint),
-                    fontSize = 11.sp,
-                    lineHeight = 14.sp,
+                    fontSize = 12.5.sp,
                     color = AppColors.TextSecondary,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = AppColors.TextTertiary
+            )
+        }
+    }
+}
 
-            AnimatedContent(
-                targetState = isServerRunning,
-                transitionSpec = {
-                    (fadeIn(tween(400)) + slideInVertically(tween(400)) { height -> height / 3 })
-                        .togetherWith(fadeOut(tween(300)) + slideOutVertically(tween(300)) { height -> -height / 3 })
-                },
-                label = "broadcastStateTransition",
-                modifier = Modifier.fillMaxSize()
-            ) { running ->
-                if (!running) {
-                    // STANDBY: Continuity platter + pill-shaped broadcast button
-                    StandbyView(
-                        isNetworkAvailable = isNetworkAvailable,
-                        connectionMode = uiState.networkState.connectionMode,
-                        isLandscape = isLandscape,
-                        onStartBroadcast = { onToggleServer() }
-                    )
-                } else {
-                    // LIVE: hero stream card and receivers
-                    if (isLandscape) {
-                        Row(
-                            modifier = Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.Top
+/** "Continue • title (17:33) — Resume" chip synced with the guest player. */
+@Composable
+private fun ContinueWatchingChip(
+    entry: WatchResumeStore.Entry,
+    onResume: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = AppColors.Surface1,
+        border = BorderStroke(0.5.dp, AppColors.Hairline),
+        onClick = onResume,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = AppColors.IosBlue.copy(alpha = 0.15f)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .padding(4.dp)
+                        .size(14.dp),
+                    tint = AppColors.AccentText
+                )
+            }
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = stringResource(id = R.string.continue_label),
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AppColors.AccentText,
+                    maxLines = 1
+                )
+                Text(
+                    text = "•",
+                    fontSize = 12.5.sp,
+                    color = AppColors.TextTertiary
+                )
+                Text(
+                    text = entry.name.substringBeforeLast('.'),
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = AppColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Text(
+                    text = "(${formatWatchDuration(entry.positionMillis).toAsciiDigits()})",
+                    fontSize = 12.5.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = AppColors.TextSecondary,
+                    maxLines = 1
+                )
+            }
+            Text(
+                text = stringResource(id = R.string.resume),
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = AppColors.TextSecondary
+            )
+        }
+    }
+}
+
+/** Compact share card replacing the oversized QR block of the old hub. */
+@Composable
+private fun CompactShareCard(
+    uiState: HomeUiState,
+    isServerRunning: Boolean,
+    displayUrl: String,
+    onToggleServer: () -> Unit,
+    onQrTap: () -> Unit,
+    onCopyUrl: (String) -> Unit,
+    onShareUrl: (String) -> Unit,
+    onCopyPin: (String) -> Unit,
+    onRegeneratePin: () -> Unit,
+    onSetPrivate: (Boolean) -> Unit
+) {
+    val endpoint = displayUrl.substringAfter("://").ifBlank { displayUrl }
+    val isReconnecting = uiState.serverStatus == ServerStatus.RECONNECTING
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = AppColors.Surface1,
+        border = BorderStroke(0.5.dp, AppColors.Hairline),
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (isServerRunning) 1f else 0.55f)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // 116dp warm-white QR tile, tap to enlarge
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFFF4F4F6),
+                    onClick = onQrTap,
+                    enabled = uiState.qrCodeImage != null,
+                    modifier = Modifier.size(116.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (uiState.qrCodeImage != null) {
+                            Image(
+                                bitmap = uiState.qrCodeImage!!,
+                                contentDescription = stringResource(id = R.string.server_url_label),
+                                modifier = Modifier
+                                    .padding(10.dp)
+                                    .fillMaxSize()
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.Wifi,
+                                contentDescription = null,
+                                modifier = Modifier.size(28.dp),
+                                tint = Color(0xFF111215)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color.Black.copy(alpha = 0.75f),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(6.dp)
                         ) {
-                            Column(
+                            Icon(
+                                imageVector = Icons.Filled.OpenInFull,
+                                contentDescription = null,
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                if (!uiState.storageScanHealthy) {
-                                    StorageHealthBanner(onRestart = { restartServer() })
-                                }
+                                    .padding(3.dp)
+                                    .size(12.dp),
+                                tint = Color.White
+                            )
+                        }
+                    }
+                }
 
-                                StreamHeroCard(
-                                    uiState = uiState,
-                                    onEndStream = { onToggleServer() },
-                                    onCopyUrl = { copyToClipboard(it, serverUrlLabel) },
-                                    onShareUrl = { shareUrl(it) },
-                                    onCopyPin = { copyToClipboard(it, pairingPinLabel) }
+                // Right: endpoint, copy/share, visibility segmented pill
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = stringResource(id = R.string.local_browser_address),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = AppColors.TextSecondary
+                        )
+                        Text(
+                            text = endpoint.ifBlank { "—" }.toAsciiDigits(),
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = FontFamily.Monospace,
+                            color = AppColors.AccentText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.basicMarquee()
+                        )
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = AppColors.Surface2,
+                            border = BorderStroke(0.5.dp, AppColors.Hairline),
+                            onClick = { onCopyUrl(displayUrl) },
+                            enabled = displayUrl.isNotBlank(),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ContentCopy,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(13.dp),
+                                    tint = AppColors.TextPrimary
                                 )
-                            }
-
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                ConnectedReceiversSection(
-                                    clients = uiState.connectedClients,
-                                    allowedSenderIps = uiState.allowedSenderIps,
-                                    onToggleSendPermission = { viewModel.toggleDeviceSendPermission(it) },
-                                    onRevokeSession = { viewModel.revokeClientSession(it) }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(id = R.string.copy),
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = AppColors.TextPrimary
                                 )
                             }
                         }
-                    } else {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = AppColors.Surface2,
+                            border = BorderStroke(0.5.dp, AppColors.Hairline),
+                            onClick = { onShareUrl(displayUrl) },
+                            enabled = displayUrl.isNotBlank(),
+                            modifier = Modifier.weight(1f)
                         ) {
-                            if (!uiState.storageScanHealthy) {
-                                StorageHealthBanner(onRestart = { restartServer() })
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Share,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(13.dp),
+                                    tint = AppColors.TextPrimary
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(id = R.string.share),
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = AppColors.TextPrimary
+                                )
                             }
+                        }
+                    }
 
-                            StreamHeroCard(
-                                uiState = uiState,
-                                onEndStream = { onToggleServer() },
-                                onCopyUrl = { copyToClipboard(it, serverUrlLabel) },
-                                onShareUrl = { shareUrl(it) },
-                                onCopyPin = { copyToClipboard(it, pairingPinLabel) }
+                    // Public vs Private (unlisted) segmented pill
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = AppColors.Surface2,
+                        border = BorderStroke(0.5.dp, AppColors.Hairline)
+                    ) {
+                        Row(modifier = Modifier.padding(2.dp)) {
+                            VisibilitySegmentButton(
+                                label = stringResource(id = R.string.visibility_public),
+                                selected = !uiState.privateStream,
+                                onClick = { onSetPrivate(false) },
+                                modifier = Modifier.weight(1f)
                             )
+                            VisibilitySegmentButton(
+                                label = stringResource(id = R.string.visibility_private),
+                                selected = uiState.privateStream,
+                                onClick = { onSetPrivate(true) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
 
-                            ConnectedReceiversSection(
-                                clients = uiState.connectedClients,
-                                allowedSenderIps = uiState.allowedSenderIps,
-                                onToggleSendPermission = { viewModel.toggleDeviceSendPermission(it) },
-                                onRevokeSession = { viewModel.revokeClientSession(it) }
+            // Metadata strip: Port | PIN (tap to regenerate) | visibility note
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(0.dp)),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = stringResource(id = R.string.port_tile),
+                        fontSize = 12.sp,
+                        color = AppColors.TextSecondary
+                    )
+                    Text(
+                        text = (uiState.activeServerPort?.toString()
+                            ?: uiState.networkState.selectedPort.toString()).toAsciiDigits(),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = AppColors.TextPrimary
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = AppColors.Surface2,
+                    onClick = {
+                        if (isServerRunning && uiState.isPinRequired && uiState.pinCode.isNotEmpty()) {
+                            onRegeneratePin()
+                        } else {
+                            onCopyPin(uiState.pinCode)
+                        }
+                    },
+                    enabled = isServerRunning && uiState.isPinRequired && uiState.pinCode.isNotEmpty()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            text = stringResource(id = R.string.pin_tile),
+                            fontSize = 12.sp,
+                            color = AppColors.TextSecondary
+                        )
+                        Text(
+                            text = ("\u202D" + uiState.pinCode.toAsciiDigits() + "\u202C"),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = FontFamily.Monospace,
+                            color = AppColors.AccentText
+                        )
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = stringResource(id = R.string.regenerate_pin),
+                            modifier = Modifier.size(12.dp),
+                            tint = AppColors.TextTertiary
+                        )
+                    }
+                }
+
+                Text(
+                    text = stringResource(
+                        id = if (uiState.privateStream) R.string.visibility_unlisted
+                        else R.string.visibility_discoverable
+                    ),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (uiState.privateStream) AppColors.IosAmber else AppColors.TextSecondary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VisibilitySegmentButton(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (selected) AppColors.Surface1 else Color.Transparent)
+            .clickable { onClick() }
+            .padding(vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) AppColors.TextPrimary else AppColors.TextSecondary,
+            maxLines = 1
+        )
+    }
+}
+
+/** Scoped shared folders chips + "+ Manage" pill. */
+@Composable
+private fun SharedFoldersSection(
+    uiState: HomeUiState,
+    onManage: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stringResource(id = R.string.shared_folders_title),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = AppColors.TextPrimary
+            )
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = AppColors.IosBlue.copy(alpha = 0.15f),
+                onClick = onManage
+            ) {
+                Text(
+                    text = stringResource(id = R.string.manage_folders),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AppColors.AccentText,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        }
+
+        if (uiState.sharedFolders.isEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = AppColors.Surface1,
+                border = BorderStroke(0.5.dp, AppColors.Hairline),
+                onClick = onManage,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(id = R.string.no_folders_shared),
+                        fontSize = 12.5.sp,
+                        color = AppColors.TextSecondary
+                    )
+                    Text(
+                        text = stringResource(id = R.string.add_folder),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AppColors.AccentText
+                    )
+                }
+            }
+        } else {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                uiState.sharedFolders.sorted().forEach { folderPath ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = AppColors.Surface1,
+                        border = BorderStroke(0.5.dp, AppColors.Hairline),
+                        onClick = onManage
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Folder,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = AppColors.AccentText
+                            )
+                            Text(
+                                text = File(folderPath).name,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = AppColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -584,6 +1182,875 @@ fun HomeScreen(
             }
         }
     }
+}
+
+/** Connected devices with per-device folder access pills and upload toggles. */
+@Composable
+private fun ConnectedDevicesSection(
+    uiState: HomeUiState,
+    onOpenDeviceFolders: (ConnectedClient) -> Unit,
+    onToggleSendPermission: (String) -> Unit,
+    onRevokeSession: (String) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stringResource(
+                    id = R.string.connected_devices_title,
+                    uiState.connectedClients.size.toString().toAsciiDigits()
+                ),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = AppColors.TextPrimary
+            )
+            Text(
+                text = stringResource(id = R.string.per_device_access),
+                fontSize = 11.5.sp,
+                color = AppColors.TextSecondary
+            )
+        }
+
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = AppColors.Surface1,
+            border = BorderStroke(0.5.dp, AppColors.Hairline),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            if (uiState.connectedClients.isEmpty()) {
+                Text(
+                    text = stringResource(id = R.string.no_devices_connected),
+                    fontSize = 13.sp,
+                    color = AppColors.TextSecondary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 16.dp)
+                )
+            } else {
+                Column {
+                    uiState.connectedClients.forEachIndexed { index, client ->
+                        DeviceRow(
+                            client = client,
+                            uiState = uiState,
+                            onOpenFolders = { onOpenDeviceFolders(client) },
+                            onToggleSend = {
+                                onToggleSendPermission(client.ipAddress.trim().removePrefix("::ffff:"))
+                            },
+                            onRevoke = { onRevokeSession(client.sessionId) }
+                        )
+                        if (index < uiState.connectedClients.lastIndex) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp)
+                                    .height(0.5.dp)
+                                    .background(AppColors.HairlineStrong)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeviceRow(
+    client: ConnectedClient,
+    uiState: HomeUiState,
+    onOpenFolders: () -> Unit,
+    onToggleSend: () -> Unit,
+    onRevoke: () -> Unit
+) {
+    val (activityType, targetFileName) = client.currentActivity
+
+    val defaultVideoName = stringResource(id = R.string.default_video_name)
+    val defaultFileName = stringResource(id = R.string.default_file_name)
+    val defaultMediaName = stringResource(id = R.string.default_media_name)
+    val defaultStorageName = stringResource(id = R.string.default_storage_name)
+
+    val (activityText, activityColor) = when (activityType) {
+        ClientActivityType.STREAMING_VIDEO -> Pair(
+            stringResource(id = R.string.client_activity_streaming, targetFileName ?: defaultVideoName),
+            AppColors.IosGreen
+        )
+        ClientActivityType.DOWNLOADING -> Pair(
+            stringResource(id = R.string.client_activity_downloading, targetFileName ?: defaultFileName),
+            AppColors.AccentText
+        )
+        ClientActivityType.UPLOADING -> Pair(
+            stringResource(id = R.string.client_activity_uploading, targetFileName ?: defaultFileName),
+            AppColors.IosAmber
+        )
+        ClientActivityType.VIEWING_MEDIA -> Pair(
+            stringResource(id = R.string.client_activity_viewing, targetFileName ?: defaultMediaName),
+            AppColors.AccentText
+        )
+        ClientActivityType.BROWSING -> Pair(
+            stringResource(id = R.string.client_activity_browsing, targetFileName ?: defaultStorageName),
+            AppColors.TextSecondary
+        )
+        ClientActivityType.IDLE -> Pair(
+            stringResource(id = R.string.client_activity_idle),
+            AppColors.IosGreen
+        )
+    }
+
+    val maySendFiles = client.ipAddress.trim().removePrefix("::ffff:") in uiState.allowedSenderIps
+
+    // Per-device folder summary: candidates = the host's current share scope
+    val candidates: List<String> = if (uiState.sharedFolders.isNotEmpty()) {
+        uiState.sharedFolders.sorted()
+    } else {
+        uiState.topLevelFolders
+    }
+    val allowedSet: Set<String> = uiState.deviceFolderMap[
+        client.ipAddress.trim().removePrefix("::ffff:")
+    ] ?: candidates.toSet()
+    val allowedCount = allowedSet.count { it in candidates }
+    val folderSummary = if (candidates.isEmpty()) {
+        stringResource(id = R.string.folders_count_zero)
+    } else {
+        stringResource(
+            id = R.string.folders_count_format,
+            allowedCount.toString().toAsciiDigits(),
+            candidates.size.toString().toAsciiDigits()
+        )
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = AppColors.Surface2
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Computer,
+                contentDescription = null,
+                modifier = Modifier
+                    .padding(9.dp)
+                    .size(16.dp),
+                tint = AppColors.AccentText
+            )
+        }
+
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = client.deviceAndBrowser,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = AppColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = client.ipAddress.toAsciiDigits(),
+                fontSize = 11.5.sp,
+                fontFamily = FontFamily.Monospace,
+                color = AppColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = stringResource(id = R.string.online),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = AppColors.IosGreen
+                )
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = AppColors.IosBlue.copy(alpha = 0.15f),
+                    onClick = onOpenFolders
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Folder,
+                            contentDescription = null,
+                            modifier = Modifier.size(12.dp),
+                            tint = AppColors.AccentText
+                        )
+                        Text(
+                            text = stringResource(id = R.string.folders_pill_format, folderSummary),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = AppColors.AccentText,
+                            maxLines = 1
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = AppColors.Surface2,
+                    onClick = onToggleSend
+                ) {
+                    Text(
+                        text = stringResource(
+                            id = if (maySendFiles) R.string.send_files_allowed else R.string.send_files_view_only
+                        ),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = AppColors.TextSecondary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = activityText,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = activityColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = AppColors.IosRed.copy(alpha = 0.14f),
+            onClick = onRevoke
+        ) {
+            Text(
+                text = stringResource(id = R.string.disconnect),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = AppColors.IosRed,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+            )
+        }
+    }
+}
+
+/** Floating frosted dock: transport pill, activity log and settings. */
+@Composable
+private fun FloatingDock(
+    modifier: Modifier = Modifier,
+    mode: ConnectionMode,
+    onOpenInspector: () -> Unit,
+    onOpenLogs: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = Surface2.copy(alpha = 0.88f),
+            border = BorderStroke(0.5.dp, AppColors.HairlineStrong),
+            shadowElevation = 16.dp,
+            onClick = onOpenInspector,
+            modifier = Modifier
+                .weight(1f)
+                .height(48.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                PulsingStatusDot(
+                    color = if (mode == ConnectionMode.DISCONNECTED) AppColors.TextTertiary else AppColors.IosGreen,
+                    pulse = mode != ConnectionMode.DISCONNECTED
+                )
+                Text(
+                    text = when (mode) {
+                        ConnectionMode.HOTSPOT_DIRECT -> stringResource(id = R.string.hotspot_turbo_short)
+                        ConnectionMode.USB_TETHERING -> stringResource(id = R.string.usb_tethering_short)
+                        ConnectionMode.WIFI_ROUTER -> stringResource(id = R.string.wifi_router_short)
+                        ConnectionMode.DISCONNECTED -> stringResource(id = R.string.offline_short)
+                    },
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AppColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = Icons.Filled.KeyboardArrowUp,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp),
+                    tint = AppColors.TextSecondary
+                )
+            }
+        }
+
+        Surface(
+            shape = CircleShape,
+            color = Surface2.copy(alpha = 0.88f),
+            border = BorderStroke(0.5.dp, AppColors.HairlineStrong),
+            shadowElevation = 16.dp,
+            onClick = onOpenLogs,
+            modifier = Modifier.size(48.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.List,
+                    contentDescription = stringResource(id = R.string.recent_activity),
+                    modifier = Modifier.size(18.dp),
+                    tint = AppColors.TextPrimary
+                )
+            }
+        }
+
+        Surface(
+            shape = CircleShape,
+            color = Surface2.copy(alpha = 0.88f),
+            border = BorderStroke(0.5.dp, AppColors.HairlineStrong),
+            shadowElevation = 16.dp,
+            onClick = onOpenSettings,
+            modifier = Modifier.size(48.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Filled.Settings,
+                    contentDescription = stringResource(id = R.string.settings_title),
+                    modifier = Modifier.size(18.dp),
+                    tint = AppColors.TextPrimary
+                )
+            }
+        }
+    }
+}
+
+/** Scoped shared folders manager sheet (the global host pool). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ScopedFoldersSheet(
+    uiState: HomeUiState,
+    onDismiss: () -> Unit,
+    onToggleFolder: (String) -> Unit,
+    onShareEverything: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = AppColors.Surface1,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(id = R.string.scoped_folders_title),
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AppColors.TextPrimary
+                )
+                Text(
+                    text = stringResource(id = R.string.scoped_folders_subtitle),
+                    fontSize = 12.5.sp,
+                    color = AppColors.TextSecondary
+                )
+            }
+
+            if (uiState.topLevelFolders.isEmpty()) {
+                Text(
+                    text = stringResource(id = R.string.shared_folders_none_found),
+                    fontSize = 13.sp,
+                    color = AppColors.TextSecondary,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                )
+            } else {
+                uiState.topLevelFolders.forEach { folderPath ->
+                    val active = folderPath in uiState.sharedFolders
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = AppColors.Surface2,
+                        border = BorderStroke(0.5.dp, AppColors.Hairline),
+                        onClick = { onToggleFolder(folderPath) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = File(folderPath).name,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = AppColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = stringResource(id = R.string.folder_item_subtitle),
+                                    fontSize = 11.5.sp,
+                                    color = AppColors.TextSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                            OledSwitch(checked = active, onCheckedChange = { onToggleFolder(folderPath) })
+                        }
+                    }
+                }
+            }
+
+            if (uiState.sharedFolders.isNotEmpty()) {
+                TextButton(onClick = onShareEverything) {
+                    Text(
+                        text = stringResource(id = R.string.shared_folders_share_all),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AppColors.AccentText
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = AppColors.Surface2,
+                onClick = onDismiss,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = stringResource(id = R.string.close),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AppColors.TextPrimary
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Per-connected-device folder access sheet from the redesign prototype. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DeviceFolderAccessSheet(
+    device: ConnectedClient,
+    uiState: HomeUiState,
+    onDismiss: () -> Unit,
+    onApply: (Set<String>) -> Unit
+) {
+    val deviceIp = device.ipAddress.trim().removePrefix("::ffff:")
+    val candidates: List<String> = if (uiState.sharedFolders.isNotEmpty()) {
+        uiState.sharedFolders.sorted()
+    } else {
+        uiState.topLevelFolders
+    }
+    var selection by remember(deviceIp, candidates) {
+        mutableStateOf(
+            (uiState.deviceFolderMap[deviceIp] ?: candidates.toSet()).filter { it in candidates }.toSet()
+        )
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = AppColors.Surface1,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = stringResource(
+                            id = R.string.device_folders_title_format,
+                            device.deviceAndBrowser
+                        ),
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AppColors.TextPrimary
+                    )
+                    Text(
+                        text = stringResource(
+                            id = R.string.device_folders_subtitle,
+                            device.deviceAndBrowser,
+                            deviceIp.toAsciiDigits()
+                        ),
+                        fontSize = 12.5.sp,
+                        lineHeight = 16.sp,
+                        color = AppColors.TextSecondary
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = AppColors.IosBlue.copy(alpha = 0.15f)
+                ) {
+                    Text(
+                        text = stringResource(
+                            id = R.string.folders_count_format,
+                            selection.size.toString().toAsciiDigits(),
+                            candidates.size.toString().toAsciiDigits()
+                        ),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = AppColors.AccentText,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+
+            if (candidates.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = AppColors.Surface2,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = stringResource(id = R.string.device_folders_empty),
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = AppColors.TextPrimary
+                        )
+                        Text(
+                            text = stringResource(id = R.string.device_folders_empty_hint),
+                            fontSize = 12.sp,
+                            color = AppColors.TextSecondary
+                        )
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    candidates.forEach { folderPath ->
+                        val allowed = folderPath in selection
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = AppColors.Surface2,
+                            border = BorderStroke(0.5.dp, AppColors.Hairline),
+                            onClick = {
+                                selection = if (allowed) selection - folderPath else selection + folderPath
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = File(folderPath).name,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = AppColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = stringResource(id = R.string.folder_item_subtitle),
+                                        fontSize = 11.5.sp,
+                                        color = AppColors.TextSecondary,
+                                        maxLines = 1
+                                    )
+                                }
+                                OledSwitch(
+                                    checked = allowed,
+                                    onCheckedChange = {
+                                        selection = if (allowed) selection - folderPath else selection + folderPath
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Button(
+                onClick = { onApply(selection) },
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = AppColors.IosBlue),
+                contentPadding = PaddingValues(vertical = 13.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+            ) {
+                Text(
+                    text = stringResource(id = R.string.apply),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White
+                )
+            }
+        }
+    }
+}
+
+/** Recent session activity, straight from the live client tracker. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ActivityLogSheet(
+    clients: List<ConnectedClient>,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = AppColors.Surface1,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(id = R.string.recent_activity),
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AppColors.TextPrimary
+                )
+                Text(
+                    text = stringResource(id = R.string.live_session),
+                    fontSize = 12.sp,
+                    color = AppColors.TextSecondary
+                )
+            }
+
+            if (clients.isEmpty()) {
+                Text(
+                    text = stringResource(id = R.string.no_devices_connected),
+                    fontSize = 13.sp,
+                    color = AppColors.TextSecondary,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                )
+            } else {
+                clients.forEach { client ->
+                    val (activityType, targetFileName) = client.currentActivity
+                    val title = when (activityType) {
+                        ClientActivityType.STREAMING_VIDEO ->
+                            stringResource(id = R.string.client_activity_streaming, targetFileName ?: "")
+                        ClientActivityType.DOWNLOADING ->
+                            stringResource(id = R.string.client_activity_downloading, targetFileName ?: "")
+                        ClientActivityType.UPLOADING ->
+                            stringResource(id = R.string.client_activity_uploading, targetFileName ?: "")
+                        ClientActivityType.VIEWING_MEDIA ->
+                            stringResource(id = R.string.client_activity_viewing, targetFileName ?: "")
+                        ClientActivityType.BROWSING ->
+                            stringResource(id = R.string.client_activity_browsing, targetFileName ?: "")
+                        ClientActivityType.IDLE ->
+                            stringResource(id = R.string.client_activity_idle)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = AppColors.Surface2,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = title,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = AppColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${client.deviceAndBrowser} (${client.ipAddress.toAsciiDigits()})",
+                                    fontSize = 11.5.sp,
+                                    color = AppColors.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = formatRelativeTime(client.lastActiveMillis),
+                                fontSize = 11.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = AppColors.TextSecondary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatRelativeTime(timestampMillis: Long): String {
+    val seconds = (System.currentTimeMillis() - timestampMillis) / 1000
+    return when {
+        seconds < 60 -> "now"
+        seconds < 3600 -> "${seconds / 60}m"
+        else -> "${seconds / 3600}h"
+    }
+}
+
+/** Tap-to-enlarge QR sheet with endpoint + PIN. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun QrEnlargeSheet(
+    uiState: HomeUiState,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = AppColors.Surface1,
+            border = BorderStroke(0.5.dp, AppColors.HairlineStrong)
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = stringResource(id = R.string.qr_sheet_title),
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AppColors.TextPrimary
+                )
+
+                uiState.qrCodeImage?.let { qr ->
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color.White
+                    ) {
+                        Image(
+                            bitmap = qr,
+                            contentDescription = stringResource(id = R.string.server_url_label),
+                            modifier = Modifier
+                                .padding(12.dp)
+                                .size(240.dp)
+                        )
+                    }
+                }
+
+                Text(
+                    text = (uiState.qrTargetUrl?.substringBefore("?") ?: "").toAsciiDigits(),
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = FontFamily.Monospace,
+                    color = AppColors.AccentText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                if (uiState.isPinRequired && uiState.pinCode.isNotEmpty()) {
+                    Text(
+                        text = stringResource(id = R.string.pin_prefix, uiState.pinCode.toAsciiDigits()),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AppColors.TextPrimary
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = AppColors.Surface2,
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(modifier = Modifier.padding(vertical = 11.dp), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = stringResource(id = R.string.close),
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = AppColors.TextPrimary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** iOS-style switch in the accent blue the prototype paints. */
+@Composable
+private fun OledSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Switch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        colors = SwitchDefaults.colors(
+            checkedThumbColor = Color.White,
+            checkedTrackColor = AppColors.IosBlue,
+            checkedBorderColor = AppColors.IosBlue,
+            uncheckedThumbColor = Color.White,
+            uncheckedTrackColor = AppColors.Surface3,
+            uncheckedBorderColor = AppColors.HairlineStrong
+        )
+    )
 }
 
 /**
@@ -602,7 +2069,7 @@ private fun StorageHealthBanner(onRestart: () -> Unit) {
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = AppColors.Surface2,
-        border = androidx.compose.foundation.BorderStroke(1.dp, AppColors.IosAmber.copy(alpha = 0.45f)),
+        border = BorderStroke(1.dp, AppColors.IosAmber.copy(alpha = 0.45f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
@@ -636,819 +2103,108 @@ private fun StorageHealthBanner(onRestart: () -> Unit) {
     }
 }
 
-/** Compact live status pill in the header: Standby, Reconnecting, or Live with uptime. */
 @Composable
-private fun HeaderStatusPill(
-    uiState: HomeUiState,
-    isServerRunning: Boolean,
-    onClick: () -> Unit
-) {
-    val isReconnecting = uiState.serverStatus == ServerStatus.RECONNECTING
-
-    val label = when {
-        isReconnecting -> stringResource(id = R.string.reconnecting_status)
-        isServerRunning -> stringResource(id = R.string.live_status_format, uiState.formattedUptime.toAsciiDigits())
-        else -> stringResource(id = R.string.standby)
-    }
-    val dotColor = when {
-        isReconnecting -> AppColors.IosAmber
-        isServerRunning -> AppColors.IosGreen
-        else -> AppColors.TextTertiary
-    }
-
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = AppColors.Surface1,
-        border = androidx.compose.foundation.BorderStroke(0.5.dp, AppColors.HairlineStrong),
-        onClick = onClick,
-        modifier = Modifier.widthIn(max = 180.dp)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)
-        ) {
-            PulsingStatusDot(color = dotColor, pulse = isServerRunning)
-            Text(
-                text = label,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (isServerRunning) AppColors.TextPrimary else AppColors.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-/** Frosted platter with radar rings — the AirDrop-style standby centerpiece. */
-@Composable
-private fun StandbyView(
-    isNetworkAvailable: Boolean,
-    connectionMode: ConnectionMode,
-    isLandscape: Boolean,
-    onStartBroadcast: () -> Unit
-) {
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(if (isLandscape) 10.dp else 16.dp)
-        ) {
-            BroadcastPlatter(connectionMode = connectionMode)
-
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(horizontal = 16.dp)
-            ) {
-                Text(
-                    text = if (!isNetworkAvailable)
-                        stringResource(id = R.string.no_network_connection)
-                    else
-                        stringResource(id = R.string.ready_to_broadcast),
-                    fontSize = if (isLandscape) 18.sp else 20.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.3).sp,
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    text = if (!isNetworkAvailable)
-                        stringResource(id = R.string.connect_network_subtitle)
-                    else
-                        stringResource(id = R.string.broadcast_subtitle),
-                    fontSize = if (isLandscape) 12.sp else 14.sp,
-                    lineHeight = if (isLandscape) 16.sp else 20.sp,
-                    color = AppColors.TextSecondary,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            StartBroadcastButton(
-                enabled = isNetworkAvailable,
-                compact = isLandscape,
-                onClick = onStartBroadcast
-            )
-        }
-    }
-}
-
-@Composable
-private fun BroadcastPlatter(connectionMode: ConnectionMode) {
-    Box(
-        modifier = Modifier.size(204.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        // Apple Continuity radar rings
-        RadarRing(delayMillis = 0)
-        RadarRing(delayMillis = 1800)
-
-        // Static middle ring
-        Box(
-            modifier = Modifier
-                .size(122.dp)
-                .clip(CircleShape)
-                .border(0.5.dp, AppColors.HairlineStrong, CircleShape)
-        )
-
-        // Center frosted squircle platter
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
-                .size(110.dp)
-                .clip(RoundedCornerShape(30.dp))
-                .background(
-                    Brush.verticalGradient(listOf(AppColors.Surface2, AppColors.DeepInk))
-                )
-                .border(0.5.dp, AppColors.HairlineStrong, RoundedCornerShape(30.dp))
-                .padding(12.dp),
-            verticalArrangement = Arrangement.Center
-        ) {
-            Icon(
-                painter = painterResource(id = R.drawable.ic_broadcast),
-                contentDescription = null,
-                modifier = Modifier.size(38.dp),
-                tint = AppColors.TextPrimary
-            )
-            Text(
-                text = when (connectionMode) {
-                    ConnectionMode.HOTSPOT_DIRECT -> stringResource(id = R.string.hotspot_turbo_short)
-                    ConnectionMode.USB_TETHERING -> stringResource(id = R.string.usb_tethering_short)
-                    ConnectionMode.WIFI_ROUTER -> stringResource(id = R.string.wifi_router_short)
-                    ConnectionMode.DISCONNECTED -> stringResource(id = R.string.offline_short)
-                },
-                fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = AppColors.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-private fun RadarRing(delayMillis: Int) {
-    val transition = rememberInfiniteTransition(label = "radarRing")
-    val scale by transition.animateFloat(
-        initialValue = 0.86f,
-        targetValue = 1.4f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3600, delayMillis = delayMillis, easing = LinearEasing)
-        ),
-        label = "radarScale"
-    )
-    val ringAlpha by transition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3600, delayMillis = delayMillis, easing = LinearEasing)
-        ),
-        label = "radarAlpha"
-    )
-
-    Box(
-        modifier = Modifier
-            .size(196.dp)
-            .scale(scale)
-            .clip(CircleShape)
-            .border(1.dp, AppColors.TextPrimary.copy(alpha = ringAlpha * 0.3f), CircleShape)
-    )
-}
-
-/** Crisp pill-shaped primary action — deliberately NOT a power circle. */
-@Composable
-private fun StartBroadcastButton(
-    enabled: Boolean,
-    compact: Boolean,
-    onClick: () -> Unit
-) {
-    val background = if (enabled) Color.White else AppColors.Surface3
-    val contentColor = if (enabled) Color.Black else AppColors.TextSecondary
-
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(background)
-            .clickable(enabled = enabled) { onClick() }
-            .padding(horizontal = 24.dp, vertical = if (compact) 10.dp else 13.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Icon(
-                painter = painterResource(id = R.drawable.ic_play),
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                tint = contentColor
-            )
-            Text(
-                text = stringResource(id = R.string.start_broadcast),
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = (-0.2).sp,
-                color = contentColor
-            )
-        }
-    }
-}
-
-/** Live hero card: status row, QR squircle, endpoint and pill actions, telemetry. */
-@Composable
-private fun StreamHeroCard(
-    uiState: HomeUiState,
-    onEndStream: () -> Unit,
-    onCopyUrl: (String) -> Unit,
-    onShareUrl: (String) -> Unit,
-    onCopyPin: (String) -> Unit
-) {
-    val isReconnecting = uiState.serverStatus == ServerStatus.RECONNECTING
-    val port = uiState.activeServerPort ?: uiState.networkState.selectedPort
-
-    // The QR carries the pairing token; the visible endpoint stays clean.
-    // Prefer the QR target: it is built from the port the server actually
-    // bound to, while the generic network observation can still carry a
-    // phantom alternate port between observations.
-    val displayUrl = remember(uiState.qrTargetUrl, uiState.networkState.serverUrl) {
-        uiState.qrTargetUrl?.substringBefore("?")
-            ?: uiState.networkState.serverUrl
-            ?: ""
-    }
-
-    Surface(
-        shape = RoundedCornerShape(26.dp),
-        color = AppColors.Surface1,
-        border = androidx.compose.foundation.BorderStroke(0.5.dp, AppColors.Hairline),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            // Top bar: live status + End Stream
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    PulsingStatusDot(color = if (isReconnecting) AppColors.IosAmber else AppColors.IosGreen, pulse = true)
-                    Text(
-                        text = if (isReconnecting)
-                            stringResource(id = R.string.reconnecting_status)
-                        else
-                            stringResource(id = R.string.live_status_format, uiState.formattedUptime.toAsciiDigits()),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = AppColors.TextPrimary
-                    )
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = AppColors.IosRed.copy(alpha = 0.15f),
-                    onClick = onEndStream
-                ) {
-                    Text(
-                        text = stringResource(id = R.string.end_stream),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = AppColors.IosRed,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
-                    )
-                }
-            }
-
-            // QR + endpoint panel
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = AppColors.DeepInk,
-                border = androidx.compose.foundation.BorderStroke(0.5.dp, AppColors.Hairline),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (uiState.qrCodeImage != null) {
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = AppColors.TextPrimary,
-                            shadowElevation = 6.dp
-                        ) {
-                            Image(
-                                bitmap = uiState.qrCodeImage!!,
-                                contentDescription = stringResource(id = R.string.server_url_label),
-                                modifier = Modifier
-                                    .padding(10.dp)
-                                    .size(150.dp)
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = displayUrl.toAsciiDigits(),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        fontFamily = FontFamily.Monospace,
-                        color = AppColors.IosBlue,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.basicMarquee()
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = AppColors.Surface2,
-                            onClick = { onCopyUrl(displayUrl) },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 9.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_content_copy),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(14.dp),
-                                    tint = AppColors.TextPrimary.copy(alpha = 0.85f)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = stringResource(id = R.string.copy),
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = AppColors.TextPrimary
-                                )
-                            }
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = AppColors.Surface2,
-                            onClick = { onShareUrl(displayUrl) },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 9.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_public),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(14.dp),
-                                    tint = AppColors.TextPrimary.copy(alpha = 0.85f)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = stringResource(id = R.string.share),
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = AppColors.TextPrimary
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Telemetry bento strip: Port / PIN or Route / Receivers
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                TelemetryTile(
-                    label = stringResource(id = R.string.port_tile),
-                    value = port.toString().toAsciiDigits(),
-                    modifier = Modifier.weight(1f)
-                )
-
-                if (uiState.isPinRequired && uiState.pinCode.isNotEmpty()) {
-                    TelemetryTile(
-                        label = stringResource(id = R.string.pin_tile),
-                        value = ("\u202D" + uiState.pinCode.toAsciiDigits() + "\u202C"),
-                        valueColor = AppColors.IosBlue,
-                        onClick = { onCopyPin(uiState.pinCode) },
-                        modifier = Modifier.weight(1f)
-                    )
-                } else {
-                    TelemetryTile(
-                        label = stringResource(id = R.string.connection_topology_label),
-                        value = when (uiState.networkState.connectionMode) {
-                            ConnectionMode.HOTSPOT_DIRECT -> stringResource(id = R.string.topology_hotspot_title)
-                            ConnectionMode.USB_TETHERING -> stringResource(id = R.string.topology_usb_title)
-                            ConnectionMode.WIFI_ROUTER -> stringResource(id = R.string.topology_wifi_title)
-                            ConnectionMode.DISCONNECTED -> stringResource(id = R.string.topology_offline_title)
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                TelemetryTile(
-                    label = stringResource(id = R.string.receivers_tile),
-                    value = uiState.connectedClients.size.toString().toAsciiDigits(),
-                    valueColor = if (uiState.connectedClients.isEmpty()) AppColors.TextSecondary else AppColors.IosGreen,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TelemetryTile(
-    label: String,
-    value: String,
+private fun PulsingStatusDot(
     modifier: Modifier = Modifier,
-    valueColor: Color = AppColors.TextPrimary,
-    onClick: (() -> Unit)? = null
+    color: Color = AppColors.IosGreen,
+    pulse: Boolean = true
 ) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = AppColors.DeepInk,
-        border = androidx.compose.foundation.BorderStroke(0.5.dp, AppColors.Hairline),
-        onClick = onClick ?: {},
-        enabled = onClick != null,
-        modifier = modifier
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = label,
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Medium,
-                color = AppColors.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = value,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = valueColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+    val dotAlpha = if (pulse) {
+        val infiniteTransition = rememberInfiniteTransition(label = "pulseDotTransition")
+        val animated by infiniteTransition.animateFloat(
+            initialValue = 0.3f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 800, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "dotAlpha"
+        )
+        animated
+    } else {
+        1f
     }
+
+    Box(
+        modifier = modifier
+            .size(8.dp)
+            .graphicsLayer { alpha = dotAlpha }
+            .clip(CircleShape)
+            .background(color)
+    )
 }
 
-/** iOS inset-grouped list of connected browser receivers. */
 @Composable
-private fun ConnectedReceiversSection(
-    clients: List<ConnectedClient>,
-    allowedSenderIps: Set<String>,
-    onToggleSendPermission: (String) -> Unit,
-    onRevokeSession: (String) -> Unit
+private fun StoragePermissionBanner(
+    onRequestAccess: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = AppColors.IosRed.copy(alpha = 0.14f),
+        border = BorderStroke(0.5.dp, AppColors.IosRed.copy(alpha = 0.35f)),
+        modifier = modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp),
+                .padding(14.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = stringResource(id = R.string.connected_devices_title, clients.size.toString().toAsciiDigits()),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.8.sp,
-                color = AppColors.TextSecondary
-            )
-        }
-
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = AppColors.Surface1,
-            border = androidx.compose.foundation.BorderStroke(0.5.dp, AppColors.Hairline),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            if (clients.isEmpty()) {
-                Text(
-                    text = stringResource(id = R.string.no_active_sessions),
-                    fontSize = 13.sp,
-                    color = AppColors.TextSecondary,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 14.dp)
-                )
-            } else {
-                Column {
-                    clients.forEachIndexed { index, client ->
-                        ReceiverRow(
-                            client = client,
-                            maySendFiles = client.ipAddress.trim().removePrefix("::ffff:") in allowedSenderIps,
-                            onToggleSend = { onToggleSendPermission(client.ipAddress.trim().removePrefix("::ffff:")) },
-                            onRevoke = { onRevokeSession(client.sessionId) }
-                        )
-                        if (index < clients.lastIndex) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp)
-                                    .height(0.5.dp)
-                                    .background(AppColors.HairlineStrong)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ReceiverRow(
-    client: ConnectedClient,
-    maySendFiles: Boolean,
-    onToggleSend: () -> Unit,
-    onRevoke: () -> Unit
-) {
-    val (activityType, targetFileName) = client.currentActivity
-
-    val defaultVideoName = stringResource(id = R.string.default_video_name)
-    val defaultFileName = stringResource(id = R.string.default_file_name)
-    val defaultMediaName = stringResource(id = R.string.default_media_name)
-    val defaultStorageName = stringResource(id = R.string.default_storage_name)
-
-    val (activityText, activityColor) = when (activityType) {
-        ClientActivityType.STREAMING_VIDEO -> Pair(
-            stringResource(id = R.string.client_activity_streaming, targetFileName ?: defaultVideoName),
-            AppColors.IosGreen
-        )
-        ClientActivityType.DOWNLOADING -> Pair(
-            stringResource(id = R.string.client_activity_downloading, targetFileName ?: defaultFileName),
-            AppColors.IosBlue
-        )
-        ClientActivityType.UPLOADING -> Pair(
-            stringResource(id = R.string.client_activity_uploading, targetFileName ?: defaultFileName),
-            AppColors.IosAmber
-        )
-        ClientActivityType.VIEWING_MEDIA -> Pair(
-            stringResource(id = R.string.client_activity_viewing, targetFileName ?: defaultMediaName),
-            AppColors.IosBlue
-        )
-        ClientActivityType.BROWSING -> Pair(
-            stringResource(id = R.string.client_activity_browsing, targetFileName ?: defaultStorageName),
-            AppColors.TextSecondary
-        )
-        ClientActivityType.IDLE -> Pair(
-            stringResource(id = R.string.client_activity_idle),
-            AppColors.IosGreen
-        )
-    }
-
-    // Material icon standing in for the emoji that used to prefix each activity label
-    val activityIcon = when (activityType) {
-        ClientActivityType.STREAMING_VIDEO -> Icons.Filled.PlayArrow
-        ClientActivityType.DOWNLOADING -> Icons.Filled.Download
-        ClientActivityType.UPLOADING -> Icons.Filled.Upload
-        ClientActivityType.VIEWING_MEDIA -> Icons.Filled.Visibility
-        ClientActivityType.BROWSING -> Icons.Filled.Folder
-        ClientActivityType.IDLE -> null
-    }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = AppColors.IosBlue.copy(alpha = 0.15f),
-            border = androidx.compose.foundation.BorderStroke(0.5.dp, AppColors.IosBlue.copy(alpha = 0.25f))
-        ) {
-            Icon(
-                painter = painterResource(id = R.drawable.ic_computer),
-                contentDescription = null,
-                modifier = Modifier
-                    .padding(9.dp)
-                    .size(20.dp),
-                tint = AppColors.IosBlue
-            )
-        }
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = client.deviceAndBrowser,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = AppColors.TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = client.ipAddress.toAsciiDigits(),
-                fontSize = 12.sp,
-                fontFamily = FontFamily.Monospace,
-                color = AppColors.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                activityIcon?.let { icon ->
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        modifier = Modifier.size(13.dp),
-                        tint = activityColor
-                    )
-                }
                 Text(
-                    text = activityText,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = activityColor,
+                    text = stringResource(id = R.string.storage_permission_banner_title),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AppColors.TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-            }
-        }
-
-        // Per-device actions stack vertically so narrow phones never squeeze the
-        // device column to nothing — the pills hug their own content instead of
-        // fighting the info column for width.
-        Column(
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            horizontalAlignment = Alignment.End
-        ) {
-            // Per-device send permission: who may push files to this phone
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = if (maySendFiles) AppColors.IosGreen.copy(alpha = 0.15f) else AppColors.TextPrimary.copy(alpha = 0.08f),
-                onClick = onToggleSend
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(
-                        imageVector = if (maySendFiles) Icons.Filled.Check else Icons.Filled.Block,
-                        contentDescription = null,
-                        modifier = Modifier.size(13.dp),
-                        tint = if (maySendFiles) AppColors.IosGreen else AppColors.TextSecondary
-                    )
-                    Text(
-                        text = stringResource(
-                            id = if (maySendFiles) R.string.may_send_files else R.string.cannot_send_files
-                        ),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (maySendFiles) AppColors.IosGreen else AppColors.TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Text(
+                    text = stringResource(id = R.string.storage_permission_banner_description),
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                    color = AppColors.TextSecondary
+                )
             }
 
+            Spacer(modifier = Modifier.width(8.dp))
+
             Surface(
-                shape = RoundedCornerShape(50),
-                color = AppColors.IosRed.copy(alpha = 0.15f),
-                onClick = onRevoke
+                shape = RoundedCornerShape(12.dp),
+                color = AppColors.TextPrimary,
+                onClick = onRequestAccess
             ) {
                 Text(
-                    text = stringResource(id = R.string.disconnect),
+                    text = stringResource(id = R.string.grant_access),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = AppColors.IosRed,
-                    maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp)
+                    color = AppColors.canvas,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                 )
             }
         }
     }
 }
 
-/** Floating frosted dock: transport pill, inspector and settings. */
-@Composable
-private fun FloatingDock(
-    mode: ConnectionMode,
-    onOpenInspector: () -> Unit,
-    onOpenSettings: () -> Unit
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Surface(
-            shape = RoundedCornerShape(50),
-            color = AppColors.Surface2.copy(alpha = 0.88f),
-            border = androidx.compose.foundation.BorderStroke(0.5.dp, AppColors.HairlineStrong),
-            shadowElevation = 18.dp
-        ) {
-            Row(
-                modifier = Modifier.padding(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                // Transport selector pill
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = AppColors.TextPrimary.copy(alpha = 0.09f),
-                    onClick = onOpenInspector
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_broadcast),
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp),
-                            tint = if (mode == ConnectionMode.DISCONNECTED) AppColors.TextSecondary else AppColors.IosGreen
-                        )
-                        Text(
-                            text = when (mode) {
-                                ConnectionMode.HOTSPOT_DIRECT -> stringResource(id = R.string.hotspot_turbo_short)
-                                ConnectionMode.USB_TETHERING -> stringResource(id = R.string.usb_tethering_short)
-                                ConnectionMode.WIFI_ROUTER -> stringResource(id = R.string.wifi_router_short)
-                                ConnectionMode.DISCONNECTED -> stringResource(id = R.string.offline_short)
-                            },
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = AppColors.TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Icon(
-                            imageVector = Icons.Default.KeyboardArrowUp,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp),
-                            tint = AppColors.TextPrimary.copy(alpha = 0.6f)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.width(2.dp))
-
-                IconButton(onClick = onOpenInspector, modifier = Modifier.size(42.dp)) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_server_notification),
-                        contentDescription = stringResource(id = R.string.network_server_status_title),
-                        modifier = Modifier.size(19.dp),
-                        tint = AppColors.TextPrimary.copy(alpha = 0.9f)
-                    )
-                }
-
-                IconButton(onClick = onOpenSettings, modifier = Modifier.size(42.dp)) {
-                    Icon(
-                        imageVector = Icons.Default.Settings,
-                        contentDescription = stringResource(id = R.string.settings_title),
-                        modifier = Modifier.size(19.dp),
-                        tint = AppColors.TextPrimary.copy(alpha = 0.9f)
-                    )
-                }
-            }
-        }
+private fun Context.findActivity(): Activity? {
+    var currentContext = this
+    while (currentContext is ContextWrapper) {
+        if (currentContext is Activity) return currentContext
+        currentContext = currentContext.baseContext
     }
+    return null
 }
 
-/** Connection inspector as an iOS-style bottom sheet. */
+/** Connection inspector as an iOS-style bottom sheet (dock's network pill). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun InspectorSheet(
     uiState: HomeUiState,
-    isLandscape: Boolean,
     onDismiss: () -> Unit,
     onOpenHotspotSettings: () -> Unit
 ) {
@@ -1462,7 +2218,7 @@ private fun InspectorSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = AppColors.Surface1,
-        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
         Column(
             modifier = Modifier
@@ -1482,7 +2238,8 @@ private fun InspectorSheet(
                         text = stringResource(id = R.string.network_server_status_title),
                         fontSize = 19.sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.3).sp
+                        letterSpacing = (-0.3).sp,
+                        color = AppColors.TextPrimary
                     )
                     InspectorModeBadge(mode = mode)
                 }
@@ -1498,13 +2255,15 @@ private fun InspectorSheet(
             Button(
                 onClick = onOpenHotspotSettings,
                 shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = AppColors.IosBlue),
                 contentPadding = PaddingValues(vertical = 14.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
                     text = stringResource(id = R.string.open_hotspot_settings),
                     fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp
+                    fontSize = 14.sp,
+                    color = Color.White
                 )
             }
         }
@@ -1521,7 +2280,7 @@ private fun InspectorDiagnosticContent(
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = AppColors.Surface2.copy(alpha = 0.7f),
-        border = androidx.compose.foundation.BorderStroke(0.5.dp, AppColors.Hairline),
+        border = BorderStroke(0.5.dp, AppColors.Hairline),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -1542,7 +2301,7 @@ private fun InspectorDiagnosticContent(
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace,
-                    color = AppColors.IosBlue,
+                    color = AppColors.AccentText,
                     maxLines = 1,
                     modifier = Modifier.basicMarquee()
                 )
@@ -1644,7 +2403,6 @@ private fun InspectorModeBadge(mode: ConnectionMode) {
         )
     }
 
-    // Mode-matching icon replaces the emoji that used to be embedded in the label
     val badgeIcon = when (mode) {
         ConnectionMode.HOTSPOT_DIRECT -> Icons.Filled.Bolt
         ConnectionMode.USB_TETHERING -> Icons.Filled.Usb
@@ -1675,101 +2433,4 @@ private fun InspectorModeBadge(mode: ConnectionMode) {
             )
         }
     }
-}
-
-@Composable
-private fun PulsingStatusDot(
-    modifier: Modifier = Modifier,
-    color: Color = AppColors.IosGreen,
-    pulse: Boolean = true
-) {
-    val dotAlpha = if (pulse) {
-        val infiniteTransition = rememberInfiniteTransition(label = "pulseDotTransition")
-        val animated by infiniteTransition.animateFloat(
-            initialValue = 0.3f,
-            targetValue = 1.0f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 800, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "dotAlpha"
-        )
-        animated
-    } else {
-        1f
-    }
-
-    Box(
-        modifier = modifier
-            .size(8.dp)
-            .graphicsLayer { alpha = dotAlpha }
-            .clip(CircleShape)
-            .background(color)
-    )
-}
-
-@Composable
-private fun StoragePermissionBanner(
-    onRequestAccess: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = AppColors.IosRed.copy(alpha = 0.14f),
-        border = androidx.compose.foundation.BorderStroke(0.5.dp, AppColors.IosRed.copy(alpha = 0.35f)),
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = stringResource(id = R.string.storage_permission_banner_title),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = AppColors.TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = stringResource(id = R.string.storage_permission_banner_description),
-                    fontSize = 11.sp,
-                    lineHeight = 15.sp,
-                    color = AppColors.TextSecondary
-                )
-            }
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = AppColors.TextPrimary,
-                onClick = onRequestAccess
-            ) {
-                Text(
-                    text = stringResource(id = R.string.grant_access),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = AppColors.canvas,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                )
-            }
-        }
-    }
-}
-
-private fun Context.findActivity(): Activity? {
-    var currentContext = this
-    while (currentContext is ContextWrapper) {
-        if (currentContext is Activity) return currentContext
-        currentContext = currentContext.baseContext
-    }
-    return null
 }

@@ -51,7 +51,9 @@
         <!-- Guest Mode: browse and stream from another AirSlice device on the network -->
         <activity
             android:name=".presentation.ui.screens.GuestActivity"
-            android:exported="false" />
+            android:exported="false"
+            android:supportsPictureInPicture="true"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation" />
 
         <service
             android:name=".service.ServerForegroundService"

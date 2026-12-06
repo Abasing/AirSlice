@@ -1,9 +1,17 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+
 package com.abasing.airslice.presentation.ui.screens
 
+import android.app.Activity
+import android.app.PictureInPictureParams
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.util.Rational
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -12,12 +20,19 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,26 +40,41 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Smartphone
-import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.filled.ViewModule
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,6 +83,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -60,13 +93,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -74,16 +113,20 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.abasing.airslice.BuildConfig
 import com.abasing.airslice.R
 import com.abasing.airslice.data.ActiveServerPort
 import com.abasing.airslice.data.LanDiscoveryScanner
+import com.abasing.airslice.data.WatchResumeStore
 import com.abasing.airslice.presentation.ui.theme.AirSliceTheme
 import com.abasing.airslice.presentation.ui.theme.AppColors
 import com.abasing.airslice.presentation.ui.theme.Hairline
@@ -103,20 +146,37 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.Locale
 
 /**
  * Guest Mode host screen: browse and stream media from another AirSlice device
  * (phone or desktop peer) over the local network, reusing the exact same HTTP
- * API the web browser guest uses. Deliberately self-contained — plain Activity
- * + a small blocking HTTP client, no Hilt graph of its own.
+ * API the web browser guest uses. The 2026 redesign gives it three stacked
+ * experiences — peer discovery with an inline Private Connection card, a
+ * searchable/filterable media browser with resume hairlines, and a NextPlayer-
+ * style immersive player HUD — all on the true OLED canvas.
  */
 class GuestActivity : AppCompatActivity() {
 
+    companion object {
+        const val EXTRA_CONNECT_HOST = "extra_connect_host"
+        const val EXTRA_RESUME_PATH = "extra_resume_path"
+        const val EXTRA_RESUME_POSITION_MS = "extra_resume_position_ms"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val connectHost = intent?.getStringExtra(EXTRA_CONNECT_HOST)
+        val resumePath = intent?.getStringExtra(EXTRA_RESUME_PATH)
+        val resumePosition = intent?.getLongExtra(EXTRA_RESUME_POSITION_MS, 0L) ?: 0L
         setContent {
             AirSliceTheme {
-                GuestScreen(onClose = { finish() })
+                GuestScreen(
+                    initialConnectHost = connectHost,
+                    initialResumePath = resumePath,
+                    initialResumePositionMs = resumePosition,
+                    onClose = { finish() }
+                )
             }
         }
     }
@@ -143,6 +203,19 @@ private val guestVideoExtensions = setOf("mp4", "mkv", "webm", "avi", "mov", "m4
 private val guestSubtitleExtensions = setOf("srt", "vtt", "ass", "ssa")
 
 private const val MAX_PICKED_SUBTITLE_BYTES = 8 * 1024 * 1024
+
+/** Aspect ratio cycle the Playback sheet walks through (NextPlayer-style). */
+private val aspectResizeModes = listOf(
+    AspectRatioFrameLayout.RESIZE_MODE_FIT,
+    AspectRatioFrameLayout.RESIZE_MODE_FILL,
+    AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+)
+
+private fun speedLabel(speed: Float): String = when (speed) {
+    1.25f -> "1.25×"
+    1.5f -> "1.5×"
+    else -> "1.0×"
+}
 
 private fun subtitleMimeType(extension: String): String = when (extension) {
     "srt" -> "application/x-subrip"
@@ -206,6 +279,19 @@ private fun isStreamableVideo(entry: GuestEntry): Boolean {
     return entry.name.substringAfterLast('.', "").lowercase() in guestVideoExtensions
 }
 
+/** 1:33:05 / 17:33 style playback clock shared by the HUD and the browser rows. */
+internal fun formatPlaybackClock(millis: Long): String {
+    val totalSeconds = (millis / 1000).coerceAtLeast(0L)
+    val hours = totalSeconds / 3600
+    val minutes = (totalSeconds % 3600) / 60
+    val seconds = totalSeconds % 60
+    return if (hours > 0) {
+        String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format(Locale.US, "%02d:%02d", minutes, seconds)
+    }
+}
+
 /**
  * Minimal blocking HTTP client for a AirSlice host. Keeps the session cookie
  * returned by /api/login and attaches it to every later call; ExoPlayer reuses
@@ -229,6 +315,8 @@ private class GuestHttpClient {
         val trimmed = rawHost.trim().substringAfter("://")
         host = trimmed.trimEnd('/')
     }
+
+    fun currentHost(): String = host
 
     private fun baseUrl(): String = "http://$host"
 
@@ -422,20 +510,23 @@ private class GuestHttpClient {
 }
 
 @Composable
-private fun GuestScreen(onClose: () -> Unit) {
+private fun GuestScreen(
+    initialConnectHost: String?,
+    initialResumePath: String?,
+    initialResumePositionMs: Long,
+    onClose: () -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val client = remember { GuestHttpClient() }
+    val resumeStore = remember { WatchResumeStore(context.applicationContext) }
+    val resumeEntries by resumeStore.entries.collectAsState()
 
-    var host by remember { mutableStateOf("192.168.43.1:8080") }
+    var host by remember { mutableStateOf(initialConnectHost ?: "") }
     var pin by remember { mutableStateOf("") }
     var isConnecting by remember { mutableStateOf(false) }
     var connectError by remember { mutableStateOf<String?>(null) }
     var deviceName by remember { mutableStateOf<String?>(null) }
-
-    // Private Connection popup: the manual host + PIN form lives here. While it
-    // is open the pinned button behind it turns invisible, exactly as asked.
-    var showPrivateConnect by remember { mutableStateOf(false) }
 
     // Automatic discovery of hosts broadcasting on this network
     val scanner = remember { LanDiscoveryScanner(context) }
@@ -447,8 +538,17 @@ private fun GuestScreen(onClose: () -> Unit) {
     var isListing by remember { mutableStateOf(false) }
     var listingFailed by remember { mutableStateOf(false) }
     var pathStack by remember { mutableStateOf(listOf<String>()) }
+    var listingRetryKey by remember { mutableIntStateOf(0) }
+
+    // Browser redesign state: search, category filter, list/grid layout
+    var searchVisible by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var browserFilter by remember { mutableStateOf(BrowserFilter.ALL) }
+    var gridMode by remember { mutableStateOf(false) }
+
+    // Player state: which entry plays and where it resumes from
     var playingEntry by remember { mutableStateOf<GuestEntry?>(null) }
-    var listingRetryKey by remember { mutableStateOf(0) }
+    var resumePositionMs by remember { mutableLongStateOf(0L) }
 
     val isConnected = deviceName != null
     val currentPath = pathStack.lastOrNull()
@@ -456,10 +556,6 @@ private fun GuestScreen(onClose: () -> Unit) {
     val connectFailedText = stringResource(id = R.string.guest_connect_failed)
     val pinRequiredText = stringResource(id = R.string.guest_pin_required)
     val listingErrorText = stringResource(id = R.string.guest_listing_error)
-
-    // Port this very phone is hosting on, published by the foreground service.
-    // Non-null only while our own server is actually listening.
-    val selfHostPort by ActiveServerPort.port.collectAsState()
 
     val stateIdleText = stringResource(id = R.string.guest_state_idle)
     val stateConnectingText = stringResource(id = R.string.guest_state_connecting)
@@ -492,12 +588,10 @@ private fun GuestScreen(onClose: () -> Unit) {
         }
     }
 
-    // System back walks out of the player first, then up the folder stack, then
-    // closes the Private Connection popup
-    BackHandler(enabled = playingEntry != null || pathStack.isNotEmpty() || showPrivateConnect) {
+    // System back walks out of the player first, then up the folder stack
+    BackHandler(enabled = playingEntry != null || pathStack.isNotEmpty()) {
         when {
             playingEntry != null -> playingEntry = null
-            showPrivateConnect -> showPrivateConnect = false
             pathStack.isNotEmpty() -> pathStack = pathStack.dropLast(1)
         }
     }
@@ -505,10 +599,15 @@ private fun GuestScreen(onClose: () -> Unit) {
     /**
      * Connects to [targetHost] (defaults to the typed address). On any failure
      * that needs the manual form — missing PIN, wrong PIN, unreachable host —
-     * the Private Connection popup opens prefilled with the address so the
-     * user can correct it in one place.
+     * the inline Private Connection card is focused with the error so the user
+     * can correct it in one place.
      */
-    fun connectToHost(targetHost: String = host, targetPin: String = pin) {
+    fun connectToHost(
+        targetHost: String = host,
+        targetPin: String = pin,
+        autoResumePath: String? = null,
+        autoResumePositionMs: Long = 0L
+    ) {
         if (isConnecting) return
         isConnecting = true
         connectError = null
@@ -521,7 +620,6 @@ private fun GuestScreen(onClose: () -> Unit) {
                     host = targetHost
                     pin = ""
                     connectError = pinRequiredText
-                    showPrivateConnect = true
                     return@launch
                 }
 
@@ -531,7 +629,6 @@ private fun GuestScreen(onClose: () -> Unit) {
                         host = targetHost
                         pin = targetPin
                         connectError = login.error ?: pinRequiredText
-                        showPrivateConnect = true
                         return@launch
                     }
                 }
@@ -541,14 +638,37 @@ private fun GuestScreen(onClose: () -> Unit) {
                 pathStack = emptyList()
                 entries = emptyList()
                 connectError = null
-                showPrivateConnect = false
+
+                // Continue-chip deep link: open the saved video right away
+                if (autoResumePath != null) {
+                    resumePositionMs = autoResumePositionMs
+                    playingEntry = GuestEntry(
+                        name = autoResumePath.substringAfterLast('/'),
+                        path = autoResumePath,
+                        isDirectory = false,
+                        formattedSize = "",
+                        mimeType = "video/*"
+                    )
+                }
             } catch (_: Exception) {
                 host = targetHost
                 connectError = connectFailedText
-                showPrivateConnect = true
             } finally {
                 isConnecting = false
             }
+        }
+    }
+
+    // Deep link from the Home "Continue" chip: connect and jump straight into
+    // the saved video at its last position.
+    LaunchedEffect(initialConnectHost, initialResumePath, initialResumePositionMs) {
+        if (initialConnectHost != null && initialResumePath != null) {
+            connectToHost(
+                targetHost = initialConnectHost,
+                targetPin = "",
+                autoResumePath = initialResumePath,
+                autoResumePositionMs = initialResumePositionMs
+            )
         }
     }
 
@@ -573,511 +693,345 @@ private fun GuestScreen(onClose: () -> Unit) {
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Top bar: back, title, live connection state
+        if (!isConnected) {
+            DiscoverScreen(
+                host = host,
+                onHostChange = { host = it },
+                pin = pin,
+                onPinChange = { pin = it.take(32) },
+                connectError = connectError,
+                isConnecting = isConnecting,
+                discoveredHosts = discoveredHosts,
+                scanSettled = scanSettled,
+                resumeEntries = resumeEntries,
+                onConnectPeer = { peerHost ->
+                    connectToHost(targetHost = peerHost, targetPin = pin)
+                },
+                onConnectSelf = {
+                    ActiveServerPort.port.value?.let { port ->
+                        connectToHost(targetHost = "127.0.0.1:$port", targetPin = pin)
+                    }
+                },
+                onConnectManual = { connectToHost() },
+                connectionStateText = connectionStateText,
+                onClose = onClose
+            )
+        } else {
+            BrowserScreen(
+                deviceName = deviceName ?: "",
+                hostAddress = host,
+                connectionStateText = connectionStateText,
+                isConnecting = isConnecting,
+                currentFolderName = currentFolderName,
+                entries = entries,
+                isListing = isListing,
+                listingFailed = listingFailed,
+                pathStack = pathStack,
+                onParent = { pathStack = pathStack.dropLast(1) },
+                onOpenFolder = { pathStack = pathStack + it.path },
+                onRetryListing = { listingRetryKey++ },
+                resumeEntries = resumeEntries,
+                searchVisible = searchVisible,
+                onToggleSearch = {
+                    searchVisible = !searchVisible
+                    if (!searchVisible) searchQuery = ""
+                },
+                searchQuery = searchQuery,
+                onSearchChange = { searchQuery = it },
+                browserFilter = browserFilter,
+                onFilterChange = { browserFilter = it },
+                gridMode = gridMode,
+                onToggleGrid = { gridMode = !gridMode },
+                onPlayVideo = { entry ->
+                    val saved = resumeStore.positionFor(client.currentHost(), entry.path)
+                    resumePositionMs = saved?.positionMillis ?: 0L
+                    playingEntry = entry
+                },
+                onClose = onClose
+            )
+        }
+    }
+
+    // Immersive NextPlayer-style video overlay
+    playingEntry?.let { entry ->
+        VideoPlayerDialog(
+            entry = entry,
+            streamUrl = client.buildStreamUrl(entry.path),
+            cookie = client.sessionCookie ?: "",
+            hostAddress = client.currentHost(),
+            sidecarTracks = buildSidecarSubtitleTracks(entry, entries, client),
+            resumePositionMs = resumePositionMs,
+            resumeStore = resumeStore,
+            onDismiss = {
+                playingEntry = null
+                resumePositionMs = 0L
+            }
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// SCREEN 2: DISCOVERY & PRIVATE CONNECTION (2026 redesign)
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun DiscoverScreen(
+    host: String,
+    onHostChange: (String) -> Unit,
+    pin: String,
+    onPinChange: (String) -> Unit,
+    connectError: String?,
+    isConnecting: Boolean,
+    discoveredHosts: List<LanDiscoveryScanner.DiscoveredHost>,
+    scanSettled: Boolean,
+    resumeEntries: Map<String, WatchResumeStore.Entry>,
+    onConnectPeer: (String) -> Unit,
+    onConnectSelf: () -> Unit,
+    onConnectManual: () -> Unit,
+    connectionStateText: String,
+    onClose: () -> Unit
+) {
+    val selfPort by ActiveServerPort.port.collectAsState()
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Top header: back button, title, subtitle
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            IconButton(onClick = onClose) {
+            Surface(
+                shape = CircleShape,
+                color = AppColors.Surface1,
+                border = BorderStroke(0.5.dp, AppColors.Hairline),
+                onClick = onClose
+            ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = stringResource(id = R.string.back),
+                    modifier = Modifier
+                        .padding(11.dp)
+                        .size(20.dp),
                     tint = AppColors.TextPrimary
                 )
             }
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 4.dp)
-            ) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (deviceName != null) {
-                        stringResource(id = R.string.guest_of_format, deviceName!!)
-                    } else {
-                        stringResource(id = R.string.guest_mode_title)
-                    },
-                    fontSize = 17.sp,
+                    text = stringResource(id = R.string.guest_mode_title),
+                    fontSize = 19.sp,
                     fontWeight = FontWeight.Bold,
                     color = AppColors.TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = connectionStateText,
-                    fontSize = 12.sp,
-                    color = when {
-                        isConnecting -> AppColors.IosRed
-                        isConnected -> AppColors.IosGreen
-                        else -> AppColors.TextSecondary
-                    }
+                    text = stringResource(id = R.string.guest_mode_hint),
+                    fontSize = 12.5.sp,
+                    lineHeight = 16.sp,
+                    color = AppColors.TextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
 
-        if (!isConnected) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp)
-                        .padding(top = 4.dp)
-                ) {
-                    Text(
-                        text = stringResource(id = R.string.guest_mode_hint),
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp,
-                        color = AppColors.TextSecondary
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    // Own host preview: while this phone is sharing, let the
-                    // owner open their own server as a guest would — checking
-                    // the allowed folder list and how the player looks.
-                    selfHostPort?.let { port ->
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = AppColors.Surface1,
-                            border = BorderStroke(0.5.dp, AppColors.Hairline),
-                            onClick = { connectToHost(targetHost = "127.0.0.1:$port") },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = AppColors.IosGreen.copy(alpha = 0.15f)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Smartphone,
-                                        contentDescription = null,
-                                        modifier = Modifier
-                                            .padding(9.dp)
-                                            .size(18.dp),
-                                        tint = AppColors.IosGreen
-                                    )
-                                }
-
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = stringResource(id = R.string.guest_self_host_title),
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = AppColors.TextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = stringResource(id = R.string.guest_self_host_subtitle),
-                                        fontSize = 12.sp,
-                                        color = AppColors.TextSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-
-                                Icon(
-                                    imageVector = Icons.Filled.PlayArrow,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                    tint = AppColors.IosGreen
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(12.dp))
-                    }
-
-                    // Discovered hosts: every AirSlice broadcaster announcing on
-                    // this network, deduplicated and most-recent-first
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = stringResource(id = R.string.guest_discovery_title),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.8.sp,
-                            color = AppColors.TextSecondary
-                        )
-                        if (isConnecting) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(13.dp),
-                                strokeWidth = 2.dp,
-                                color = AppColors.IosBlue
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    if (discoveredHosts.isEmpty()) {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = AppColors.Surface1,
-                            border = BorderStroke(0.5.dp, AppColors.Hairline),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 2.dp,
-                                    color = AppColors.TextSecondary
-                                )
-                                Text(
-                                    text = stringResource(
-                                        id = if (scanSettled) R.string.guest_discovery_none
-                                        else R.string.guest_discovery_scanning
-                                    ),
-                                    fontSize = 12.5.sp,
-                                    lineHeight = 17.sp,
-                                    color = AppColors.TextSecondary
-                                )
-                            }
-                        }
-                    } else {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = AppColors.Surface1,
-                            border = BorderStroke(0.5.dp, AppColors.Hairline),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column {
-                                discoveredHosts.forEachIndexed { index, peer ->
-                                    DiscoveredHostRow(
-                                        host = peer,
-                                        onClick = { connectToHost(targetHost = "${peer.host}:${peer.port}") }
-                                    )
-                                    if (index < discoveredHosts.lastIndex) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 14.dp)
-                                                .height(0.5.dp)
-                                                .background(AppColors.HairlineStrong)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(16.dp))
-                }
-
-                // Pinned bottom action: manual connection with address + PIN.
-                // While the popup it opens is on screen, the button itself goes
-                // invisible (alpha 0) but keeps its place, exactly as asked.
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = AppColors.IosBlue.copy(alpha = 0.12f),
-                    border = BorderStroke(0.5.dp, AppColors.IosBlue.copy(alpha = 0.35f)),
-                    onClick = {
-                        connectError = null
-                        showPrivateConnect = true
-                    },
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
+        ) {
+            // Discovered peers on this network
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 14.dp)
-                        .alpha(if (showPrivateConnect) 0f else 1f)
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Lock,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                            tint = AppColors.IosBlue
+                    Text(
+                        text = stringResource(id = R.string.guest_discovery_title),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AppColors.TextPrimary
+                    )
+                    if (discoveredHosts.isNotEmpty()) {
+                        Text(
+                            text = stringResource(
+                                id = R.string.guest_discovery_available,
+                                discoveredHosts.size.toString()
+                            ),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = AppColors.IosGreen
                         )
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = stringResource(id = R.string.guest_private_connect_title),
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = AppColors.IosBlue
-                            )
-                            Text(
-                                text = stringResource(id = R.string.guest_private_connect_hint),
-                                fontSize = 11.sp,
-                                color = AppColors.TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
-        } else {
-            // Remote file browser
-            Text(
-                text = currentFolderName.ifBlank { stringResource(id = R.string.guest_parent_folder) },
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.8.sp,
-                color = AppColors.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
-            )
-
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (pathStack.isNotEmpty()) {
-                    item {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = AppColors.Surface1,
-                            border = BorderStroke(0.5.dp, AppColors.Hairline),
-                            onClick = { pathStack = pathStack.dropLast(1) },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.KeyboardArrowUp,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                    tint = AppColors.IosBlue
-                                )
-                                Text(
-                                    text = stringResource(id = R.string.guest_parent_folder),
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = AppColors.TextPrimary
-                                )
-                            }
-                        }
+                    } else if (isConnecting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(13.dp),
+                            strokeWidth = 2.dp,
+                            color = AppColors.IosBlue
+                        )
                     }
                 }
 
-                if (isListing) {
-                    item {
+                if (discoveredHosts.isEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = AppColors.Surface1,
+                        border = BorderStroke(0.5.dp, AppColors.Hairline),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 14.dp),
-                            horizontalArrangement = Arrangement.Center
+                                .padding(horizontal = 14.dp, vertical = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(14.dp),
                                 strokeWidth = 2.dp,
-                                color = AppColors.IosBlue
+                                color = AppColors.TextSecondary
                             )
-                        }
-                    }
-                } else if (listingFailed) {
-                    item {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 14.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
                             Text(
-                                text = listingErrorText,
-                                fontSize = 13.sp,
-                                color = AppColors.IosRed
+                                text = stringResource(
+                                    id = if (scanSettled) R.string.guest_discovery_none
+                                    else R.string.guest_discovery_scanning
+                                ),
+                                fontSize = 12.5.sp,
+                                lineHeight = 17.sp,
+                                color = AppColors.TextSecondary
                             )
-                            TextButton(onClick = { listingRetryKey++ }) {
-                                Text(text = stringResource(id = R.string.guest_retry))
-                            }
                         }
-                    }
-                } else if (entries.isEmpty()) {
-                    item {
-                        Text(
-                            text = stringResource(id = R.string.guest_empty_folder),
-                            fontSize = 13.sp,
-                            color = AppColors.TextSecondary,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 18.dp),
-                            textAlign = TextAlign.Center
-                        )
                     }
                 } else {
-                    items(entries, key = { it.path }) { entry ->
-                        GuestEntryRow(
-                            entry = entry,
-                            onClick = {
-                                when {
-                                    entry.isDirectory -> pathStack = pathStack + entry.path
-                                    isStreamableVideo(entry) -> playingEntry = entry
-                                }
-                            }
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    // Private Connection popup: three things, centered on top of the page —
-    // host address, pairing PIN, Connect. The pinned button behind is hidden.
-    if (showPrivateConnect && !isConnected) {
-        Dialog(
-            onDismissRequest = { showPrivateConnect = false },
-            properties = DialogProperties(usePlatformDefaultWidth = true)
-        ) {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = AppColors.Surface1,
-                border = BorderStroke(0.5.dp, AppColors.Hairline)
-            ) {
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = stringResource(id = R.string.guest_private_connect_title),
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = AppColors.TextPrimary
-                    )
-                    Text(
-                        text = stringResource(id = R.string.guest_private_connect_hint),
-                        fontSize = 12.sp,
-                        color = AppColors.TextSecondary
-                    )
-                    OutlinedTextField(
-                        value = host,
-                        onValueChange = { host = it },
-                        label = { Text(text = stringResource(id = R.string.guest_host_label)) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = pin,
-                        // Full passphrases too: a PC host's share key ("neon-942"
-                        // style) never fits a 4-character box
-                        onValueChange = { pin = it.take(32) },
-                        label = { Text(text = stringResource(id = R.string.guest_code_label)) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Text(
-                        text = stringResource(id = R.string.guest_pin_optional_hint),
-                        fontSize = 11.sp,
-                        lineHeight = 15.sp,
-                        color = AppColors.TextSecondary
-                    )
-                    if (!connectError.isNullOrBlank()) {
-                        Text(
-                            text = connectError!!,
-                            fontSize = 13.sp,
-                            color = AppColors.IosRed
-                        )
-                    }
-                    Button(
-                        onClick = { connectToHost() },
-                        enabled = !isConnecting && host.isNotBlank(),
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(vertical = 12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        if (isConnecting) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = AppColors.TextPrimary
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        discoveredHosts.forEach { peer ->
+                            PeerCard(
+                                name = peer.name,
+                                address = "${peer.host}:${peer.port}",
+                                isPhone = true,
+                                hasResume = resumeEntries.keys.any { it.startsWith("${peer.host}:${peer.port}|") },
+                                onClick = { onConnectPeer("${peer.host}:${peer.port}") }
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
                         }
-                        Text(
-                            text = stringResource(id = R.string.guest_connect_button),
-                            fontWeight = FontWeight.Bold
-                        )
                     }
                 }
-            }
-        }
-    }
 
-    // Full-screen video player overlay
-    playingEntry?.let { entry ->
-        VideoPlayerDialog(
-            entryName = entry.name,
-            streamUrl = client.buildStreamUrl(entry.path),
-            cookie = client.sessionCookie ?: "",
-            sidecarTracks = buildSidecarSubtitleTracks(entry, entries, client),
-            onDismiss = { playingEntry = null }
-        )
+                // Own host preview: open this phone's own share like a guest
+                selfPort?.let { port ->
+                    PeerCard(
+                        name = stringResource(id = R.string.guest_self_host_title),
+                        address = stringResource(id = R.string.guest_self_host_address, port.toString()),
+                        isPhone = true,
+                        hasResume = false,
+                        selfHost = true,
+                        onClick = onConnectSelf
+                    )
+                }
+            }
+
+            // Private Connection: inline card with filled inputs (2026 redesign)
+            PrivateConnectionCard(
+                host = host,
+                onHostChange = onHostChange,
+                pin = pin,
+                onPinChange = onPinChange,
+                connectError = connectError,
+                isConnecting = isConnecting,
+                onConnect = onConnectManual
+            )
+        }
     }
 }
 
-/** One row in the discovered-hosts list. */
 @Composable
-private fun DiscoveredHostRow(
-    host: LanDiscoveryScanner.DiscoveredHost,
+private fun PeerCard(
+    name: String,
+    address: String,
+    isPhone: Boolean,
+    hasResume: Boolean,
+    selfHost: Boolean = false,
     onClick: () -> Unit
 ) {
     Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = AppColors.Surface1,
+        border = BorderStroke(0.5.dp, AppColors.Hairline),
         onClick = onClick,
-        color = Color.Transparent,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = AppColors.IosBlue.copy(alpha = 0.15f)
+                shape = RoundedCornerShape(16.dp),
+                color = if (isPhone) AppColors.IosBlue.copy(alpha = 0.15f) else AppColors.Surface2
             ) {
                 Icon(
-                    imageVector = Icons.Filled.Wifi,
+                    imageVector = if (isPhone) Icons.Filled.Smartphone else Icons.Filled.Computer,
                     contentDescription = null,
                     modifier = Modifier
-                        .padding(9.dp)
-                        .size(18.dp),
-                    tint = AppColors.IosBlue
+                        .padding(10.dp)
+                        .size(20.dp),
+                    tint = if (isPhone) AppColors.AccentText else AppColors.TextPrimary
                 )
             }
-
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = name,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AppColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (hasResume) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = AppColors.IosBlue.copy(alpha = 0.15f)
+                        ) {
+                            Text(
+                                text = stringResource(id = R.string.resume),
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AppColors.AccentText,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    if (selfHost) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = AppColors.IosGreen.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = stringResource(id = R.string.online),
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AppColors.IosGreen,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
                 Text(
-                    text = host.name,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = AppColors.TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${host.host}:${host.port}",
+                    text = address,
                     fontSize = 12.sp,
                     fontFamily = FontFamily.Monospace,
                     color = AppColors.TextSecondary,
@@ -1085,98 +1039,888 @@ private fun DiscoveredHostRow(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-
             Icon(
-                imageVector = Icons.Filled.PlayArrow,
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = null,
                 modifier = Modifier.size(16.dp),
-                tint = AppColors.IosGreen
+                tint = AppColors.TextTertiary
             )
         }
     }
 }
 
 @Composable
-private fun GuestEntryRow(
-    entry: GuestEntry,
+private fun PrivateConnectionCard(
+    host: String,
+    onHostChange: (String) -> Unit,
+    pin: String,
+    onPinChange: (String) -> Unit,
+    connectError: String?,
+    isConnecting: Boolean,
+    onConnect: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = AppColors.Surface1,
+        border = BorderStroke(0.5.dp, AppColors.Hairline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = AppColors.Surface2
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Lock,
+                        contentDescription = null,
+                        modifier = Modifier
+                            .padding(9.dp)
+                            .size(18.dp),
+                        tint = AppColors.TextPrimary
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = stringResource(id = R.string.guest_private_connect_title),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AppColors.TextPrimary
+                    )
+                    Text(
+                        text = stringResource(id = R.string.guest_private_connect_desc),
+                        fontSize = 12.5.sp,
+                        lineHeight = 16.sp,
+                        color = AppColors.TextSecondary
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(id = R.string.guest_host_label),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = AppColors.TextSecondary,
+                    modifier = Modifier.padding(horizontal = 2.dp)
+                )
+                GuestFilledTextField(
+                    value = host,
+                    onValueChange = onHostChange,
+                    placeholder = stringResource(id = R.string.guest_host_placeholder),
+                    monospace = true
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(id = R.string.guest_code_label),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = AppColors.TextSecondary,
+                    modifier = Modifier.padding(horizontal = 2.dp)
+                )
+                GuestFilledTextField(
+                    value = pin,
+                    onValueChange = onPinChange,
+                    placeholder = stringResource(id = R.string.guest_pin_placeholder),
+                    monospace = true
+                )
+                Text(
+                    text = stringResource(id = R.string.guest_pin_optional_hint),
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                    color = AppColors.TextSecondary
+                )
+            }
+
+            if (!connectError.isNullOrBlank()) {
+                Text(
+                    text = connectError,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = AppColors.IosRed,
+                    modifier = Modifier.padding(horizontal = 2.dp)
+                )
+            }
+
+            Button(
+                onClick = onConnect,
+                enabled = !isConnecting && host.isNotBlank(),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = AppColors.IosBlue,
+                    contentColor = Color.White
+                ),
+                contentPadding = PaddingValues(vertical = 12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+            ) {
+                if (isConnecting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(15.dp),
+                        strokeWidth = 2.dp,
+                        color = Color.White
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
+                Text(
+                    text = stringResource(id = R.string.guest_connect_button),
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+    }
+}
+
+/** Filled borderless input (elevated bg, 14dp radius) from the prototype. */
+@Composable
+private fun GuestFilledTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    monospace: Boolean = false
+) {
+    androidx.compose.material3.OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        placeholder = {
+            Text(
+                text = placeholder,
+                fontSize = 13.sp,
+                color = AppColors.TextTertiary,
+                fontFamily = if (monospace) FontFamily.Monospace else null
+            )
+        },
+        singleLine = true,
+        shape = RoundedCornerShape(14.dp),
+        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = AppColors.IosBlue,
+            unfocusedBorderColor = Color.Transparent,
+            focusedContainerColor = AppColors.Surface2,
+            unfocusedContainerColor = AppColors.Surface2,
+            cursorColor = AppColors.IosBlue,
+            focusedTextColor = AppColors.TextPrimary,
+            unfocusedTextColor = AppColors.TextPrimary
+        ),
+        textStyle = androidx.compose.ui.text.TextStyle(
+            fontSize = 13.5.sp,
+            fontFamily = if (monospace) FontFamily.Monospace else null,
+            fontWeight = FontWeight.SemiBold,
+            color = AppColors.TextPrimary
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(56.dp)
+    )
+}
+
+// ---------------------------------------------------------------------------
+// SCREEN 3: REMOTE MEDIA BROWSER (2026 redesign)
+// ---------------------------------------------------------------------------
+
+private enum class BrowserFilter { ALL, VIDEOS, FOLDERS, SUBTITLES }
+
+@Composable
+private fun BrowserScreen(
+    deviceName: String,
+    hostAddress: String,
+    connectionStateText: String,
+    isConnecting: Boolean,
+    currentFolderName: String,
+    entries: List<GuestEntry>,
+    isListing: Boolean,
+    listingFailed: Boolean,
+    pathStack: List<String>,
+    onParent: () -> Unit,
+    onOpenFolder: (GuestEntry) -> Unit,
+    onRetryListing: () -> Unit,
+    resumeEntries: Map<String, WatchResumeStore.Entry>,
+    searchVisible: Boolean,
+    onToggleSearch: () -> Unit,
+    searchQuery: String,
+    onSearchChange: (String) -> Unit,
+    browserFilter: BrowserFilter,
+    onFilterChange: (BrowserFilter) -> Unit,
+    gridMode: Boolean,
+    onToggleGrid: () -> Unit,
+    onPlayVideo: (GuestEntry) -> Unit,
+    onClose: () -> Unit
+) {
+    val listingErrorText = stringResource(id = R.string.guest_listing_error)
+    val noMatchText = stringResource(id = R.string.guest_no_search_match)
+
+    val query = searchQuery.trim().lowercase()
+    val showFolders = browserFilter == BrowserFilter.ALL || browserFilter == BrowserFilter.FOLDERS
+    val showVideos = browserFilter == BrowserFilter.ALL || browserFilter == BrowserFilter.VIDEOS
+    val showSubtitles = browserFilter == BrowserFilter.ALL || browserFilter == BrowserFilter.SUBTITLES
+
+    val folders = entries.filter {
+        it.isDirectory && (!searchVisible || query.isEmpty() || it.name.lowercase().contains(query))
+    }
+    val videos = entries.filter {
+        !it.isDirectory && isStreamableVideo(it) &&
+            (!searchVisible || query.isEmpty() || it.name.lowercase().contains(query))
+    }
+    val subtitles = entries.filter {
+        !it.isDirectory && !isStreamableVideo(it) &&
+            it.name.substringAfterLast('.', "").lowercase() in guestSubtitleExtensions &&
+            (!searchVisible || query.isEmpty() || it.name.lowercase().contains(query))
+    }
+
+    val visibleEntries: List<GuestEntry> = when (browserFilter) {
+        BrowserFilter.FOLDERS -> folders
+        BrowserFilter.VIDEOS -> videos
+        BrowserFilter.SUBTITLES -> subtitles
+        BrowserFilter.ALL -> folders + videos + subtitles
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Host header: back, status dot + name + address, search, layout
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = AppColors.Surface1,
+                border = BorderStroke(0.5.dp, AppColors.Hairline),
+                onClick = onClose
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = stringResource(id = R.string.back),
+                    modifier = Modifier
+                        .padding(10.dp)
+                        .size(18.dp),
+                    tint = AppColors.TextPrimary
+                )
+            }
+
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isConnecting) AppColors.IosAmber else AppColors.IosGreen
+                        )
+                )
+                Column {
+                    Text(
+                        text = deviceName,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AppColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = stringResource(
+                            id = R.string.guest_host_address_format,
+                            hostAddress,
+                            connectionStateText
+                        ),
+                        fontSize = 11.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = AppColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = AppColors.Surface1,
+                border = BorderStroke(0.5.dp, AppColors.Hairline),
+                onClick = onToggleSearch
+            ) {
+                Icon(
+                    imageVector = if (searchVisible) Icons.Filled.Close else Icons.Filled.Search,
+                    contentDescription = stringResource(id = R.string.guest_search_files),
+                    modifier = Modifier
+                        .padding(10.dp)
+                        .size(16.dp),
+                    tint = AppColors.TextPrimary
+                )
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = AppColors.Surface1,
+                border = BorderStroke(0.5.dp, AppColors.Hairline),
+                onClick = onToggleGrid
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.ViewModule,
+                    contentDescription = stringResource(id = R.string.guest_toggle_layout),
+                    modifier = Modifier
+                        .padding(10.dp)
+                        .size(16.dp),
+                    tint = AppColors.TextPrimary
+                )
+            }
+        }
+
+        // Expandable search bar
+        if (searchVisible) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = AppColors.Surface1,
+                border = BorderStroke(0.5.dp, AppColors.Hairline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 10.dp)
+            ) {
+                androidx.compose.material3.OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = onSearchChange,
+                    placeholder = {
+                        Text(
+                            text = stringResource(id = R.string.guest_search_placeholder),
+                            fontSize = 13.5.sp,
+                            color = AppColors.TextTertiary
+                        )
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Color.Transparent,
+                        unfocusedBorderColor = Color.Transparent,
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        cursorColor = AppColors.IosBlue,
+                        focusedTextColor = AppColors.TextPrimary,
+                        unfocusedTextColor = AppColors.TextPrimary
+                    ),
+                    trailingIcon = {
+                        IconButton(onClick = { onSearchChange("") }) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = AppColors.TextSecondary
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                )
+            }
+        }
+
+        // Category filter chips
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            BrowserFilterChip(
+                label = stringResource(id = R.string.guest_filter_all),
+                selected = browserFilter == BrowserFilter.ALL,
+                onClick = { onFilterChange(BrowserFilter.ALL) }
+            )
+            BrowserFilterChip(
+                label = stringResource(id = R.string.guest_filter_videos),
+                selected = browserFilter == BrowserFilter.VIDEOS,
+                onClick = { onFilterChange(BrowserFilter.VIDEOS) }
+            )
+            BrowserFilterChip(
+                label = stringResource(id = R.string.guest_filter_folders),
+                selected = browserFilter == BrowserFilter.FOLDERS,
+                onClick = { onFilterChange(BrowserFilter.FOLDERS) }
+            )
+            BrowserFilterChip(
+                label = stringResource(id = R.string.guest_filter_subtitles),
+                selected = browserFilter == BrowserFilter.SUBTITLES,
+                onClick = { onFilterChange(BrowserFilter.SUBTITLES) }
+            )
+        }
+
+        // Breadcrumb + parent folder
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (pathStack.isEmpty()) "/ ${currentFolderName.ifBlank { "" }}" else "/ ${currentFolderName.ifBlank { "" }}",
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = AppColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (pathStack.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color.Transparent,
+                    onClick = onParent
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.KeyboardArrowUp,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            tint = AppColors.AccentText
+                        )
+                        Text(
+                            text = stringResource(id = R.string.guest_parent_folder),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = AppColors.AccentText
+                        )
+                    }
+                }
+            }
+        }
+
+        if (isListing) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp),
+                    strokeWidth = 2.dp,
+                    color = AppColors.IosBlue
+                )
+            }
+        } else if (listingFailed) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(text = listingErrorText, fontSize = 13.sp, color = AppColors.IosRed)
+                TextButton(onClick = onRetryListing) {
+                    Text(text = stringResource(id = R.string.guest_retry))
+                }
+            }
+        } else if (visibleEntries.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    text = if (query.isNotEmpty()) noMatchText
+                    else stringResource(id = R.string.guest_empty_folder),
+                    fontSize = 13.sp,
+                    color = AppColors.TextSecondary
+                )
+            }
+        } else if (gridMode && (browserFilter == BrowserFilter.ALL || browserFilter == BrowserFilter.VIDEOS)) {
+            // Grid layout: video/folder tiles
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                items(visibleEntries, key = { it.path }) { entry ->
+                    GuestGridTile(
+                        entry = entry,
+                        resumePercent = resumeEntries[hostAddress.removePrefix("http://") + "|" + entry.path]?.percent ?: 0,
+                        onClick = {
+                            when {
+                                entry.isDirectory -> onOpenFolder(entry)
+                                isStreamableVideo(entry) -> onPlayVideo(entry)
+                            }
+                        }
+                    )
+                }
+            }
+        } else {
+            // List layout
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(visibleEntries, key = { it.path }) { entry ->
+                    val resume = resumeEntries[hostAddress.removePrefix("http://") + "|" + entry.path]
+                    when {
+                        entry.isDirectory -> FolderRow(
+                            entry = entry,
+                            itemCount = if (browserFilter == BrowserFilter.ALL) null else null,
+                            onClick = { onOpenFolder(entry) }
+                        )
+                        isStreamableVideo(entry) -> VideoRow(
+                            entry = entry,
+                            percent = resume?.percent ?: 0,
+                            watchedLabel = resume?.let {
+                                stringResource(
+                                    id = R.string.guest_watched_format,
+                                    formatPlaybackClock(it.positionMillis)
+                                )
+                            },
+                            onClick = { onPlayVideo(entry) }
+                        )
+                        else -> SubtitleFileRow(entry = entry)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BrowserFilterChip(
+    label: String,
+    selected: Boolean,
     onClick: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(50),
+        color = if (selected) AppColors.IosBlue else AppColors.Surface1,
+        border = if (selected) null else BorderStroke(0.5.dp, AppColors.Hairline),
+        onClick = onClick
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) Color.White else AppColors.TextSecondary,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+        )
+    }
+}
+
+@Composable
+private fun FolderRow(
+    entry: GuestEntry,
+    itemCount: Int?,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
         color = AppColors.Surface1,
         border = BorderStroke(0.5.dp, AppColors.Hairline),
         onClick = onClick,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Icon(
-                imageVector = when {
-                    entry.isDirectory -> Icons.Filled.Folder
-                    isStreamableVideo(entry) -> Icons.Filled.PlayArrow
-                    else -> Icons.Filled.ContentCopy
-                },
-                contentDescription = null,
-                modifier = Modifier.size(22.dp),
-                tint = when {
-                    entry.isDirectory -> AppColors.IosBlue
-                    isStreamableVideo(entry) -> AppColors.IosGreen
-                    else -> AppColors.TextSecondary
-                }
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = AppColors.IosBlue.copy(alpha = 0.15f)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Folder,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .padding(9.dp)
+                        .size(18.dp),
+                    tint = AppColors.AccentText
+                )
+            }
+            Text(
+                text = entry.name,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = AppColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = AppColors.TextTertiary
+            )
+        }
+    }
+}
 
+/** Video row with the 2px resume hairline from the prototype. */
+@Composable
+private fun VideoRow(
+    entry: GuestEntry,
+    percent: Int,
+    watchedLabel: String?,
+    onClick: () -> Unit
+) {
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = AppColors.Surface1,
+            border = BorderStroke(0.5.dp, AppColors.Hairline),
+            onClick = onClick,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = AppColors.Surface2
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier
+                            .padding(9.dp)
+                            .size(18.dp),
+                        tint = AppColors.TextPrimary
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = entry.name,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AppColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = entry.formattedSize,
+                            fontSize = 12.sp,
+                            color = AppColors.TextSecondary
+                        )
+                        if (watchedLabel != null && percent in 1..99) {
+                            Text(
+                                text = "•",
+                                fontSize = 12.sp,
+                                color = AppColors.TextTertiary
+                            )
+                            Text(
+                                text = watchedLabel,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AppColors.AccentText
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = if (percent in 1..99) "$percent%" else stringResource(id = R.string.guest_play),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AppColors.TextSecondary
+                )
+            }
+        }
+
+        // 2px progress hairline pinned to the card's bottom edge
+        if (percent in 1..99) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .align(Alignment.BottomStart)
+                    .background(AppColors.Hairline)
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(percent / 100f)
+                    .height(2.dp)
+                    .align(Alignment.BottomStart)
+                    .background(AppColors.IosBlue)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SubtitleFileRow(entry: GuestEntry) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = AppColors.Surface1,
+        border = BorderStroke(0.5.dp, AppColors.Hairline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = AppColors.Surface2
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.ClosedCaption,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .padding(9.dp)
+                        .size(18.dp),
+                    tint = AppColors.TextPrimary
+                )
+            }
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
                     text = entry.name,
-                    fontSize = 14.sp,
+                    fontSize = 13.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = AppColors.TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (!entry.isDirectory) {
-                    Text(
-                        text = entry.formattedSize,
-                        fontSize = 12.sp,
-                        color = AppColors.TextSecondary
-                    )
-                }
+                Text(
+                    text = entry.formattedSize,
+                    fontSize = 11.5.sp,
+                    color = AppColors.TextSecondary
+                )
             }
-
-            if (isStreamableVideo(entry)) {
-                Icon(
-                    imageVector = Icons.Filled.PlayArrow,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                    tint = AppColors.IosGreen
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = AppColors.Surface2
+            ) {
+                Text(
+                    text = entry.name.substringAfterLast('.', "").uppercase(),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AppColors.TextSecondary,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                 )
             }
         }
     }
 }
 
+@Composable
+private fun GuestGridTile(
+    entry: GuestEntry,
+    resumePercent: Int,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = AppColors.Surface1,
+        border = BorderStroke(0.5.dp, AppColors.Hairline),
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = AppColors.Surface2,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1.6f)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (entry.isDirectory) Icons.Filled.Folder else Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(26.dp),
+                        tint = if (entry.isDirectory) AppColors.AccentText else AppColors.TextPrimary
+                    )
+                }
+            }
+            Text(
+                text = entry.name,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = AppColors.TextPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!entry.isDirectory && resumePercent in 1..99) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .background(AppColors.Hairline)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(resumePercent / 100f)
+                            .fillMaxHeight()
+                            .background(AppColors.IosBlue)
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// SCREEN 4: IMMERSIVE VIDEO PLAYER (NextPlayer-style HUD on pure #000000)
+// ---------------------------------------------------------------------------
+
 /**
- * Full-screen ExoPlayer overlay. DefaultTrackSelector keeps decoding on device
- * hardware (the whole point of guest mode: HEVC streams play natively instead of
- * being transcoded by the host). Sidecar subtitles ride along as side-loaded
- * text tracks, and the CC button loads one from the device storage.
+ * Full-screen ExoPlayer overlay with the 2026 HUD: single tap toggles floating
+ * top/center/bottom chrome, horizontal drag scrubs with a live indicator,
+ * double tap seeks ±10s, and a Playback sheet exposes speed, audio track,
+ * subtitles and aspect ratio. DefaultTrackSelector keeps decoding on device
+ * hardware (HEVC streams play natively instead of being transcoded).
  */
 @Composable
 private fun VideoPlayerDialog(
-    entryName: String,
+    entry: GuestEntry,
     streamUrl: String,
     cookie: String,
+    hostAddress: String,
     sidecarTracks: List<GuestSubtitleTrack>,
+    resumePositionMs: Long,
+    resumeStore: WatchResumeStore,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
+    var hudVisible by remember { mutableStateOf(true) }
+    var isPlaying by remember { mutableStateOf(true) }
+    var positionMs by remember { mutableLongStateOf(resumePositionMs) }
+    var durationMs by remember { mutableLongStateOf(0L) }
+    var isBuffering by remember { mutableStateOf(true) }
+    var scrubbing by remember { mutableStateOf(false) }
+    var scrubPositionMs by remember { mutableLongStateOf(0L) }
+
+    // Seek gesture indicator: "+42s • 18:15"
+    var seekFeedbackDeltaMs by remember { mutableLongStateOf(0L) }
+
+    // Playback sheet state
+    var showPlaybackSheet by remember { mutableStateOf(false) }
+    var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
+    var subtitlesOff by remember { mutableStateOf(sidecarTracks.isEmpty()) }
+    var aspectModeIndex by remember { mutableIntStateOf(0) }
+    var audioGroupIndex by remember { mutableIntStateOf(-1) }
 
     // Manually picked subtitle, copied into cache so ExoPlayer can read it as a file
     var pickedSubtitleFile by remember { mutableStateOf<File?>(null) }
@@ -1190,6 +1934,7 @@ private fun VideoPlayerDialog(
             if (file != null) {
                 pickedSubtitleFile?.delete()
                 pickedSubtitleFile = file
+                subtitlesOff = false
             } else {
                 Toast.makeText(
                     context,
@@ -1213,6 +1958,20 @@ private fun VideoPlayerDialog(
             .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, httpFactory)))
             .setTrackSelector(DefaultTrackSelector(context))
             .build()
+            .apply {
+                addListener(object : androidx.media3.common.Player.Listener {
+                    override fun onIsPlayingChanged(playing: Boolean) {
+                        isPlaying = playing
+                    }
+
+                    override fun onPlaybackStateChanged(state: Int) {
+                        isBuffering = state == androidx.media3.common.Player.STATE_BUFFERING
+                        if (state == androidx.media3.common.Player.STATE_READY) {
+                            durationMs = duration.coerceAtLeast(0L)
+                        }
+                    }
+                })
+            }
     }
 
     // Release the decoder exactly once per player instance, including cookie re-logins
@@ -1223,67 +1982,803 @@ private fun VideoPlayerDialog(
     // (Re)load the media item whenever the subtitle set changes, resuming at the
     // current playback position so picking a track never restarts the video
     LaunchedEffect(exoPlayer, sidecarTracks, pickedSubtitleFile) {
-        val resumePosition = if (exoPlayer.currentMediaItem != null) exoPlayer.currentPosition else 0L
-        exoPlayer.setMediaItem(buildGuestMediaItem(streamUrl, sidecarTracks, pickedSubtitleFile), resumePosition)
+        val resumeAt = if (exoPlayer.currentMediaItem != null) exoPlayer.currentPosition else resumePositionMs
+        exoPlayer.setMediaItem(
+            buildGuestMediaItem(streamUrl, sidecarTracks, pickedSubtitleFile),
+            resumeAt
+        )
         exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, subtitlesOff && pickedSubtitleFile == null)
             .setSelectUndeterminedTextLanguage(true)
             .build()
+        exoPlayer.setPlaybackSpeed(playbackSpeed)
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
+    }
+
+    // Persist the position on every close: powers the browser hairlines and the
+    // Home "Continue" chip. Watched-to-the-end entries drop out of the store.
+    DisposableEffect(Unit) {
+        onDispose {
+            val position = exoPlayer.currentPosition
+            val duration = exoPlayer.duration
+            if (duration > 0 && position > 3000 && position < duration * 0.97) {
+                resumeStore.savePosition(
+                    host = hostAddress,
+                    path = entry.path,
+                    name = entry.name,
+                    positionMillis = position,
+                    durationMillis = duration
+                )
+            } else if (duration > 0 && position >= duration * 0.97) {
+                resumeStore.clearPosition(host = hostAddress, path = entry.path)
+            }
+        }
+    }
+
+    // Live position ticker (only while the HUD can show it)
+    LaunchedEffect(exoPlayer) {
+        while (true) {
+            delay(500)
+            if (!scrubbing) {
+                positionMs = exoPlayer.currentPosition
+                if (durationMs <= 0) durationMs = exoPlayer.duration.coerceAtLeast(0L)
+            }
+        }
+    }
+
+            // Auto-hide the HUD a few seconds after play resumes
+    LaunchedEffect(hudVisible, isPlaying) {
+        if (hudVisible && isPlaying && !showPlaybackSheet) {
+            delay(3500)
+            hudVisible = false
+        }
+    }
+
+    // Double-tap feedback pill fades out by itself
+    LaunchedEffect(seekFeedbackDeltaMs, scrubbing) {
+        if (seekFeedbackDeltaMs != 0L && !scrubbing) {
+            delay(600)
+            seekFeedbackDeltaMs = 0L
+        }
+    }
+
+    // Aspect ratio + speed + subtitle toggle follow the sheet selections live
+    LaunchedEffect(playbackSpeed) {
+        exoPlayer.setPlaybackSpeed(playbackSpeed)
+    }
+
+    LaunchedEffect(subtitlesOff) {
+        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, subtitlesOff)
+            .build()
+    }
+
+    // Audio track cycling (NextPlayer-style): every tap selects the next
+    // embedded audio track the host file carries. Index -1 = host default.
+    val audioGroups = exoPlayer.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+    LaunchedEffect(audioGroupIndex, audioGroups.size) {
+        if (audioGroups.isEmpty() || audioGroupIndex < 0) return@LaunchedEffect
+        val group = audioGroups[audioGroupIndex % audioGroups.size]
+        val builder = exoPlayer.trackSelectionParameters.buildUpon()
+        builder.setOverrideForType(
+            TrackSelectionOverride(group.mediaTrackGroup, (0 until group.length).toList())
+        )
+        exoPlayer.trackSelectionParameters = builder.build()
+    }
+    val audioTrackLabel = if (audioGroups.isEmpty() || audioGroupIndex < 0) {
+        stringResource(id = R.string.subtitle_auto)
+    } else {
+        audioGroups[audioGroupIndex % audioGroups.size].let { group ->
+            group.getTrackFormat(0).label?.takeIf { it.isNotBlank() }
+                ?: group.getTrackFormat(0).language?.takeIf { it.isNotBlank() }
+                ?: stringResource(id = R.string.guest_audio_track_n, audioGroupIndex + 1)
+        }
+    }
+
+    BackHandler(enabled = true) {
+        onDismiss()
     }
 
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Column(
+        val activity = context.findActivity()
+        var isInPip by remember { mutableStateOf(false) }
+
+        // PiP state: polled cheaply while the player is open, so the HUD
+        // stays hidden inside the picture and returns when it closes
+        LaunchedEffect(activity) {
+            while (true) {
+                delay(300)
+                isInPip = try {
+                    activity?.isInPictureInPictureMode ?: false
+                } catch (_: Exception) {
+                    false
+                }
+            }
+        }
+
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                IconButton(onClick = onDismiss) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = stringResource(id = R.string.back),
-                        tint = Color.White
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = {
+                            if (!isInPip) hudVisible = !hudVisible
+                        },
+                        onDoubleTap = { offset ->
+                            if (!isInPip) {
+                                val target = if (offset.x < size.width / 2f) -10_000L else +15_000L
+                                val newPosition = (exoPlayer.currentPosition + target)
+                                    .coerceIn(0L, exoPlayer.duration.coerceAtLeast(0L))
+                                exoPlayer.seekTo(newPosition)
+                                positionMs = newPosition
+                                seekFeedbackDeltaMs = target
+                            }
+                        }
                     )
                 }
-                Text(
-                    text = entryName,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = AppColors.TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
+                .pointerInput(Unit) {
+                    // Horizontal drag seek (NextPlayer-style): scrub through the
+                    // timeline with a live delta indicator, commit on release
+                    var accumulatedMs = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { _ ->
+                            accumulatedMs = 0f
+                            scrubbing = true
+                        },
+                        onDragEnd = {
+                            val target = (exoPlayer.currentPosition + seekFeedbackDeltaMs)
+                                .coerceIn(0L, exoPlayer.duration.coerceAtLeast(0L))
+                            exoPlayer.seekTo(target)
+                            positionMs = target
+                            seekFeedbackDeltaMs = 0L
+                            scrubbing = false
+                        },
+                        onDragCancel = {
+                            seekFeedbackDeltaMs = 0L
+                            scrubbing = false
+                        }
+                    ) { _, dragAmount ->
+                        val total = exoPlayer.duration.coerceAtLeast(1L)
+                        val deltaMs = (dragAmount / size.width) * total * 0.9f
+                        accumulatedMs += deltaMs
+                        seekFeedbackDeltaMs = accumulatedMs.toLong()
+                    }
+                }
+        ) {
+            // Video surface: no default controller, our HUD paints the chrome.
+            // Subtitles render through PlayerView's built-in SubtitleView.
+            AndroidView(
+                factory = { playerViewContext ->
+                    PlayerView(playerViewContext).apply {
+                        this.player = exoPlayer
+                        useController = false
+                    }
+                },
+                update = { view ->
+                    view.player = exoPlayer
+                    view.resizeMode = aspectResizeModes.getOrElse(aspectModeIndex) {
+                        AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+
+            if (isInPip) {
+                // Pure video in picture-in-picture: no HUD chrome
+                return@Box
+            }
+
+            if (isBuffering) {
+                CircularProgressIndicator(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(44.dp),
+                    strokeWidth = 3.dp,
+                    color = Color.White
                 )
-                IconButton(onClick = { subtitlePicker.launch("*/*") }) {
-                    Icon(
-                        imageVector = Icons.Filled.ClosedCaption,
-                        contentDescription = stringResource(id = R.string.guest_subtitle_pick),
-                        tint = Color.White
+            }
+
+            // Scrims keep the HUD legible over bright frames
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(120.dp)
+                    .align(Alignment.TopCenter)
+                    .background(
+                        Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.75f), Color.Transparent))
+                    )
+                    .alpha(if (hudVisible) 1f else 0f)
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(150.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f)))
+                    )
+                    .alpha(if (hudVisible) 1f else 0f)
+            )
+
+            // Seek gesture indicator
+            if (seekFeedbackDeltaMs != 0L && !scrubbing) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.Black.copy(alpha = 0.6f),
+                    modifier = Modifier.align(Alignment.Center)
+                ) {
+                    Text(
+                        text = formatSeekFeedback(seekFeedbackDeltaMs),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
+                }
+            } else if (scrubbing && seekFeedbackDeltaMs != 0L) {
+                val target = (positionMs + seekFeedbackDeltaMs).coerceIn(0L, durationMs)
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.Black.copy(alpha = 0.6f),
+                    modifier = Modifier.align(Alignment.Center)
+                ) {
+                    Text(
+                        text = formatScrubFeedback(seekFeedbackDeltaMs, target),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                     )
                 }
             }
 
-            AndroidView(
-                factory = { playerViewContext ->
-                    PlayerView(playerViewContext).apply { this.player = exoPlayer }
+            // Center playback controls
+            if (hudVisible) {
+                Row(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalArrangement = Arrangement.spacedBy(28.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SeekStepButton(label = "-10s") {
+                        val target = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
+                        exoPlayer.seekTo(target)
+                        positionMs = target
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.White,
+                        onClick = { if (isPlaying) exoPlayer.pause() else exoPlayer.play() },
+                        modifier = Modifier.size(64.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(30.dp),
+                                tint = Color(0xFF111215)
+                            )
+                        }
+                    }
+
+                    SeekStepButton(label = "+15s") {
+                        val target = (exoPlayer.currentPosition + 15_000L)
+                            .coerceAtMost(exoPlayer.duration.coerceAtLeast(0L))
+                        exoPlayer.seekTo(target)
+                        positionMs = target
+                    }
+                }
+            }
+
+            // Top HUD: back, title + spec, CC, PiP
+            if (hudVisible) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    HudCircleButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = stringResource(id = R.string.back),
+                            modifier = Modifier.size(20.dp),
+                            tint = Color.White
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                    ) {
+                        Text(
+                            text = entry.name.substringBeforeLast('.'),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = stringResource(
+                                id = R.string.guest_player_spec,
+                                entry.formattedSize.ifBlank { stringResource(id = R.string.guest_direct_stream) }
+                            ),
+                            fontSize = 11.sp,
+                            color = Color.White.copy(alpha = 0.7f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    HudPillButton(
+                        label = "CC",
+                        highlighted = !subtitlesOff,
+                        onClick = { subtitlesOff = !subtitlesOff }
+                    )
+                    HudCircleButton(
+                        onClick = {
+                            try {
+                                val videoSize = exoPlayer.videoSize
+                                val ratio = if (videoSize.width > 0 && videoSize.height > 0) {
+                                    Rational(videoSize.width, videoSize.height)
+                                } else {
+                                    Rational(16, 9)
+                                }
+                                activity?.enterPictureInPictureMode(
+                                    PictureInPictureParams.Builder().setAspectRatio(ratio).build()
+                                )
+                            } catch (_: Exception) {
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.guest_pip_unavailable),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PictureInPictureAlt,
+                            contentDescription = stringResource(id = R.string.guest_pip),
+                            modifier = Modifier.size(17.dp),
+                            tint = Color.White
+                        )
+                    }
+                }
+            }
+
+            // Bottom HUD: scrubber + times + speed pill + Playback sheet trigger
+            if (hudVisible) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    val sliderPosition = when {
+                        scrubbing && seekFeedbackDeltaMs != 0L ->
+                            (positionMs + seekFeedbackDeltaMs).coerceIn(0L, durationMs.coerceAtLeast(1L)).toFloat()
+                        scrubbing -> scrubPositionMs.toFloat()
+                        else -> positionMs.coerceIn(0L, durationMs.coerceAtLeast(1L)).toFloat()
+                    }
+                    androidx.compose.material3.Slider(
+                        value = sliderPosition,
+                        onValueChange = { value ->
+                            scrubbing = true
+                            scrubPositionMs = value.toLong()
+                        },
+                        onValueChangeFinished = {
+                            exoPlayer.seekTo(scrubPositionMs)
+                            positionMs = scrubPositionMs
+                            scrubbing = false
+                        },
+                        valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
+                        colors = androidx.compose.material3.SliderDefaults.colors(
+                            activeTrackColor = Color.White,
+                            inactiveTrackColor = Color.White.copy(alpha = 0.24f),
+                            thumbColor = Color.White
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = formatPlaybackClock(if (scrubbing) scrubPositionMs else positionMs),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                fontFamily = FontFamily.Monospace,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "/",
+                                fontSize = 12.sp,
+                                color = Color.White.copy(alpha = 0.45f)
+                            )
+                            Text(
+                                text = formatPlaybackClock(durationMs),
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = Color.White.copy(alpha = 0.75f)
+                            )
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color.White.copy(alpha = 0.15f)
+                            ) {
+                                Text(
+                                    text = speedLabel(playbackSpeed),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = Color.White.copy(alpha = 0.15f),
+                                onClick = { showPlaybackSheet = true }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Settings,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp),
+                                        tint = Color.White
+                                    )
+                                    Text(
+                                        text = stringResource(id = R.string.guest_playback_settings),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Live subtitle caption zone is handled by PlayerView's SubtitleView
+        }
+
+        // Playback settings sheet
+        if (showPlaybackSheet) {
+            PlaybackSettingsSheet(
+                currentSpeed = playbackSpeed,
+                onSpeedChange = { playbackSpeed = it },
+                subtitlesOff = subtitlesOff,
+                onSubtitlesToggle = { subtitlesOff = !subtitlesOff },
+                audioTrackLabel = audioTrackLabel,
+                audioTracksAvailable = audioGroups.size > 1,
+                onCycleAudio = {
+                    if (audioGroups.isNotEmpty()) {
+                        audioGroupIndex = (audioGroupIndex + 1) % audioGroups.size
+                    }
                 },
-                update = { view -> view.player = exoPlayer },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
+                sidecarLabels = sidecarTracks.map { it.label },
+                pickedLabel = pickedSubtitleFile?.name,
+                onPickSubtitle = { subtitlePicker.launch("*/*") },
+                aspectIndex = aspectModeIndex,
+                aspectLabels = listOf(
+                    stringResource(id = R.string.guest_aspect_fit),
+                    stringResource(id = R.string.guest_aspect_stretch),
+                    stringResource(id = R.string.guest_aspect_zoom)
+                ),
+                onAspectChange = { index ->
+                    aspectModeIndex = index
+                },
+                onDismiss = { showPlaybackSheet = false }
             )
         }
+    }
+}
+
+private fun formatSeekFeedback(deltaMs: Long): String {
+    val sign = if (deltaMs >= 0) "+" else "-"
+    return "$sign${kotlin.math.abs(deltaMs) / 1000}s"
+}
+
+private fun formatScrubFeedback(deltaMs: Long, targetMs: Long): String {
+    val sign = if (deltaMs >= 0) "+" else "-"
+    return "$sign${kotlin.math.abs(deltaMs) / 1000}s • ${formatPlaybackClock(targetMs)}"
+}
+
+@Composable
+private fun HudCircleButton(
+    onClick: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    Surface(
+        shape = CircleShape,
+        color = Color.White.copy(alpha = 0.15f),
+        onClick = onClick
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.size(40.dp)
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun HudPillButton(
+    label: String,
+    highlighted: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = Color.White.copy(alpha = if (highlighted) 0.24f else 0.12f),
+        onClick = onClick
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .padding(horizontal = 10.dp)
+                .height(36.dp)
+        ) {
+            Text(
+                text = label,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+        }
+    }
+}
+
+@Composable
+private fun SeekStepButton(
+    label: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = CircleShape,
+        color = Color.Black.copy(alpha = 0.45f),
+        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.15f)),
+        onClick = onClick,
+        modifier = Modifier.size(48.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = FontFamily.Monospace,
+                color = Color.White
+            )
+        }
+    }
+}
+
+/** Playback sheet: speed, audio track, subtitles, aspect ratio (2026 spec). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlaybackSettingsSheet(
+    currentSpeed: Float,
+    onSpeedChange: (Float) -> Unit,
+    subtitlesOff: Boolean,
+    onSubtitlesToggle: () -> Unit,
+    audioTrackLabel: String,
+    audioTracksAvailable: Boolean,
+    onCycleAudio: () -> Unit,
+    sidecarLabels: List<String>,
+    pickedLabel: String?,
+    onPickSubtitle: () -> Unit,
+    aspectIndex: Int,
+    aspectLabels: List<String>,
+    onAspectChange: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = AppColors.Surface1,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = stringResource(id = R.string.guest_playback_settings),
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                color = AppColors.TextPrimary
+            )
+
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = AppColors.Surface2,
+                border = BorderStroke(0.5.dp, AppColors.Hairline),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column {
+                    // Playback speed
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(id = R.string.guest_playback_speed),
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = AppColors.TextPrimary
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf(1.0f, 1.25f, 1.5f).forEach { speed ->
+                                val selected = kotlin.math.abs(currentSpeed - speed) < 0.01f
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (selected) AppColors.Surface1 else Color.Transparent,
+                                    onClick = { onSpeedChange(speed) }
+                                ) {
+                                    Text(
+                                        text = speedLabel(speed),
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (selected) AppColors.TextPrimary else AppColors.TextSecondary,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    SheetDivider()
+
+                    // Audio track (cycles the embedded audio streams)
+                    SheetActionRow(
+                        label = stringResource(id = R.string.guest_audio_track),
+                        value = audioTrackLabel,
+                        enabled = audioTracksAvailable,
+                        onClick = onCycleAudio
+                    )
+
+                    SheetDivider()
+
+                    // Subtitles (cycles Off / on, sidecars render automatically)
+                    SheetActionRow(
+                        label = stringResource(id = R.string.guest_subtitle_row),
+                        value = if (subtitlesOff) {
+                            stringResource(id = R.string.subtitle_off)
+                        } else {
+                            pickedLabel ?: sidecarLabels.firstOrNull()
+                            ?: stringResource(id = R.string.subtitle_auto)
+                        },
+                        onClick = onSubtitlesToggle
+                    )
+
+                    SheetDivider()
+
+                    // Aspect ratio (cycles Fit / Stretch / Zoom)
+                    SheetActionRow(
+                        label = stringResource(id = R.string.guest_aspect_row),
+                        value = aspectLabels.getOrElse(aspectIndex) { aspectLabels.first() },
+                        onClick = { onAspectChange((aspectIndex + 1) % aspectLabels.size) }
+                    )
+                }
+            }
+
+            // Sidecar subtitle picker + device file loader
+            if (sidecarLabels.isNotEmpty()) {
+                Text(
+                    text = stringResource(id = R.string.guest_subtitle_sides),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = AppColors.TextSecondary
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    sidecarLabels.forEach { label ->
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = AppColors.Surface1,
+                            border = BorderStroke(0.5.dp, AppColors.Hairline)
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = AppColors.TextPrimary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = AppColors.Surface2,
+                onClick = onPickSubtitle,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(id = R.string.guest_subtitle_pick),
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AppColors.AccentText,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SheetDivider() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(0.5.dp)
+            .background(AppColors.Hairline)
+    )
+}
+
+@Composable
+private fun SheetActionRow(
+    label: String,
+    value: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled) { onClick() }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (enabled) AppColors.TextPrimary else AppColors.TextTertiary
+        )
+        Text(
+            text = value,
+            fontSize = 12.5.sp,
+            color = AppColors.TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -1363,4 +2858,13 @@ private fun queryDisplayName(context: Context, uri: Uri): String? {
     } catch (_: Exception) {
         null
     }
+}
+
+private fun Context.findActivity(): Activity? {
+    var currentContext = this
+    while (currentContext is ContextWrapper) {
+        if (currentContext is Activity) return currentContext
+        currentContext = currentContext.baseContext
+    }
+    return null
 }

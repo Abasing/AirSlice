@@ -60,4 +60,14 @@ class ServerRepositoryImpl @Inject constructor(
         }
         context.startService(intent)
     }
+
+    override fun regeneratePairingSession() {
+        // Meaningful only while the listener is serving: the PIN lives inside
+        // the security manager the HTTP engine validates against.
+        if (serverStatus.value == ServerStatus.RUNNING ||
+            serverStatus.value == ServerStatus.RECONNECTING
+        ) {
+            securityManager.generateNewPairingSession()
+        }
+    }
 }

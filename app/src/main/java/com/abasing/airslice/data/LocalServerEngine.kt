@@ -52,7 +52,8 @@ class LocalServerEngine @Inject constructor(
     private val fileAccessTracker: FileAccessTracker,
     private val settingsRepository: SettingsRepository,
     private val hotspotClientTracker: HotspotClientTracker,
-    private val mp4TrackAnalyzer: Mp4TrackAnalyzer
+    private val mp4TrackAnalyzer: Mp4TrackAnalyzer,
+    private val deviceFolderAccessManager: DeviceFolderAccessManager
 ) {
 
     private var serverSocket: ServerSocket? = null
@@ -75,6 +76,34 @@ class LocalServerEngine @Inject constructor(
         } else if (!isReconnecting && _serverStatus.value == ServerStatus.RECONNECTING) {
             _serverStatus.value = ServerStatus.RUNNING
         }
+    }
+
+    /**
+     * Per-device folder access (2026 redesign): null = the device sees the
+     * host's standard share; non-null = only those folders. Every serving
+     * endpoint funnels through isWithinDeviceScope so a device with a tailored
+     * list can neither list, stream, view nor upload outside it.
+     */
+    private fun isWithinDeviceScope(clientIp: String, target: File): Boolean {
+        val allowed = deviceFolderAccessManager.allowedFoldersFor(clientIp) ?: return true
+        return try {
+            val canonicalTarget = target.canonicalFile
+            allowed.any { root ->
+                val dir = File(root).canonicalFile
+                canonicalTarget.path == dir.path ||
+                    FileAccessBoundary.isWithinRoot(dir.path, canonicalTarget.path)
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun sendDeviceForbidden(outputStream: OutputStream, acceptEncoding: String?) {
+        sendJsonResponse(
+            outputStream,
+            "{\"success\":false,\"error\":\"This folder is not available to your device\"}",
+            403, "Forbidden", acceptEncoding
+        )
     }
 
     private val activeConnections: MutableSet<Closeable> =
@@ -405,19 +434,30 @@ class LocalServerEngine @Inject constructor(
                         sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Requested path is outside the shared storage boundary\"}", 403, "Forbidden", acceptEncoding)
                         return@withContext
                     }
+                    if (!isWithinDeviceScope(clientIp, targetDir)) {
+                        sendDeviceForbidden(outputStream, acceptEncoding)
+                        return@withContext
+                    }
                     val directoryContent = fileManager.getDirectoryContent(targetDir.absolutePath)
+                    // Per-device restriction: entries outside this device's allowed
+                    // folders (including sibling shared folders at the root) never stream.
+                    val scopedItems = if (deviceFolderAccessManager.allowedFoldersFor(clientIp) == null) {
+                        directoryContent.items
+                    } else {
+                        directoryContent.items.filter { isWithinDeviceScope(clientIp, File(it.path)) }
+                    }
                     fileAccessTracker.recordAccess(directoryContent.currentPath)
                     connectedSessionManager.updateClientActivity(
                         clientIp,
                         ClientActivityType.BROWSING,
                         directoryContent.folderName
                     )
-                    Log.i("HTTP_TRACE", "[/api/files SUCCESS] Folder '${directoryContent.folderName}' returning ${directoryContent.totalItems} items as NDJSON stream")
+                    Log.i("HTTP_TRACE", "[/api/files SUCCESS] Folder '${directoryContent.folderName}' returning ${scopedItems.size} items as NDJSON stream")
 
                     sendNdjsonStreamHeader(outputStream)
                     writeNdjsonLine(outputStream, fileManager.directoryHeaderJson(directoryContent))
                     var sentItems = 0
-                    for (item in directoryContent.items) {
+                    for (item in scopedItems) {
                         try {
                             writeNdjsonLine(outputStream, fileManager.itemToJson(item))
                             sentItems++
@@ -425,8 +465,8 @@ class LocalServerEngine @Inject constructor(
                             Log.w("HTTP_TRACE", "[/api/files ITEM DROPPED] '${item.name}': ${e.message}")
                         }
                     }
-                    writeNdjsonLine(outputStream, "{\"done\":true,\"totalItems\":${directoryContent.totalItems},\"sentItems\":$sentItems}")
-                    Log.i("HTTP_TRACE", "[/api/files SENT] computed=${directoryContent.totalItems} sent=$sentItems")
+                    writeNdjsonLine(outputStream, "{\"done\":true,\"totalItems\":${scopedItems.size},\"sentItems\":$sentItems}")
+                    Log.i("HTTP_TRACE", "[/api/files SENT] computed=${scopedItems.size} sent=$sentItems")
                     finishNdjsonStream(outputStream)
                 }
 
@@ -458,8 +498,9 @@ class LocalServerEngine @Inject constructor(
 
                     var streamedMatches = 0
                     val summary = fileManager.searchStorage(startDir, query, mediaType) { file, dir ->
-                        // Restricted sharing: matches outside the shared folders never stream
-                        if (fileManager.isFileWithinSharedScope(file)) {
+                        // Restricted sharing: matches outside the shared folders or
+                        // outside this device's allowed folders never stream
+                        if (fileManager.isFileWithinSharedScope(file) && isWithinDeviceScope(clientIp, file)) {
                             streamedMatches++
                             writeNdjsonLine(outputStream, fileManager.itemToJson(fileManager.buildFileMetadata(file), dir.absolutePath))
                         }
@@ -475,6 +516,8 @@ class LocalServerEngine @Inject constructor(
                     val resolvedThumb = fileManager.resolveWithinStorageRoot(queryParams["path"])
                     if (resolvedThumb == null) {
                         sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Requested path is outside the shared storage boundary\"}", 403, "Forbidden", acceptEncoding)
+                    } else if (!isWithinDeviceScope(clientIp, resolvedThumb)) {
+                        sendDeviceForbidden(outputStream, acceptEncoding)
                     } else {
                         val filePath = resolvedThumb.absolutePath
                         val cachedThumbFile = thumbnailGenerator.getOrGenerateWebpThumbnail(filePath)
@@ -497,6 +540,8 @@ class LocalServerEngine @Inject constructor(
                     val resolvedVideo = fileManager.resolveWithinStorageRoot(queryParams["path"])
                     if (resolvedVideo == null) {
                         sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Requested path is outside the shared storage boundary\"}", 403, "Forbidden", acceptEncoding)
+                    } else if (!isWithinDeviceScope(clientIp, resolvedVideo)) {
+                        sendDeviceForbidden(outputStream, acceptEncoding)
                     } else {
                         val videoFile = resolvedVideo
                         if (videoFile.exists() && videoFile.isFile && videoFile.canRead()) {
@@ -540,6 +585,8 @@ class LocalServerEngine @Inject constructor(
                     val resolvedMedia = fileManager.resolveWithinStorageRoot(queryParams["path"])
                     if (resolvedMedia == null) {
                         sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Requested path is outside the shared storage boundary\"}", 403, "Forbidden", acceptEncoding)
+                    } else if (!isWithinDeviceScope(clientIp, resolvedMedia)) {
+                        sendDeviceForbidden(outputStream, acceptEncoding)
                     } else {
                         val mediaFile = resolvedMedia
                         if (mediaFile.exists() && mediaFile.isFile && mediaFile.canRead()) {
@@ -567,6 +614,8 @@ class LocalServerEngine @Inject constructor(
                     val resolvedView = fileManager.resolveWithinStorageRoot(queryParams["path"])
                     if (resolvedView == null) {
                         sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Requested path is outside the shared storage boundary\"}", 403, "Forbidden", acceptEncoding)
+                    } else if (!isWithinDeviceScope(clientIp, resolvedView)) {
+                        sendDeviceForbidden(outputStream, acceptEncoding)
                     } else {
                         val viewFile = resolvedView
                         if (viewFile.exists() && viewFile.isFile && viewFile.canRead()) {
@@ -601,6 +650,8 @@ class LocalServerEngine @Inject constructor(
                     val resolvedDownload = fileManager.resolveWithinStorageRoot(queryParams["path"])
                     if (resolvedDownload == null) {
                         sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Requested path is outside the shared storage boundary\"}", 403, "Forbidden", acceptEncoding)
+                    } else if (!isWithinDeviceScope(clientIp, resolvedDownload)) {
+                        sendDeviceForbidden(outputStream, acceptEncoding)
                     } else {
                         val downloadFile = resolvedDownload
                         if (downloadFile.exists() && downloadFile.isFile && downloadFile.canRead()) {
@@ -719,6 +770,12 @@ class LocalServerEngine @Inject constructor(
                         }
                         val targetDir = queryParams["dir"]
                         val fileName = queryParams["filename"] ?: "uploaded_file"
+                        // Per-device folder scope also fences upload targets
+                        val resolvedUploadDir = fileManager.resolveWithinStorageRoot(targetDir)
+                        if (resolvedUploadDir != null && !isWithinDeviceScope(clientIp, resolvedUploadDir)) {
+                            sendDeviceForbidden(outputStream, acceptEncoding)
+                            return@withContext
+                        }
                         connectedSessionManager.updateClientActivity(
                             clientIp,
                             ClientActivityType.UPLOADING,
