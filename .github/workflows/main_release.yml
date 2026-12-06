@@ -4,7 +4,8 @@ name: AirSlice Main Release
 #
 #   1. the version comes from versionName in app/build.gradle.kts; when that
 #      tag already exists, the patch number is bumped until it is free, so
-#      every merge yields a fresh vX.Y.Z with no dev suffix;
+#      every merge yields a fresh vX.Y.Z formal release — development builds
+#      carry the -dev.N suffix instead;
 #   2. per component — Android app, Windows desktop — code that changed
 #      since the previous formal release is rebuilt; unchanged components
 #      reuse the artifact already shipped by the newest release carrying it;
@@ -59,7 +60,8 @@ jobs:
 
           # 1. Version: versionName first; if that tag is already taken,
           #    bump the patch number until the tag is free.
-          VERSION=$(grep -oP 'versionName = "\K[0-9.]+' app/build.gradle.kts)
+          VERSION=$(grep -oP 'airSliceVersionName = .*as String\? \?: "\K[0-9.]+' app/build.gradle.kts) \
+            || { echo "::error::Cannot read the AirSlice version from app/build.gradle.kts" >&2; exit 1; }
           IFS='.' read -r MAJOR MINOR PATCH <<< "$VERSION"
           TAG="v${VERSION}"
           while git rev-parse -q --verify "refs/tags/$TAG" >/dev/null 2>&1; do
@@ -68,16 +70,18 @@ jobs:
           done
 
           # 2. Newest formal release tag reachable from this commit — the
-          #    baseline for both artifact reuse and the changelog.
+          #    baseline for both artifact reuse and the changelog. Development
+          #    tags (vX.Y.Z-dev.N) never count as the formal baseline.
           LAST_MAIN=""
           for t in $(git tag --list 'v*' --sort=-v:refname); do
+            case "$t" in *-dev.*) continue ;; esac
             if git merge-base --is-ancestor "$t" HEAD 2>/dev/null; then
               LAST_MAIN="$t"
               break
             fi
           done
 
-          APK_NAME="AirSlice-${TAG}-release.apk"
+          APK_NAME="AirSlice-${VERSION}.apk"
           APP_PATHS="app/ gradle/ gradle.properties gradlew settings.gradle.kts build.gradle.kts"
           if [ -n "$LAST_MAIN" ]; then
             git diff --stat "$LAST_MAIN"..HEAD -- $APP_PATHS desktop/
@@ -95,12 +99,21 @@ jobs:
           lc=$(git log -1 --format='%H' -- $APP_PATHS)
           while IFS=$'\t' read -r tag asset_names; do
             [ -n "$tag" ] || continue
-            case "$asset_names" in AirSlice-v*-release.apk) ;; *) continue ;; esac
+            # A formal release never ships a development-labelled APK: skip
+            # any release whose asset list carries a -dev APK, and only the
+            # new AirSlice-X.Y.Z.apk scheme — signed with the release key —
+            # is eligible for reuse. Legacy AirSlice-vX.Y.Z-release.apk names
+            # are excluded because they carry the old (debug) signature.
+            case "$asset_names" in
+              *-dev.*.apk*) continue ;;
+              *AirSlice-[0-9]*.apk*) ;;
+              *) continue ;;
+            esac
             commit=$(git rev-parse -q --verify "refs/tags/$tag^{commit}" 2>/dev/null) || continue
             git merge-base --is-ancestor "$lc" "$commit" || continue
             mkdir -p reused-android
             if gh release download "$tag" --repo "$REPO" \
-                 --pattern 'AirSlice-v*-release.apk' --dir reused-android --clobber; then
+                 --pattern 'AirSlice-[0-9]*.apk' --dir reused-android --clobber; then
               apk_file=$(find reused-android -name '*.apk' | head -1)
               if [ -n "$apk_file" ]; then
                 mv "$apk_file" "reused-android/$APK_NAME"
@@ -151,11 +164,18 @@ jobs:
             'Release builds run R8 code shrinking (minifyEnabled + shrinkResources), which strips unused code, classes and resources — the dev builds keep everything for debugging and tracing. Same app, different packaging.' \
             '' \
             '**Update note:** install this APK straight over the previous release; its versionCode is higher.')
+          # The first formal release signed with the new key cannot update
+          # debug-signed installs — tell users to uninstall once. The note
+          # retires itself once a formal APK of the new scheme has shipped.
+          if ! grep -qE 'AirSlice-[0-9]+\.[0-9]+\.[0-9]+\.apk' /tmp/releases.tsv 2>/dev/null; then
+            FAQ=$(printf '%s\n%s' "$FAQ" \
+              '**One-time update note:** this is the first AirSlice release signed with the new release signing key. Android refuses to update an app installed with a different signature — uninstall the previous version once, then install this release.')
+          fi
           BODY=$(printf '### Changelog\n\n%s\n\n%s' "$NOTES" "$FAQ")
 
           {
             echo "tag=$TAG"
-            echo "title=AirSlice $TAG"
+            echo "title=AirSlice ${VERSION}"
             echo "apk_name=$APK_NAME"
             echo "build_android=$build_android"
             echo "build_windows=$build_windows"

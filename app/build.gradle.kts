@@ -8,6 +8,11 @@ plugins {
     id("com.google.dagger.hilt.android")
 }
 
+// AirSlice releases follow SemVer (MAJOR.MINOR.PATCH). Development builds cut
+// by CI pass -PappVersionName=1.3.9-dev.N so every development APK carries its
+// exact version label; the checked-in default stays the next release version.
+val airSliceVersionName = project.findProperty("appVersionName") as String? ?: "1.3.9"
+
 android {
     namespace = "com.abasing.airslice"
     compileSdk = 37
@@ -16,8 +21,8 @@ android {
         applicationId = "com.abasing.airslice"
         minSdk = 26
         targetSdk = 37
-        versionCode = 12
-        versionName = "1.3.8"
+        versionCode = 13
+        versionName = airSliceVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -30,6 +35,19 @@ android {
         buildConfigField("int", "NOTIFICATION_ID", "1001")
     }
 
+    // Signing material comes from the repository secrets in CI (see
+    // .github/workflows/release.yml). The ANDROID_* environment names are
+    // authoritative, the older unprefixed names stay supported for local
+    // builds, and keystore.properties remains the manual fallback.
+    val keystoreFileEnv = System.getenv("ANDROID_KEYSTORE_FILE")
+        ?: System.getenv("KEYSTORE_FILE")
+    val storePasswordEnv = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+        ?: System.getenv("KEYSTORE_PASSWORD")
+    val keyAliasEnv = System.getenv("ANDROID_KEY_ALIAS")
+        ?: System.getenv("KEY_ALIAS")
+    val keyPasswordEnv = System.getenv("ANDROID_KEY_PASSWORD")
+        ?: System.getenv("KEY_PASSWORD")
+
     val keystorePropertiesFile = rootProject.file("keystore.properties").takeIf { it.exists() }
         ?: project.file("keystore.properties").takeIf { it.exists() }
     val keystoreProperties = Properties().apply {
@@ -39,9 +57,8 @@ android {
     }
 
     fun resolveKeystoreFile(): File? {
-        val envPath = System.getenv("KEYSTORE_FILE")
-        if (!envPath.isNullOrEmpty()) {
-            val f = file(envPath)
+        if (!keystoreFileEnv.isNullOrEmpty()) {
+            val f = file(keystoreFileEnv)
             if (f.exists()) return f
         }
         val propPath = keystoreProperties.getProperty("storeFile")
@@ -60,13 +77,13 @@ android {
             val keystoreFile = resolveKeystoreFile()
             if (keystoreFile != null) {
                 storeFile = keystoreFile
-                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                storePassword = storePasswordEnv
                     ?: keystoreProperties.getProperty("storePassword")
                     ?: ""
-                keyAlias = System.getenv("KEY_ALIAS")
+                keyAlias = keyAliasEnv
                     ?: keystoreProperties.getProperty("keyAlias")
                     ?: ""
-                keyPassword = System.getenv("KEY_PASSWORD")
+                keyPassword = keyPasswordEnv
                     ?: keystoreProperties.getProperty("keyPassword")
                     ?: ""
                 enableV1Signing = true
@@ -80,6 +97,12 @@ android {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
             resValue("string", "app_name", "AirSlice")
+            // Development builds must carry the real signature whether CI
+            // cuts assembleDebug or assembleRelease: sign debug builds with
+            // the release key whenever the signing material is available.
+            if (resolveKeystoreFile() != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
         release {
             isMinifyEnabled = true

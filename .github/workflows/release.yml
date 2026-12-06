@@ -10,7 +10,7 @@ on:
   workflow_call:
     inputs:
       tag:
-        description: 'Release tag to cut (dev-N or vX.Y.Z)'
+        description: 'Release tag to cut (vX.Y.Z formal, vX.Y.Z-dev.N development)'
         required: true
         type: string
       title:
@@ -49,6 +49,11 @@ on:
         description: 'File name for the published APK'
         required: true
         type: string
+      app_version_name:
+        description: 'Optional version label passed as -PappVersionName (dev builds pass X.Y.Z-dev.N)'
+        required: false
+        type: string
+        default: ''
       run_tests:
         description: 'true runs the unit test suite before building'
         required: true
@@ -97,25 +102,59 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-      - name: Decode release keystore
-        if: inputs.apk_task == 'assembleRelease'
+      # Both dev (assembleRelease/assembleDebug) and formal builds sign with
+      # the SAME repository secrets, so every published APK carries one
+      # signature and installs update each other cleanly.
+      - name: Decode the release signing keystore
         env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 || secrets.KEYSTORE_BASE64 }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > app/release.keystore
-            echo "Release keystore decoded into app/release.keystore"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/airslice-release.keystore"
+            if [ ! -s "$RUNNER_TEMP/airslice-release.keystore" ]; then
+              echo "::error::ANDROID_KEYSTORE_BASE64 decoded to an empty file — check the secret value."
+              exit 1
+            fi
+            echo "Release keystore decoded into $RUNNER_TEMP/airslice-release.keystore"
           else
-            echo "::warning::KEYSTORE_BASE64 secret is not set; the release APK falls back to debug signing."
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret is not set — the APK falls back to debug signing."
           fi
 
       - name: Build the APK
         env:
-          KEYSTORE_FILE: release.keystore
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew ${{ inputs.apk_task }} --stacktrace
+          ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/airslice-release.keystore
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || secrets.KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || secrets.KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.KEY_PASSWORD }}
+          APP_VERSION_NAME: ${{ inputs.app_version_name }}
+        run: |
+          VERSION_ARG=""
+          if [ -n "$APP_VERSION_NAME" ]; then
+            VERSION_ARG="-PappVersionName=$APP_VERSION_NAME"
+          fi
+          ./gradlew ${{ inputs.apk_task }} $VERSION_ARG --stacktrace
+
+      - name: Verify the APK signature
+        run: |
+          APK=$( (find app/build/outputs/apk -name '*.apk' -type f 2>/dev/null || true) | head -1)
+          if [ -z "$APK" ]; then
+            echo "No APK found to verify" >&2
+            exit 1
+          fi
+          APKSIGNER=$( (ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null || true) | sort -V | tail -1)
+          if [ -z "$APKSIGNER" ]; then
+            echo "::warning::apksigner not found in the runner's build-tools — skipping signature verification."
+            exit 0
+          fi
+          if "$APKSIGNER" verify "$APK" >/dev/null 2>&1; then
+            echo "Signature verified: $APK"
+            "$APKSIGNER" verify --print-certs "$APK" | sed -n '1,3p'
+          elif [ -f "$RUNNER_TEMP/airslice-release.keystore" ]; then
+            echo "::error::$APK carries no signature although the release keystore was provided — refusing to publish an unsigned APK."
+            exit 1
+          else
+            echo "::warning::$APK is not signed with the release key (no keystore secret set)."
+          fi
 
       - name: Stage the APK
         run: |
