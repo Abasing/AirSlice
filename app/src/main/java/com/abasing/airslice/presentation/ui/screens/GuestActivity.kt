@@ -2087,15 +2087,16 @@ private fun VideoPlayerDialog(
         val activity = context.findActivity()
         var isInPip by remember { mutableStateOf(false) }
 
-        // PiP mode change listener: the HUD stays hidden while in the picture
-        DisposableEffect(activity) {
-            val componentActivity = activity as? androidx.activity.ComponentActivity
-            val pipListener = androidx.core.util.Consumer<androidx.activity.PictureInPictureModeChangedInfo> { info ->
-                isInPip = info.isInPictureInPictureMode
-            }
-            componentActivity?.addOnPictureInPictureModeChangedListener(pipListener)
-            onDispose {
-                componentActivity?.removeOnPictureInPictureModeChangedListener(pipListener)
+        // PiP state: polled cheaply while the player is open, so the HUD
+        // stays hidden inside the picture and returns when it closes
+        LaunchedEffect(activity) {
+            while (true) {
+                delay(300)
+                isInPip = try {
+                    activity?.isInPictureInPictureMode ?: false
+                } catch (_: Exception) {
+                    false
+                }
             }
         }
 
@@ -2142,7 +2143,6 @@ private fun VideoPlayerDialog(
                             scrubbing = false
                         }
                     ) { _, dragAmount ->
-                        change.consume()
                         val total = exoPlayer.duration.coerceAtLeast(1L)
                         val deltaMs = (dragAmount / size.width) * total * 0.9f
                         accumulatedMs += deltaMs
