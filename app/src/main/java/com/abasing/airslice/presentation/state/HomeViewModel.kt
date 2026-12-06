@@ -12,11 +12,13 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.abasing.airslice.data.DeviceFolderAccessManager
 import com.abasing.airslice.data.FileManager
 import com.abasing.airslice.data.LockManager
 import com.abasing.airslice.data.QrCodeGenerator
 import com.abasing.airslice.data.ThumbnailGenerator
 import com.abasing.airslice.data.UploadApprovalManager
+import com.abasing.airslice.data.WatchResumeStore
 import com.abasing.airslice.domain.model.ConnectedClient
 import com.abasing.airslice.domain.model.NetworkState
 import com.abasing.airslice.domain.model.PendingClientRequest
@@ -66,7 +68,17 @@ data class HomeUiState(
     val connectedClients: List<ConnectedClient> = emptyList(),
     val thumbnailCacheSizeBytes: Long = 0L,
     val formattedUptime: String = "00:00",
-    val isPinRequired: Boolean = true
+    val isPinRequired: Boolean = true,
+    /** Global guest-visible folders. Empty = share the whole storage. */
+    val sharedFolders: Set<String> = emptySet(),
+    /** Top-level storage folders offered in the scoped folders sheet. */
+    val topLevelFolders: List<String> = emptyList(),
+    /** Per-device folder restrictions keyed by normalized client IP. */
+    val deviceFolderMap: Map<String, Set<String>> = emptyMap(),
+    /** Private Stream: this phone stays out of other devices' discovery list. */
+    val privateStream: Boolean = false,
+    /** Most recent guest playback, powering the Home "Continue" chip. */
+    val lastWatched: WatchResumeStore.Entry? = null
 )
 
 @HiltViewModel
@@ -80,7 +92,9 @@ class HomeViewModel @Inject constructor(
     private val qrCodeGenerator: QrCodeGenerator,
     private val thumbnailGenerator: ThumbnailGenerator,
     private val uploadApprovalManager: UploadApprovalManager,
-    private val fileManager: FileManager
+    private val fileManager: FileManager,
+    private val deviceFolderAccessManager: DeviceFolderAccessManager,
+    private val watchResumeStore: WatchResumeStore
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HomeUiState())
@@ -121,6 +135,25 @@ class HomeViewModel @Inject constructor(
         uploadApprovalManager.pendingRequest.onEach { pending ->
             _uiState.value = _uiState.value.copy(pendingUploadRequest = pending)
         }.launchIn(viewModelScope)
+
+        // 2026 redesign state: global share scope, per-device folder access,
+        // Private Stream visibility and the synced "Continue" chip.
+        settingsRepository.getSharedFolders().onEach { folders ->
+            _uiState.value = _uiState.value.copy(sharedFolders = folders)
+        }.launchIn(viewModelScope)
+        settingsRepository.getPrivateStream().onEach { privateStream ->
+            _uiState.value = _uiState.value.copy(privateStream = privateStream)
+        }.launchIn(viewModelScope)
+        deviceFolderAccessManager.deviceFolders.onEach { map ->
+            _uiState.value = _uiState.value.copy(deviceFolderMap = map)
+        }.launchIn(viewModelScope)
+        watchResumeStore.entries.onEach { _ ->
+            _uiState.value = _uiState.value.copy(lastWatched = watchResumeStore.lastWatched())
+        }.launchIn(viewModelScope)
+        viewModelScope.launch(Dispatchers.IO) {
+            val folders = fileManager.listTopLevelFolders().map { it.absolutePath }
+            _uiState.value = _uiState.value.copy(topLevelFolders = folders)
+        }
 
         combine(
             networkRepository.observeNetworkState(),
@@ -330,7 +363,46 @@ class HomeViewModel @Inject constructor(
     }
 
     fun revokeClientSession(sessionId: String) {
+        // Also drop the per-device folder override so a returning guest starts
+        // with the host's standard share instead of a stale restriction.
+        _uiState.value.connectedClients
+            .firstOrNull { it.sessionId == sessionId }
+            ?.let { deviceFolderAccessManager.clearFor(it.ipAddress) }
         sessionRepository.revokeClientSession(sessionId)
+    }
+
+    /** Segmented Public/Private pill: Private = invisible to LAN discovery. */
+    fun setPrivateStream(privateStream: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setPrivateStream(privateStream)
+        }
+    }
+
+    /** Tap-to-regenerate the 4-digit pairing PIN (server must be running). */
+    fun regeneratePin() {
+        serverRepository.regeneratePairingSession()
+    }
+
+    /** Per-device folder allow-list from the Device Folder Access sheet. */
+    fun setDeviceFolderAccess(ip: String, folders: Set<String>) {
+        deviceFolderAccessManager.setAllowedFolders(ip, folders)
+    }
+
+    /** Global share scope toggle from the Scoped shared folders sheet. */
+    fun toggleSharedFolder(path: String) {
+        viewModelScope.launch {
+            val current = _uiState.value.sharedFolders
+            settingsRepository.setSharedFolders(
+                if (path in current) current - path else current + path
+            )
+        }
+    }
+
+    /** Back to sharing the whole storage root. */
+    fun clearSharedFolders() {
+        viewModelScope.launch {
+            settingsRepository.setSharedFolders(emptySet())
+        }
     }
 
     fun clearThumbnailCache() {

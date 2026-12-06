@@ -16,7 +16,7 @@ import androidx.compose.ui.graphics.Color
  */
 private val DarkColorScheme = darkColorScheme(
     primary = IosBlue,
-    onPrimary = TextPrimary,
+    onPrimary = Color.White,
     primaryContainer = Surface3,
     onPrimaryContainer = TextPrimary,
     secondary = IosGreen,
@@ -28,7 +28,7 @@ private val DarkColorScheme = darkColorScheme(
     tertiaryContainer = Surface2,
     onTertiaryContainer = TextPrimary,
     error = IosRed,
-    onError = TextPrimary,
+    onError = Color(0xFF140404),
     background = OledBlack,
     onBackground = TextPrimary,
     surface = Surface1,
@@ -120,6 +120,7 @@ object AppColors {
     val TextTertiary: Color @Composable get() = LocalAppPalette.current.textTertiary
     val IosBlue: Color @Composable get() = LocalAppPalette.current.iosBlue
     val IosBlueDeep: Color @Composable get() = LocalAppPalette.current.iosBlueDeep
+    val AccentText: Color @Composable get() = LocalAppPalette.current.accentText
     val IosGreen: Color @Composable get() = LocalAppPalette.current.iosGreen
     val IosAmber: Color @Composable get() = LocalAppPalette.current.iosAmber
     val IosRed: Color @Composable get() = LocalAppPalette.current.iosRed

@@ -4,24 +4,26 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
-// Apple-style OLED palette — mirrors the guest web client
+// AirSlice 2026 OLED palette — true #000000 canvas so OLED pixels stay off,
+// deep #0A0B0E / #12141A / #1A1D24 layered surfaces with crisp 1px hairlines.
 val OledBlack = Color(0xFF000000)
-val Surface1 = Color(0xFF1C1C1E)
-val Surface2 = Color(0xFF2C2C2E)
-val Surface3 = Color(0xFF3A3A3C)
-val DeepInk = Color(0xFF121214)
-val Hairline = Color(0x17FFFFFF)
-val HairlineStrong = Color(0x29FFFFFF)
+val Surface1 = Color(0xFF0A0B0E)
+val Surface2 = Color(0xFF12141A)
+val Surface3 = Color(0xFF1A1D24)
+val DeepInk = Color(0xFF08090C)
+val Hairline = Color(0x14FFFFFF)
+val HairlineStrong = Color(0x26FFFFFF)
 
-val IosBlue = Color(0xFF0A84FF)
-val IosBlueDeep = Color(0xFF0071E3)
-val IosGreen = Color(0xFF30D158)
-val IosAmber = Color(0xFFFF9F0A)
-val IosRed = Color(0xFFFF453A)
+val IosBlue = Color(0xFF3B82F6)
+val IosBlueDeep = Color(0xFF2563EB)
+val AccentText = Color(0xFF60A5FA)
+val IosGreen = Color(0xFF34D399)
+val IosAmber = Color(0xFFFBBF24)
+val IosRed = Color(0xFFF87171)
 
-val TextPrimary = Color(0xFFFFFFFF)
-val TextSecondary = Color(0xFF8E8E93)
-val TextTertiary = Color(0xFF636366)
+val TextPrimary = Color(0xFFF5F6F8)
+val TextSecondary = Color(0xFF9CA3AF)
+val TextTertiary = Color(0xFF6B7280)
 
 // Legacy names kept for references in older code paths
 val Purple80 = IosBlue
@@ -51,6 +53,7 @@ data class AppPalette(
     val textTertiary: Color,
     val iosBlue: Color,
     val iosBlueDeep: Color,
+    val accentText: Color,
     val iosGreen: Color,
     val iosAmber: Color,
     val iosRed: Color,
@@ -69,28 +72,32 @@ val DarkAppPalette = AppPalette(
     textTertiary = TextTertiary,
     iosBlue = IosBlue,
     iosBlueDeep = IosBlueDeep,
+    accentText = AccentText,
     iosGreen = IosGreen,
     iosAmber = IosAmber,
     iosRed = IosRed,
 )
 
-// iOS system light: grouped background, white inset cards, near-black ink.
+// High-contrast light alternative from the 2026 spec: #F5F6F8 canvas, white
+// inset cards, slate ink, saturated #2563EB accent.
 val LightAppPalette = AppPalette(
-    canvas = Color(0xFFF2F2F7),
-    deepInk = Color(0xFFEFEFF4),
+    canvas = Color(0xFFF5F6F8),
+    deepInk = Color(0xFFF0F2F5),
     surface1 = Color(0xFFFFFFFF),
-    surface2 = Color(0xFFF2F2F7),
-    surface3 = Color(0xFFE5E5EA),
-    hairline = Color(0x17000000),
-    hairlineStrong = Color(0x29000000),
-    textPrimary = Color(0xFF1C1C1E),
-    textSecondary = Color(0xFF6C6C70),
-    textTertiary = Color(0xFF8E8E93),
-    iosBlue = Color(0xFF007AFF),
-    iosBlueDeep = Color(0xFF0062CC),
-    iosGreen = Color(0xFF34C759),
-    iosAmber = Color(0xFFFF9500),
-    iosRed = Color(0xFFFF3B30),
+    surface2 = Color(0xFFF0F2F5),
+    surface3 = Color(0xFFE6E9EF),
+    hairline = Color(0x140F172A),
+    hairlineStrong = Color(0x240F172A),
+    textPrimary = Color(0xFF0F172A),
+    textSecondary = Color(0xFF525B6C),
+    textTertiary = Color(0xFF8A93A2),
+    iosBlue = Color(0xFF2563EB),
+    iosBlueDeep = Color(0xFF1D4ED8),
+    accentText = Color(0xFF2563EB),
+    iosGreen = Color(0xFF16A34A),
+    iosAmber = Color(0xFFD97706),
+    iosRed = Color(0xFFDC2626),
 )
 
 val LocalAppPalette = staticCompositionLocalOf { DarkAppPalette }
+
