@@ -392,8 +392,11 @@ internal fun formatPlaybackClock(millis: Long): String {
 private class GuestHttpClient {
 
     companion object {
-        private const val CONNECT_TIMEOUT_MS = 5_000
-        private const val READ_TIMEOUT_MS = 15_000
+        // Generous timeouts: a crowded router (the reported environment) delays
+        // large NDJSON listings and video probes; the old 5s/15s pair turned a
+        // slow link into "connection lost" instead of a slower answer.
+        private const val CONNECT_TIMEOUT_MS = 10_000
+        private const val READ_TIMEOUT_MS = 30_000
     }
 
     private var host: String = ""

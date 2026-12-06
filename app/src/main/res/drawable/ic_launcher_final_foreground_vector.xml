@@ -1,0 +1,26 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Apple-style launcher glyph: the same broadcast mark the app uses
+         in-app (ic_broadcast), scaled onto the adaptive-icon canvas. Pure
+         stroke geometry — no glossy raster art, no glow, no gradient blob.
+         Geometry sits inside the 66dp adaptive safe-zone circle (outer arc
+         reaches 30.5dp from center; safe zone allows 33dp). -->
+    <path
+        android:fillColor="#3B82F6"
+        android:pathData="M48.4,54a5.6,5.6 0 1,0 11.2,0a5.6,5.6 0 1,0 -11.2,0z" />
+    <path
+        android:strokeColor="#3B82F6"
+        android:strokeWidth="4.9"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M65.88,42.12a16.8,16.8 0 0,1 0,23.76M42.12,65.88a16.8,16.8 0 0,1 0,-23.76" />
+    <path
+        android:strokeColor="#3B82F6"
+        android:strokeWidth="4.9"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M73.8,34.2a28,28 0 0,1 0,39.6M34.2,73.8a28,28 0 0,1 0,-39.6" />
+</vector>

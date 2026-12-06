@@ -24,9 +24,11 @@ import com.abasing.airslice.data.UploadApprovalManager
 import com.abasing.airslice.domain.model.PendingUploadRequest
 import com.abasing.airslice.domain.repository.SettingsRepository
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
@@ -60,7 +62,14 @@ class ServerForegroundService : Service() {
     @Inject
     lateinit var connectedSessionManager: ConnectedSessionManager
 
-    private val serviceScope = CoroutineScope(Dispatchers.IO + Job())
+    // Contained failures: any of the service's monitor loops (idle auto-off,
+    // reconnect, URL watcher) throwing must neither cancel its siblings nor
+    // kill the process — with a plain Job one exception silently disabled
+    // every background loop of the running server.
+    private val serviceExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        android.util.Log.w("ServerForegroundService", "Service task failed: ${throwable.message}")
+    }
+    private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob() + serviceExceptionHandler)
     private var networkMonitorJob: Job? = null
     private var reconnectJob: Job? = null
     private var uploadApprovalObserverJob: Job? = null

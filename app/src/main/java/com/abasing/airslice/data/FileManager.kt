@@ -14,7 +14,9 @@ import com.abasing.airslice.domain.model.FileMetadata
 import com.abasing.airslice.domain.repository.SettingsRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import java.io.BufferedOutputStream
@@ -62,10 +64,10 @@ class FileManager @Inject constructor(
     init {
         settingsRepository.getShowHiddenFiles().onEach { showHidden ->
             showHiddenFiles = showHidden
-        }.launchIn(CoroutineScope(Dispatchers.IO))
+        }.launchIn(CoroutineScope(Dispatchers.IO + SupervisorJob() + CoroutineExceptionHandler { _, t -> Log.w("FileManager", "Settings collector failed: ${t.message}") }))
         settingsRepository.getSharedFolders().onEach { folders ->
             sharedFolders = folders
-        }.launchIn(CoroutineScope(Dispatchers.IO))
+        }.launchIn(CoroutineScope(Dispatchers.IO + SupervisorJob() + CoroutineExceptionHandler { _, t -> Log.w("FileManager", "Settings collector failed: ${t.message}") }))
     }
 
     /** True when the host restricted sharing to a folder selection. */

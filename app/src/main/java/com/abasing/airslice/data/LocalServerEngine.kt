@@ -6,9 +6,11 @@ import com.abasing.airslice.domain.model.ApprovalStatus
 import com.abasing.airslice.domain.model.ClientActivityType
 import com.abasing.airslice.domain.model.ServerStatus
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -58,7 +60,17 @@ class LocalServerEngine @Inject constructor(
 ) {
 
     private var serverSocket: ServerSocket? = null
-    private val scope = CoroutineScope(Dispatchers.IO + Job())
+
+    // SupervisorJob + a logging handler: one failed connection coroutine must
+    // never cancel its siblings. With a plain Job a single unhandled exception
+    // in any launched child killed the ENTIRE engine scope — the accept loop
+    // died, every guest dropped, and the UI kept reporting the server as
+    // RUNNING, which the field reports describe as "frequent connection lost
+    // out of nowhere". Failures are now contained per connection.
+    private val engineExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.w("LocalServerEngine", "Background server task failed: ${throwable.message}")
+    }
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob() + engineExceptionHandler)
     private var serverJob: Job? = null
 
     private val _serverStatus = MutableStateFlow(ServerStatus.STOPPED)
@@ -162,35 +174,50 @@ class LocalServerEngine @Inject constructor(
 
     private fun listenForClients(socket: ServerSocket) {
         while ((_serverStatus.value == ServerStatus.RUNNING || _serverStatus.value == ServerStatus.RECONNECTING) && !socket.isClosed) {
-            try {
-                val clientSocket = socket.accept()
+            // Accept failures must not kill the listener: EMFILE ("too many
+            // open files") and transient OEM socket quirks surface as
+            // exceptions on accept(). The old code broke out of the loop on
+            // every SocketException and left a dead server that the UI still
+            // called RUNNING. Back off briefly and keep accepting; exit only
+            // when the listener is closed or the server was actually stopped.
+            val clientSocket = try {
+                socket.accept()
+            } catch (e: Throwable) {
+                if (socket.isClosed || (_serverStatus.value != ServerStatus.RUNNING &&
+                        _serverStatus.value != ServerStatus.RECONNECTING)
+                ) {
+                    break
+                }
+                Log.w("LocalServerEngine", "Accept failed, backing off: ${e.message}")
+                try {
+                    Thread.sleep(250)
+                } catch (_: InterruptedException) {
+                    break
+                }
+                continue
+            }
 
-                // High-Throughput Socket Tuning: 1 MB Buffers + No Nagle's delay
+            // High-Throughput Socket Tuning: 1 MB Buffers + No Nagle's delay
+            try {
                 clientSocket.tcpNoDelay = true
                 clientSocket.sendBufferSize = 1024 * 1024 // 1 MB Send Buffer
                 clientSocket.receiveBufferSize = 1024 * 1024 // 1 MB Receive Buffer
                 // Drop connections whose peer never completes sending the request headers
                 clientSocket.soTimeout = 30_000
+            } catch (e: Throwable) {
+                Log.w("LocalServerEngine", "Socket tuning failed: ${e.message}")
+            }
 
-                activeClientSockets.add(clientSocket)
-                activeConnections.add(clientSocket)
+            activeClientSockets.add(clientSocket)
+            activeConnections.add(clientSocket)
 
-                scope.launch {
-                    try {
-                        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_MORE_FAVORABLE)
-                    } catch (_: Exception) {
-                        // Ignore process priority permissions if restricted
-                    }
-                    handleClientRequest(clientSocket)
+            scope.launch {
+                try {
+                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_MORE_FAVORABLE)
+                } catch (_: Exception) {
+                    // Ignore process priority permissions if restricted
                 }
-            } catch (_: SocketException) {
-                // Closed while stopping, or accept failed on a dead listener
-                if (!socket.isClosed && _serverStatus.value == ServerStatus.RUNNING) {
-                    Log.w("LocalServerEngine", "Accept failed while running; listener exiting")
-                }
-                break
-            } catch (e: Exception) {
-                Log.w("LocalServerEngine", "Accept loop error: ${e.message}")
+                handleClientRequest(clientSocket)
             }
         }
     }

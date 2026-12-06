@@ -3,8 +3,10 @@ package com.abasing.airslice.data
 import com.abasing.airslice.BuildConfig
 import com.abasing.airslice.domain.repository.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import java.security.MessageDigest
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import java.util.Collections
@@ -37,7 +39,7 @@ class SecurityManager @Inject constructor(
     init {
         settingsRepository.getRequirePinAuth().onEach { enabled ->
             requirePinAuth = enabled
-        }.launchIn(CoroutineScope(Dispatchers.IO))
+        }.launchIn(CoroutineScope(Dispatchers.IO + SupervisorJob() + CoroutineExceptionHandler { _, _ -> }))
     }
 
     @Synchronized

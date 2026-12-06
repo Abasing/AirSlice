@@ -5,9 +5,11 @@ import com.abasing.airslice.domain.model.ActivityLogKind
 import com.abasing.airslice.domain.model.ClientActivity
 import com.abasing.airslice.domain.model.ClientActivityType
 import com.abasing.airslice.domain.model.ConnectedClient
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,7 +23,13 @@ import javax.inject.Singleton
 class ConnectedSessionManager @Inject constructor() {
     private val sessionsMap = ConcurrentHashMap<String, ConnectedClient>()
     private val activityJobs = ConcurrentHashMap<String, Job>()
-    private val scope = CoroutineScope(Dispatchers.IO + Job())
+    // SupervisorJob + handler: the 4s session ticker and per-client activity
+    // jobs are siblings — one malformed session update must not cancel the
+    // ticker (which froze the connected-devices list) nor crash the app.
+    private val sessionExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        android.util.Log.w("ConnectedSessionManager", "Session task failed: ${throwable.message}")
+    }
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob() + sessionExceptionHandler)
 
     private companion object {
         const val MAX_ACTIVITY_LOG_ENTRIES = 24

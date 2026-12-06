@@ -4,7 +4,9 @@ import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -16,7 +18,10 @@ class FileAccessTracker @Inject constructor(
 ) {
     private val prefs = context.getSharedPreferences("airslice_access_tracker", Context.MODE_PRIVATE)
     private val accessMap = ConcurrentHashMap<String, Long>()
-    private val scope = CoroutineScope(Dispatchers.IO + Job())
+    private val trackerExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        android.util.Log.w("FileAccessTracker", "Tracker task failed: ${throwable.message}")
+    }
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob() + trackerExceptionHandler)
 
     init {
         try {
