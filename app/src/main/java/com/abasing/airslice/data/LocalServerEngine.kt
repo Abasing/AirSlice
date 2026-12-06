@@ -28,6 +28,7 @@ import java.net.SocketException
 import java.net.URLDecoder
 import java.nio.channels.Channels
 import java.util.Collections
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.GZIPOutputStream
 import javax.inject.Inject
@@ -209,11 +210,62 @@ class LocalServerEngine @Inject constructor(
             activeConnections.add(inputStream)
             activeConnections.add(outputStream)
 
+            // HTTP/1.1 persistent connections. Media3 and every browser issue a
+            // stream of sequential range/asset requests; answering them on one
+            // warm TCP connection instead of a fresh handshake per request is
+            // the fix for the Wi-Fi-router stutter — over USB tethering the
+            // per-request handshake cost was invisible, over a router hop it
+            // showed up as constant rebuffering. Responses are patched to
+            // keep-alive only when they are safely framed (see the patcher);
+            // everything else closes the connection exactly as before.
+            val patcher = KeepAliveHeaderPatcher(outputStream!!)
+            activeConnections.add(patcher)
+            try {
+                while (_serverStatus.value == ServerStatus.RUNNING ||
+                    _serverStatus.value == ServerStatus.RECONNECTING
+                ) {
+                    val responseSent = handleSingleRequest(clientSocket, inputStream!!, patcher)
+                    if (!responseSent) break
+                    if (!patcher.lastResponseKeptAlive) break
+                }
+            } finally {
+                activeConnections.remove(patcher)
+            }
+        } catch (_: java.net.SocketTimeoutException) {
+            // Idle keep-alive socket past soTimeout — quiet close, no stack trace
+        } catch (e: Exception) {
+            if (e !is SocketException && e.message?.contains("Socket closed", ignoreCase = true) != true) {
+                e.printStackTrace()
+            }
+        } finally {
+            closeQuietly(inputStream)
+            closeQuietly(outputStream)
+            closeQuietly(clientSocket)
+
+            inputStream?.let { activeConnections.remove(it) }
+            outputStream?.let { activeConnections.remove(it) }
+            activeConnections.remove(clientSocket)
+            activeClientSockets.remove(clientSocket)
+        }
+    }
+
+    /**
+     * Handles exactly one HTTP request on a (possibly reused) connection and
+     * writes the response through the keep-alive patcher. Returns true when a
+     * full response was written (the loop decides via the patcher whether the
+     * connection stays open), false when the connection must close.
+     */
+    private suspend fun handleSingleRequest(
+        clientSocket: Socket,
+        inputStream: InputStream,
+        outputStream: KeepAliveHeaderPatcher
+    ): Boolean {
+        try {
             // Read HTTP headers line by line manually from socket stream
             val headersMap = mutableMapOf<String, String>()
-            val requestLine = readHeaderLine(inputStream) ?: return
+            val requestLine = readHeaderLine(inputStream) ?: return false
             val parts = requestLine.split(" ")
-            if (parts.size < 2) return
+            if (parts.size < 2) return false
 
             val method = parts[0]
             val fullUrl = parts[1]
@@ -225,11 +277,11 @@ class LocalServerEngine @Inject constructor(
             Log.i("HTTP_TRACE", "[RAW HTTP INCOMING] $method $fullUrl from $clientIp")
 
             while (true) {
-                val line = readHeaderLine(inputStream) ?: break
+                val line = readHeaderLine(inputStream) ?: return false
                 if (line.isEmpty()) break // Empty line separates headers from body
                 if (headersMap.size >= MAX_REQUEST_HEADERS) {
                     Log.w("LocalServerEngine", "Rejecting request with excessive headers from $clientIp")
-                    return
+                    return false
                 }
                 val colonIdx = line.indexOf(":")
                 if (colonIdx > 0) {
@@ -244,6 +296,22 @@ class LocalServerEngine @Inject constructor(
             val userAgent = headersMap["user-agent"] ?: "Web Browser"
             val contentLength = headersMap["content-length"]?.toLongOrNull() ?: 0L
 
+            // Keep-alive negotiation: HTTP/1.1 defaults to persistent, HTTP/1.0
+            // needs the explicit request header, and "Connection: close" always
+            // wins. Only GET/HEAD are reused — POST replies keep closing so the
+            // body-drain semantics stay exactly as today.
+            val httpVersion = (parts.getOrNull(2) ?: "HTTP/1.0").uppercase(Locale.ROOT)
+            val connectionHeader = headersMap["connection"]?.lowercase(Locale.ROOT)
+            val clientAllowsKeepAlive = when {
+                connectionHeader?.contains("close") == true -> false
+                httpVersion == "HTTP/1.1" -> true
+                connectionHeader?.contains("keep-alive") == true -> true
+                else -> false
+            }
+            val reusableMethod = method.equals("GET", ignoreCase = true) ||
+                method.equals("HEAD", ignoreCase = true)
+            outputStream.beginRequest(clientAllowsKeepAlive && reusableMethod)
+
             // Method whitelist: the API is read-heavy (GET/HEAD) with exactly two
             // POST endpoints (login, upload). Everything else — PUT, DELETE,
             // TRACE, CONNECT, OPTIONS — has no business on this server.
@@ -257,7 +325,7 @@ class LocalServerEngine @Inject constructor(
                         "{\"success\":false,\"error\":\"Method not allowed\"}",
                         405, "Method Not Allowed", acceptEncoding
                     )
-                    return
+                    return true
                 }
             }
 
@@ -273,11 +341,11 @@ class LocalServerEngine @Inject constructor(
             if (!urlToken.isNullOrBlank() && securityManager.validateToken(urlToken)) {
                 connectedSessionManager.registerSession(securityManager.sessionToken, clientIp, userAgent)
                 sendRedirectWithCookie(outputStream, "/", securityManager.sessionToken)
-                return
+                return true
             } else if (!urlPin.isNullOrBlank() && securityManager.validatePin(urlPin)) {
                 connectedSessionManager.registerSession(securityManager.sessionToken, clientIp, userAgent)
                 sendRedirectWithCookie(outputStream, "/", securityManager.sessionToken)
-                return
+                return true
             }
 
             // 2. Handle Public Static Assets & Authentication Endpoints
@@ -289,7 +357,7 @@ class LocalServerEngine @Inject constructor(
                     } else {
                         send404Response(outputStream, "Asset style.css missing")
                     }
-                    return
+                    return true
                 }
 
                 "/app.js" -> {
@@ -299,7 +367,7 @@ class LocalServerEngine @Inject constructor(
                     } else {
                         send404Response(outputStream, "Asset app.js missing")
                     }
-                    return
+                    return true
                 }
 
                 // Vendored third-party web libraries (ArtPlayer, MIT)
@@ -310,7 +378,7 @@ class LocalServerEngine @Inject constructor(
                     } else {
                         send404Response(outputStream, "Asset artplayer.js missing")
                     }
-                    return
+                    return true
                 }
 
                 // Public Server Info Endpoint (Active Connection Mode, Device Model, PIN Auth & Active App Language)
@@ -341,7 +409,7 @@ class LocalServerEngine @Inject constructor(
 
                     val json = "{\"connectionMode\":\"$modeName\",\"deviceName\":\"$modelName\",\"requirePin\":$reqPin,\"authenticated\":true,\"language\":\"$langTag\",\"isRtl\":$isRtl,\"uploadAllowed\":$uploadAllowed,\"uploadTrusted\":$uploadTrusted}"
                     sendJsonResponse(outputStream, json, acceptEncoding = acceptEncoding)
-                    return
+                    return true
                 }
 
                 // 1-Tap Connection Request Approval Endpoint
@@ -349,7 +417,7 @@ class LocalServerEngine @Inject constructor(
                     val req = connectionApprovalManager.createApprovalRequest(clientIp, userAgent)
                     val json = "{\"success\":true,\"requestId\":\"${req.requestId}\"}"
                     sendJsonResponse(outputStream, json, acceptEncoding = acceptEncoding)
-                    return
+                    return true
                 }
 
                 // 1-Tap Connection Poll Status Check
@@ -371,7 +439,7 @@ class LocalServerEngine @Inject constructor(
                             }
                         }
                     }
-                    return
+                    return true
                 }
 
                 "/api/login" -> {
@@ -396,7 +464,7 @@ class LocalServerEngine @Inject constructor(
                                 "{\"success\":false,\"error\":\"Too many attempts — wait a minute and try again\"}",
                                 429, "Too Many Requests", acceptEncoding
                             )
-                            return
+                            return true
                         }
 
                         val pinOk = isLoopback || !securityManager.requirePinAuth ||
@@ -405,7 +473,7 @@ class LocalServerEngine @Inject constructor(
                             loginRateLimiter.recordFailure(clientIp)
                             val jsonFail = "{\"success\":false,\"error\":\"Invalid pairing code\"}"
                             sendJsonResponse(outputStream, jsonFail, 401, "Unauthorized", acceptEncoding)
-                            return
+                            return true
                         }
 
                         // One-tap sign-in: after the PIN phase the host approves the
@@ -415,7 +483,7 @@ class LocalServerEngine @Inject constructor(
                             val req = connectionApprovalManager.createApprovalRequest(clientIp, userAgent)
                             val jsonPending = "{\"success\":false,\"pending\":true,\"requestId\":\"${req.requestId}\",\"error\":\"Waiting for the host to approve this connection\"}"
                             sendJsonResponse(outputStream, jsonPending, 202, "Accepted", acceptEncoding)
-                            return
+                            return true
                         }
 
                         loginRateLimiter.clear(clientIp)
@@ -423,13 +491,13 @@ class LocalServerEngine @Inject constructor(
                         val jsonSuccess = "{\"success\":true,\"message\":\"Pairing successful\"}"
                         sendJsonResponseWithCookie(outputStream, jsonSuccess, securityManager.sessionToken, acceptEncoding)
                     }
-                    return
+                    return true
                 }
 
                 "/api/storage" -> {
                     val storageJson = fileManager.getStorageStatsJson()
                     sendJsonResponse(outputStream, storageJson, acceptEncoding = acceptEncoding)
-                    return
+                    return true
                 }
             }
 
@@ -468,14 +536,14 @@ class LocalServerEngine @Inject constructor(
                 } else {
                     send404Response(outputStream, "Asset index.html missing")
                 }
-                return
+                return true
             }
 
             if (!isAuthenticated) {
                 Log.i("HTTP_TRACE", "[AUTH REJECTED 401] Token missing or invalid for $method $fullUrl from $clientIp")
                 val json401 = "{\"success\":false,\"error\":\"Authentication required\"}"
                 sendJsonResponse(outputStream, json401, 401, "Unauthorized", acceptEncoding)
-                return
+                return true
             }
 
             // 4. Authenticated Request Routing with Real-Time Activity Reporting & File Access Tracking
@@ -845,24 +913,141 @@ class LocalServerEngine @Inject constructor(
                 }
             }
 
+            return true
+        } catch (_: java.net.SocketTimeoutException) {
+            // Idle keep-alive read past soTimeout — quiet close
+            return false
         } catch (e: Exception) {
             if (e !is SocketException && e.message?.contains("Socket closed", ignoreCase = true) != true) {
                 e.printStackTrace()
             }
-        } finally {
-            closeQuietly(inputStream)
-            closeQuietly(outputStream)
-            closeQuietly(clientSocket)
-
-            inputStream?.let { activeConnections.remove(it) }
-            outputStream?.let { activeConnections.remove(it) }
-            activeConnections.remove(clientSocket)
-            activeClientSockets.remove(clientSocket)
+            return false
         }
     }
 
     /** Byte-identical-length replacement for a region of the response body. */
     private data class BodyPatch(val offset: Long, val bytes: ByteArray)
+
+    /**
+     * Connection reuse enabler. Every response builder still writes
+     * `Connection: close` as before; this stream wrapper intercepts the header
+     * block of each response and rewrites it to `Connection: keep-alive` — but
+     * only when ALL of these hold:
+     *
+     *  1. the client negotiated keep-alive on a GET/HEAD request,
+     *  2. the response is safely framed: an explicit Content-Length or chunked
+     *     transfer encoding (or a bodyless 204/304/3xx), and
+     *  3. the status is not an error we'd rather shut the door on.
+     *
+     * Responses that stay close-delimited (the on-the-fly ZIP stream has no
+     * length framing and relies on the connection close to delimit the body)
+     * and every 4xx/5xx pass through untouched, and the caller's loop closes
+     * the socket for them exactly like the old single-request flow. The video
+     * range requests — the actual stutter source over Wi-Fi — ride one warm
+     * TCP connection for the whole playback.
+     */
+    private class KeepAliveHeaderPatcher(
+        private val out: OutputStream
+    ) : OutputStream() {
+
+        /** Set once per request: may this connection be reused afterwards? */
+        @Volatile
+        var patchingEnabled: Boolean = false
+            private set
+
+        /** Set when the last response header was rewritten to keep-alive. */
+        @Volatile
+        var lastResponseKeptAlive: Boolean = false
+            private set
+
+        private val headerBuffer = ByteArrayOutputStream(2048)
+        private var buffering = false
+
+        /** Called at the start of every request with the negotiation result. */
+        fun beginRequest(canReuse: Boolean) {
+            patchingEnabled = canReuse
+            lastResponseKeptAlive = false
+            buffering = canReuse
+            headerBuffer.reset()
+        }
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            if (!buffering) {
+                out.write(b, off, len)
+                return
+            }
+            headerBuffer.write(b, off, len)
+            val bytes = headerBuffer.toByteArray()
+            if (bytes.size > MAX_BUFFERED_HEADER_BYTES) {
+                // Defensive: never buffer more than a header could be. Emit
+                // everything verbatim and stop patching this response.
+                buffering = false
+                out.write(bytes, 0, bytes.size)
+                headerBuffer.reset()
+                return
+            }
+            val headerEnd = findHeaderEnd(bytes)
+            if (headerEnd < 0) return // header still incomplete, keep buffering
+
+            buffering = false
+            headerBuffer.reset()
+            val headerText = String(bytes, 0, headerEnd, Charsets.ISO_8859_1)
+            if (patchingEnabled && isReusableFraming(headerText)) {
+                lastResponseKeptAlive = true
+                val patched = CONNECTION_CLOSE_REGEX.replace(headerText, "Connection: keep-alive")
+                out.write(patched.toByteArray(Charsets.ISO_8859_1))
+                out.write(END_OF_HEADER)
+            } else {
+                out.write(bytes, 0, headerEnd + 4)
+            }
+            if (headerEnd + 4 < bytes.size) {
+                out.write(bytes, headerEnd + 4, bytes.size - headerEnd - 4)
+            }
+        }
+
+        override fun write(b: Int) {
+            write(byteArrayOf(b.toByte()), 0, 1)
+        }
+
+        override fun flush() = out.flush()
+
+        private fun findHeaderEnd(bytes: ByteArray): Int {
+            var i = 0
+            while (i + 3 < bytes.size) {
+                if (bytes[i] == CR && bytes[i + 1] == LF && bytes[i + 2] == CR && bytes[i + 3] == LF) {
+                    return i
+                }
+                i++
+            }
+            return -1
+        }
+
+        private fun isReusableFraming(headerText: String): Boolean {
+            val lower = headerText.lowercase(Locale.ROOT)
+            if (lower.contains("content-length:") || lower.contains("transfer-encoding:")) {
+                // 4xx/5xx replies keep closing: a rejected client should not
+                // hold a socket open retrying against the same rejection.
+                val status = headerText.lineSequence().firstOrNull()
+                    ?.split(" ")?.getOrNull(1)?.toIntOrNull() ?: 999
+                return status in 200..399
+            }
+            // 204 No Content / 304 Not Modified: bodyless by definition
+            val status = headerText.lineSequence().firstOrNull()
+                ?.split(" ")?.getOrNull(1)?.toIntOrNull() ?: 999
+            return status == 204 || status == 304
+        }
+
+        companion object {
+            private val CR: Byte = '\r'.code.toByte()
+            private val LF: Byte = '\n'.code.toByte()
+            private val END_OF_HEADER = byteArrayOf(CR, LF, CR, LF)
+            private val CONNECTION_CLOSE_REGEX = Regex(
+                "Connection:\\s*close",
+                RegexOption.IGNORE_CASE
+            )
+            private const val MAX_BUFFERED_HEADER_BYTES = 16 * 1024
+        }
+    }
 
     /**
      * NDJSON stream preamble: proper RFC 7230 chunked transfer encoding, so the

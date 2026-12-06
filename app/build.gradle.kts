@@ -9,9 +9,16 @@ plugins {
 }
 
 // AirSlice releases follow SemVer (MAJOR.MINOR.PATCH). Development builds cut
-// by CI pass -PappVersionName=1.3.9-dev.N so every development APK carries its
+// by CI pass -PappVersionName=X.Y.Z-dev.N so every development APK carries its
 // exact version label; the checked-in default stays the next release version.
-val airSliceVersionName = project.findProperty("appVersionName") as String? ?: "1.3.10"
+val airSliceVersionName = project.findProperty("appVersionName") as String? ?: "1.4.0"
+
+// versionCode grows with every build: CI derives it from the version name
+// (MAJOR*10_000_000 + MINOR*100_000 + PATCH*100 + devCounter) and passes it
+// via -PappVersionCode, so formal releases always outrank the dev builds of
+// the same base and every later release outranks earlier ones. The checked-in
+// default is the next formal release's code.
+val airSliceVersionCode = project.findProperty("appVersionCode")?.toString()?.toIntOrNull() ?: 10_400_000
 
 android {
     namespace = "com.abasing.airslice"
@@ -21,7 +28,7 @@ android {
         applicationId = "com.abasing.airslice"
         minSdk = 26
         targetSdk = 37
-        versionCode = 14
+        versionCode = airSliceVersionCode
         versionName = airSliceVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -158,10 +165,15 @@ dependencies {
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
 
-    // Media3 playback engine for Guest Mode (hardware HEVC/AV1 decode, no software fallback)
+    // Media3 playback engine for Guest Mode. NextLib adds the FFmpeg
+    // software-decoder stack NextPlayer ships with: when a platform hardware
+    // decoder cannot handle a track (DTS/AC3 audio, 10-bit HEVC profiles, AV1
+    // without HW, PGS/VobSub subtitles) the FFmpeg renderers decode it in
+    // software instead of failing.
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.ui)
     implementation(libs.androidx.media3.session)
+    implementation(libs.nextlib.media3ext)
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)

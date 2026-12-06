@@ -17,31 +17,32 @@ import com.abasing.airslice.presentation.ui.screens.SettingsScreen
 fun AppNavigation(
     navController: NavHostController = rememberNavController()
 ) {
-    // iOS push/pop feel: each screen travels the full window width, so closing
-    // is the exact mirrored frame of opening — no fade, no partial-distance
-    // mush. The two curves are a matched pair: enters glide and settle
-    // (decelerate), exits start calm and accelerate cleanly off-screen. Using
-    // one heavily front-loaded curve for both made the CLOSE look broken —
-    // most of the motion happened in the first 100 ms and read as an instant
-    // vanish — which is exactly what users reported as "settings never closes
-    // with an animation".
-    val enterSpec = tween<IntOffset>(durationMillis = 350, easing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f))
-    val exitSpec = tween<IntOffset>(durationMillis = 350, easing = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f))
+    // iOS push/pop feel with a TRUE mirror: every direction uses the same
+    // symmetric ease-in-out curve and the same duration, so closing is the
+    // exact frame-reverse of opening. The previous pair of curves (a
+    // decelerating enter + an accelerating exit) made the close feel broken:
+    // the incoming home screen raced ahead while settings barely moved and
+    // then vanished — users read it as the screen "going inside" instead of
+    // sliding back out to the right.
+    val navSpec = tween<IntOffset>(
+        durationMillis = 340,
+        easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
+    )
 
     NavHost(
         navController = navController,
         startDestination = "home",
         enterTransition = {
-            slideInHorizontally(animationSpec = enterSpec) { full -> full }
+            slideInHorizontally(animationSpec = navSpec) { full -> full }
         },
         exitTransition = {
-            slideOutHorizontally(animationSpec = exitSpec) { full -> -full / 3 }
+            slideOutHorizontally(animationSpec = navSpec) { full -> -full / 3 }
         },
         popEnterTransition = {
-            slideInHorizontally(animationSpec = enterSpec) { full -> -full / 3 }
+            slideInHorizontally(animationSpec = navSpec) { full -> -full / 3 }
         },
         popExitTransition = {
-            slideOutHorizontally(animationSpec = exitSpec) { full -> full }
+            slideOutHorizontally(animationSpec = navSpec) { full -> full }
         }
     ) {
         composable("home") {

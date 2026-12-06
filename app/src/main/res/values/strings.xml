@@ -264,4 +264,27 @@
     <string name="guest_pin_sheet_opened">The pairing pad opened for this host</string>
     <string name="guest_pin_required_badge">Requires pairing code</string>
     <string name="guest_host_hint">e.g. 192.168.1.42:8080</string>
+    <!-- 1.4.0: hero power card, copyable hostname/port, inline auto-off -->
+    <string name="hero_running_title">Server is running</string>
+    <string name="hero_running_desc">Guests can browse your shared folders</string>
+    <string name="hero_off_title">Server is off</string>
+    <string name="hero_off_desc">Tap the power button to start sharing</string>
+    <string name="hero_reconnecting_title">Reconnecting…</string>
+    <string name="tap_to_copy">tap · copy</string>
+    <string name="hostname_label">Hostname</string>
+    <string name="hostname_copied">Hostname copied</string>
+    <string name="port_copied">Port copied</string>
+    <string name="port_edit_title">Change port</string>
+    <string name="port_edit_hint">1024–65535 · default 8080</string>
+    <string name="auto_off_state_never">Runs until you stop it — nothing shuts down on its own</string>
+    <string name="auto_off_state_format">Stops %1$s after the last viewer leaves</string>
+    <string name="auto_off_footnote">Saves battery — nothing is shared while idle. Guests see the server go to sleep.</string>
+    <string name="save">Save</string>
+    <string name="backspace">Backspace</string>
+    <!-- Player: decoder switch (NextPlayer engine) -->
+    <string name="guest_decoder_row">Decoder</string>
+    <string name="decoder_auto">Auto</string>
+    <string name="decoder_hardware">Hardware</string>
+    <string name="decoder_software">Software</string>
+    <string name="decoder_ffmpeg">FFmpeg</string>
 </resources>

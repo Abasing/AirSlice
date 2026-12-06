@@ -1,4 +1,8 @@
-@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@file:OptIn(
+    ExperimentalMaterial3Api::class,
+    ExperimentalLayoutApi::class,
+    androidx.media3.common.util.UnstableApi::class
+)
 
 package com.abasing.airslice.presentation.ui.screens
 
@@ -50,6 +54,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -70,6 +75,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
@@ -130,11 +136,22 @@ import androidx.media3.common.Tracks
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+// NextPlayer's playback engine (github.com/anilbeesetti/nextlib, GPL-3.0):
+// bundled FFmpeg software decoders step in whenever the platform MediaCodec
+// hardware decoder cannot handle a track — DTS/AC3/EAC3 audio, odd HEVC
+// profiles, AV1 — plus FFmpeg-backed subtitle extraction (ASS/SSA via libass,
+// PGS/VobSub/DVB bitmaps) and a runtime decoder switch.
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.DecoderManager
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.DecoderMode
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.FfmpegSubtitleExtractorsFactory
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.withFfmpegSubtitles
 import com.abasing.airslice.BuildConfig
 import com.abasing.airslice.R
 import com.abasing.airslice.data.ActiveServerPort
@@ -163,6 +180,13 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
+ * Player HUD chrome constants: the HUD floats over video, never over themed
+ * surfaces, so its chips keep one fixed ink-on-white identity in both themes.
+ */
+private val PlayerChipWhite = Color.White
+private val PlayerChipInk = Color(0xFF111215)
+
+/**
  * Guest Mode host screen: browse and stream media from another AirSlice device
  * (phone or desktop peer) over the local network, reusing the exact same HTTP
  * API the web browser guest uses. The 2026 redesign gives it three stacked
@@ -184,7 +208,21 @@ class GuestActivity : AppCompatActivity() {
         val resumePath = intent?.getStringExtra(EXTRA_RESUME_PATH)
         val resumePosition = intent?.getLongExtra(EXTRA_RESUME_POSITION_MS, 0L) ?: 0L
         setContent {
-            AirSliceTheme {
+            // Guest mode honors the same manual Light/Dark override the host
+            // screens use — without this the connection page stayed dark even
+            // when the user picked the light theme in Settings.
+            val prefs = remember {
+                getSharedPreferences("airslice_settings_prefs", Context.MODE_PRIVATE)
+            }
+            val savedTheme = remember { prefs.getString("key_app_theme", "SYSTEM") ?: "SYSTEM" }
+            val isDarkTheme = when (savedTheme) {
+                "LIGHT" -> false
+                "DARK" -> true
+                else -> (resources.configuration.uiMode and
+                    android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                    android.content.res.Configuration.UI_MODE_NIGHT_YES
+            }
+            AirSliceTheme(darkTheme = isDarkTheme) {
                 GuestScreen(
                     initialConnectHost = connectHost,
                     initialResumePath = resumePath,
@@ -1268,11 +1306,14 @@ private fun DiscoverScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                        // No QR icon here: the Watch-another-device card opens
+                        // the sheet directly, and the QR entry lives inside the
+                        // sheet at the right of the hostname field.
                         Icon(
-                            imageVector = Icons.Filled.QrCodeScanner,
-                            contentDescription = stringResource(id = R.string.guest_scan_qr),
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
                             modifier = Modifier.size(18.dp),
-                            tint = AppColors.AccentText
+                            tint = AppColors.TextTertiary
                         )
                     }
                 }
@@ -1722,37 +1763,74 @@ private fun PrivateConnectSheet(
             }
 
             if (!pinPhase) {
-                GuestFilledTextField(
-                    value = host,
-                    onValueChange = onHostChange,
-                    placeholder = stringResource(id = R.string.guest_host_placeholder),
-                    monospace = true,
-                    keyboardType = KeyboardType.NumberPassword
-                )
-
-                // The numeric keypad hides '.' and ':' — quick-insert chips.
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(".", ":").forEach { symbol ->
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = AppColors.Surface2,
-                            onClick = { onHostChange(host + symbol) }
+                // Host field: a read-only display of what the pad below typed,
+                // with the QR scanner entry as the trailing button on the RIGHT
+                // of the field (the traditional spot) instead of a separate
+                // control under it.
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = AppColors.Surface1,
+                    border = BorderStroke(1.dp, AppColors.IosBlue.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Language,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp),
+                            tint = AppColors.TextTertiary
+                        )
+                        Box(
+                            modifier = Modifier.weight(1f).padding(vertical = 11.dp),
+                            contentAlignment = Alignment.CenterStart
                         ) {
-                            Text(
-                                text = symbol,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = AppColors.TextPrimary,
-                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
+                            if (host.isBlank()) {
+                                Text(
+                                    text = stringResource(id = R.string.guest_host_hint),
+                                    fontSize = 14.sp,
+                                    color = AppColors.TextTertiary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            } else {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = host,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = AppColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(start = 2.dp)
+                                            .size(width = 2.dp, height = 17.dp)
+                                            .background(AppColors.IosBlue)
+                                    )
+                                }
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(11.dp),
+                            color = AppColors.TintBlue,
+                            onClick = onScanQr
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.QrCodeScanner,
+                                contentDescription = stringResource(id = R.string.guest_scan_qr),
+                                modifier = Modifier
+                                    .padding(9.dp)
+                                    .size(18.dp),
+                                tint = AppColors.IosBlue
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.weight(1f))
-                    Text(
-                        text = stringResource(id = R.string.guest_host_hint),
-                        fontSize = 11.sp,
-                        color = AppColors.TextTertiary
-                    )
                 }
 
                 if (!connectError.isNullOrBlank()) {
@@ -1764,55 +1842,40 @@ private fun PrivateConnectSheet(
                     )
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                Button(
+                    onClick = onConnect,
+                    enabled = !isConnecting && host.isNotBlank(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AppColors.IosBlue,
+                        contentColor = Color.White
+                    ),
+                    contentPadding = PaddingValues(vertical = 13.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = AppColors.Surface2,
-                        border = BorderStroke(0.5.dp, AppColors.Hairline),
-                        onClick = onScanQr,
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Filled.QrCodeScanner,
-                                contentDescription = stringResource(id = R.string.guest_scan_qr),
-                                modifier = Modifier.size(20.dp),
-                                tint = AppColors.AccentText
-                            )
-                        }
-                    }
-
-                    Button(
-                        onClick = onConnect,
-                        enabled = !isConnecting && host.isNotBlank(),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = AppColors.IosBlue,
-                            contentColor = Color.White
-                        ),
-                        contentPadding = PaddingValues(vertical = 12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                    ) {
-                        if (isConnecting) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(15.dp),
-                                strokeWidth = 2.dp,
-                                color = Color.White
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                        }
-                        Text(
-                            text = stringResource(id = R.string.guest_connect_button),
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.SemiBold
+                    if (isConnecting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(15.dp),
+                            strokeWidth = 2.dp,
+                            color = Color.White
                         )
+                        Spacer(modifier = Modifier.width(8.dp))
                     }
+                    Text(
+                        text = stringResource(id = R.string.guest_connect_button),
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
+
+                // Our own pad: digits plus the . and : keys the system numeric
+                // keyboard hides, so no awkward symbol chips are needed.
+                HostPad(
+                    onKey = { symbol -> onHostChange((host + symbol).take(64)) },
+                    onBackspace = { onHostChange(host.dropLast(1)) }
+                )
             } else {
                 Text(
                     text = stringResource(id = R.string.guest_pin_sheet_opened),
@@ -1824,6 +1887,75 @@ private fun PrivateConnectSheet(
                 TextButton(onClick = onDismiss) {
                     Text(text = stringResource(id = R.string.cancel))
                 }
+            }
+        }
+    }
+}
+
+/**
+ * AirSlice's own host pad: digits 1-9, 0, plus the "." and ":" keys the system
+ * numeric keypad hides — no separate symbol chips, the address types naturally
+ * like on a phone dialer. Backspace sits under the block.
+ */
+@Composable
+private fun HostPad(
+    onKey: (Char) -> Unit,
+    onBackspace: () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        val rows = listOf(
+            listOf('1', '2', '3'),
+            listOf('4', '5', '6'),
+            listOf('7', '8', '9'),
+            listOf('.', '0', ':')
+        )
+        rows.forEach { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                row.forEach { key ->
+                    val isSymbol = key == '.' || key == ':'
+                    Surface(
+                        shape = RoundedCornerShape(13.dp),
+                        color = AppColors.Surface2,
+                        border = BorderStroke(0.5.dp, AppColors.Hairline),
+                        onClick = { onKey(key) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = key.toString(),
+                                fontSize = if (isSymbol) 21.sp else 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = if (isSymbol) FontFamily.Monospace else FontFamily.Default,
+                                color = if (isSymbol) AppColors.IosBlue else AppColors.TextPrimary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Surface(
+            shape = RoundedCornerShape(13.dp),
+            color = AppColors.Surface2.copy(alpha = 0.6f),
+            onClick = onBackspace,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(46.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Backspace,
+                    contentDescription = stringResource(id = R.string.backspace),
+                    modifier = Modifier.size(20.dp),
+                    tint = AppColors.TextSecondary
+                )
             }
         }
     }
@@ -2776,6 +2908,10 @@ private fun VideoPlayerDialog(
     var subtitlesOff by remember { mutableStateOf(sidecarTracks.isEmpty()) }
     var aspectModeIndex by remember { mutableIntStateOf(0) }
     var audioGroupIndex by remember { mutableIntStateOf(-1) }
+    // Embedded subtitle track choice: -1 = auto, >= 0 = a text track group.
+    var embeddedTextIndex by remember { mutableIntStateOf(-1) }
+    // NextPlayer decoder switch: AUTO / HARDWARE / SYSTEM / SOFTWARE / FFMPEG.
+    var videoDecoderMode by remember { mutableStateOf(DecoderMode.AUTO) }
 
     // Manually picked subtitle, copied into cache so ExoPlayer can read it as a file
     var pickedSubtitleFile by remember { mutableStateOf<File?>(null) }
@@ -2800,6 +2936,12 @@ private fun VideoPlayerDialog(
         }
     }
 
+    // Runtime decoder selection (NextPlayer's DecoderManager): the HUD and
+    // settings sheet can flip the video decoder between hardware MediaCodec,
+    // software MediaCodec and the bundled FFmpeg renderer without rebuilding
+    // the player.
+    val decoderManager = remember { DecoderManager() }
+
     val exoPlayer = remember(cookie) {
         val httpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent("AirSlice Guest")
@@ -2810,7 +2952,16 @@ private fun VideoPlayerDialog(
                 if (cookie.isBlank()) emptyMap() else mapOf("Cookie" to cookie)
             )
         // DefaultDataSource routes http(s) to the cookie-carrying factory and
-        // file:// picks to a local file data source
+        // file:// picks to a local file data source. The same factory feeds the
+        // media source and the FFmpeg subtitle sidecar path so both share
+        // headers/redirect handling.
+        val dataSources = DefaultDataSource.Factory(context, httpFactory)
+        val mediaSourceFactory = DefaultMediaSourceFactory(
+            context,
+            FfmpegSubtitleExtractorsFactory()
+        )
+            .setDataSourceFactory(dataSources)
+            .withFfmpegSubtitles(dataSources)
         val loadControl = DefaultLoadControl.Builder()
             // Deep buffer: a crowded Wi-Fi router links stalls far apart, so the
             // player should ride through them instead of re-buffering every time.
@@ -2823,11 +2974,20 @@ private fun VideoPlayerDialog(
             .setBackBuffer(30_000, true)
             .build()
         ExoPlayer.Builder(context)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, httpFactory)))
+            // NextPlayer engine: platform renderers first, bundled FFmpeg
+            // software decoders as fallback, and the shared DecoderManager for
+            // runtime HW/SW/FFmpeg switching.
+            .setRenderersFactory(
+                NextRenderersFactory(context)
+                    .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+                    .setDecoderManager(decoderManager)
+            )
+            .setMediaSourceFactory(mediaSourceFactory)
             .setTrackSelector(DefaultTrackSelector(context))
             .setLoadControl(loadControl)
             .build()
             .apply {
+                decoderManager.attach(this)
                 addListener(object : androidx.media3.common.Player.Listener {
                     override fun onIsPlayingChanged(playing: Boolean) {
                         isPlaying = playing
@@ -2845,7 +3005,10 @@ private fun VideoPlayerDialog(
 
     // Release the decoder exactly once per player instance, including cookie re-logins
     DisposableEffect(exoPlayer) {
-        onDispose { exoPlayer.release() }
+        onDispose {
+            decoderManager.detach()
+            exoPlayer.release()
+        }
     }
 
     // (Re)load the media item whenever the subtitle set changes, resuming at the
@@ -2923,8 +3086,8 @@ private fun VideoPlayerDialog(
             .build()
     }
 
-    // Audio track cycling (NextPlayer-style): every tap selects the next
-    // embedded audio track the host file carries. Index -1 = host default.
+    // Audio track selection: chips pick the exact embedded audio stream the
+    // host file carries. Index -1 = host default.
     val audioGroups = exoPlayer.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
     LaunchedEffect(audioGroupIndex, audioGroups.size) {
         if (audioGroups.isEmpty() || audioGroupIndex < 0) return@LaunchedEffect
@@ -2943,6 +3106,43 @@ private fun VideoPlayerDialog(
                 ?: group.getTrackFormat(0).language?.takeIf { it.isNotBlank() }
                 ?: stringResource(id = R.string.guest_audio_track_n, audioGroupIndex + 1)
         }
+    }
+    val audioTrackLabels = audioGroups.mapIndexed { index, group ->
+        val format = group.getTrackFormat(0)
+        listOfNotNull(
+            format.label?.takeIf { it.isNotBlank() },
+            format.language?.takeIf { it.isNotBlank() }
+        ).joinToString(" • ").ifBlank {
+            stringResource(id = R.string.guest_audio_track_n, index + 1)
+        }
+    }
+
+    // Embedded subtitle tracks (MKV text streams, ASS/SSA/PGS/VobSub/DVB are
+    // decoded through the FFmpeg text renderer). -1 = auto, >= 0 = exact track.
+    val textGroups = exoPlayer.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+    LaunchedEffect(embeddedTextIndex, textGroups.size) {
+        if (textGroups.isEmpty() || embeddedTextIndex < 0) return@LaunchedEffect
+        val group = textGroups[embeddedTextIndex % textGroups.size]
+        val builder = exoPlayer.trackSelectionParameters.buildUpon()
+        builder.setOverrideForType(
+            TrackSelectionOverride(group.mediaTrackGroup, (0 until group.length).toList())
+        )
+        exoPlayer.trackSelectionParameters = builder.build()
+    }
+    val embeddedTextLabels = textGroups.mapIndexed { index, group ->
+        val format = group.getTrackFormat(0)
+        listOfNotNull(
+            format.label?.takeIf { it.isNotBlank() },
+            format.language?.takeIf { it.isNotBlank() }
+        ).joinToString(" • ").ifBlank {
+            stringResource(id = R.string.guest_audio_track_n, index + 1)
+        }
+    }
+
+    // Runtime decoder switch follows the sheet selection.
+    LaunchedEffect(videoDecoderMode) {
+        decoderManager.selectVideoDecoder(videoDecoderMode)
+        decoderManager.selectAudioDecoder(DecoderMode.AUTO)
     }
 
     BackHandler(enabled = true) {
@@ -3231,9 +3431,12 @@ private fun VideoPlayerDialog(
                         positionMs = target
                     }
 
+                    // White chip + fixed ink glyph: the player HUD sits on top
+                    // of video, not on themed chrome, so this color is the
+                    // same in light and dark mode by design.
                     Surface(
                         shape = CircleShape,
-                        color = Color.White,
+                        color = PlayerChipWhite,
                         onClick = { if (isPlaying) exoPlayer.pause() else exoPlayer.play() },
                         modifier = Modifier.size(64.dp)
                     ) {
@@ -3242,7 +3445,7 @@ private fun VideoPlayerDialog(
                                 imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                                 contentDescription = null,
                                 modifier = Modifier.size(30.dp),
-                                tint = Color(0xFF111215)
+                                tint = PlayerChipInk
                             )
                         }
                     }
@@ -3454,12 +3657,12 @@ private fun VideoPlayerDialog(
                 subtitlesOff = subtitlesOff,
                 onSubtitlesToggle = { subtitlesOff = !subtitlesOff },
                 audioTrackLabel = audioTrackLabel,
-                audioTracksAvailable = audioGroups.size > 1,
-                onCycleAudio = {
-                    if (audioGroups.isNotEmpty()) {
-                        audioGroupIndex = (audioGroupIndex + 1) % audioGroups.size
-                    }
-                },
+                audioTrackLabels = audioTrackLabels,
+                selectedAudioIndex = audioGroupIndex,
+                onSelectAudio = { audioGroupIndex = it },
+                embeddedTextLabels = embeddedTextLabels,
+                selectedTextIndex = embeddedTextIndex,
+                onSelectText = { embeddedTextIndex = it },
                 sidecarLabels = sidecarTracks.map { it.label },
                 pickedLabel = pickedSubtitleFile?.name,
                 onPickSubtitle = { subtitlePicker.launch("*/*") },
@@ -3472,6 +3675,8 @@ private fun VideoPlayerDialog(
                 onAspectChange = { index ->
                     aspectModeIndex = index
                 },
+                decoderMode = videoDecoderMode,
+                onDecoderModeChange = { videoDecoderMode = it },
                 onDismiss = { showPlaybackSheet = false }
             )
         }
@@ -3558,7 +3763,10 @@ private fun SeekStepButton(
     }
 }
 
-/** Playback sheet: speed, audio track, subtitles, aspect ratio (2026 spec). */
+/**
+ * Playback sheet: speed, audio track picker, subtitle tracks (embedded +
+ * sidecars), aspect ratio and the NextPlayer decoder switch.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PlaybackSettingsSheet(
@@ -3567,14 +3775,20 @@ private fun PlaybackSettingsSheet(
     subtitlesOff: Boolean,
     onSubtitlesToggle: () -> Unit,
     audioTrackLabel: String,
-    audioTracksAvailable: Boolean,
-    onCycleAudio: () -> Unit,
+    audioTrackLabels: List<String>,
+    selectedAudioIndex: Int,
+    onSelectAudio: (Int) -> Unit,
+    embeddedTextLabels: List<String>,
+    selectedTextIndex: Int,
+    onSelectText: (Int) -> Unit,
     sidecarLabels: List<String>,
     pickedLabel: String?,
     onPickSubtitle: () -> Unit,
     aspectIndex: Int,
     aspectLabels: List<String>,
     onAspectChange: (Int) -> Unit,
+    decoderMode: DecoderMode,
+    onDecoderModeChange: (DecoderMode) -> Unit,
     onDismiss: () -> Unit
 ) {
     ModalBottomSheet(
@@ -3604,7 +3818,7 @@ private fun PlaybackSettingsSheet(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column {
-                    // Playback speed
+                    // Playback speed (finer set, NextPlayer-style)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -3618,8 +3832,11 @@ private fun PlaybackSettingsSheet(
                             fontWeight = FontWeight.Medium,
                             color = AppColors.TextPrimary
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            listOf(1.0f, 1.25f, 1.5f).forEach { speed ->
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.horizontalScroll(rememberScrollState())
+                        ) {
+                            listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { speed ->
                                 val selected = kotlin.math.abs(currentSpeed - speed) < 0.01f
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
@@ -3640,27 +3857,81 @@ private fun PlaybackSettingsSheet(
 
                     SheetDivider()
 
-                    // Audio track (cycles the embedded audio streams)
-                    SheetActionRow(
-                        label = stringResource(id = R.string.guest_audio_track),
-                        value = audioTrackLabel,
-                        enabled = audioTracksAvailable,
-                        onClick = onCycleAudio
-                    )
+                    // Audio track picker: every embedded audio stream as its
+                    // own chip (NextPlayer's track list), Auto first.
+                    if (audioTrackLabels.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = stringResource(id = R.string.guest_audio_track),
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = AppColors.TextPrimary
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                TrackChip(
+                                    label = stringResource(id = R.string.subtitle_auto),
+                                    selected = selectedAudioIndex < 0,
+                                    onClick = { onSelectAudio(-1) }
+                                )
+                                audioTrackLabels.forEachIndexed { index, label ->
+                                    TrackChip(
+                                        label = label,
+                                        selected = selectedAudioIndex == index,
+                                        onClick = { onSelectAudio(index) }
+                                    )
+                                }
+                            }
+                        }
+                        SheetDivider()
+                    }
 
-                    SheetDivider()
-
-                    // Subtitles (cycles Off / on, sidecars render automatically)
-                    SheetActionRow(
-                        label = stringResource(id = R.string.guest_subtitle_row),
-                        value = if (subtitlesOff) {
-                            stringResource(id = R.string.subtitle_off)
-                        } else {
-                            pickedLabel ?: sidecarLabels.firstOrNull()
-                            ?: stringResource(id = R.string.subtitle_auto)
-                        },
-                        onClick = onSubtitlesToggle
-                    )
+                    // Subtitle picker: Off / Auto / every embedded text track
+                    // (ASS/SSA/PGS/VobSub/DVB render through the FFmpeg path).
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = stringResource(id = R.string.guest_subtitle_row),
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = AppColors.TextPrimary
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            TrackChip(
+                                label = stringResource(id = R.string.subtitle_off),
+                                selected = subtitlesOff,
+                                onClick = onSubtitlesToggle
+                            )
+                            if (!subtitlesOff && embeddedTextLabels.isNotEmpty()) {
+                                TrackChip(
+                                    label = stringResource(id = R.string.subtitle_auto),
+                                    selected = selectedTextIndex < 0,
+                                    onClick = { onSelectText(-1) }
+                                )
+                                embeddedTextLabels.forEachIndexed { index, label ->
+                                    TrackChip(
+                                        label = label,
+                                        selected = selectedTextIndex == index,
+                                        onClick = { onSelectText(index) }
+                                    )
+                                }
+                            }
+                        }
+                    }
 
                     SheetDivider()
 
@@ -3670,11 +3941,46 @@ private fun PlaybackSettingsSheet(
                         value = aspectLabels.getOrElse(aspectIndex) { aspectLabels.first() },
                         onClick = { onAspectChange((aspectIndex + 1) % aspectLabels.size) }
                     )
+
+                    SheetDivider()
+
+                    // Decoder switch: hardware MediaCodec, software MediaCodec
+                    // or the bundled FFmpeg renderer — applies instantly.
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = stringResource(id = R.string.guest_decoder_row),
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = AppColors.TextPrimary
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                DecoderMode.AUTO to stringResource(id = R.string.decoder_auto),
+                                DecoderMode.HARDWARE to stringResource(id = R.string.decoder_hardware),
+                                DecoderMode.SOFTWARE to stringResource(id = R.string.decoder_software),
+                                DecoderMode.FFMPEG to stringResource(id = R.string.decoder_ffmpeg)
+                            ).forEach { (mode, label) ->
+                                TrackChip(
+                                    label = label,
+                                    selected = decoderMode == mode,
+                                    onClick = { onDecoderModeChange(mode) }
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
             // Sidecar subtitle picker + device file loader
-            if (sidecarLabels.isNotEmpty()) {
+            if (sidecarLabels.isNotEmpty() || pickedLabel != null) {
                 Text(
                     text = stringResource(id = R.string.guest_subtitle_sides),
                     fontSize = 12.sp,
@@ -3685,6 +3991,13 @@ private fun PlaybackSettingsSheet(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    pickedLabel?.let { label ->
+                        TrackChip(
+                            label = label,
+                            selected = !subtitlesOff,
+                            onClick = onSubtitlesToggle
+                        )
+                    }
                     sidecarLabels.forEach { label ->
                         Surface(
                             shape = RoundedCornerShape(8.dp),
@@ -3729,6 +4042,31 @@ private fun SheetDivider() {
             .height(0.5.dp)
             .background(AppColors.Hairline)
     )
+}
+
+/** Selectable track chip inside the playback sheet (audio / subtitle / decoder). */
+@Composable
+private fun TrackChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(9.dp),
+        color = if (selected) AppColors.TintBlue else AppColors.Surface1,
+        border = BorderStroke(0.5.dp, if (selected) AppColors.IosBlue else AppColors.Hairline),
+        onClick = onClick
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) AppColors.IosBlue else AppColors.TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+        )
+    }
 }
 
 @Composable

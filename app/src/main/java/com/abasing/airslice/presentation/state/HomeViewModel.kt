@@ -87,7 +87,9 @@ data class HomeUiState(
     /** Recent activity feed (newest first), rendered below Connected devices. */
     val activityLog: List<ActivityLogEntry> = emptyList(),
     /** Most recent guest playback, powering the Home "Continue" chip. */
-    val lastWatched: WatchResumeStore.Entry? = null
+    val lastWatched: WatchResumeStore.Entry? = null,
+    /** Device hostname shown on Home and the inspector — tap to copy. */
+    val deviceHostname: String = ""
 )
 
 @HiltViewModel
@@ -108,6 +110,29 @@ class HomeViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
+
+    init {
+        _uiState.value = _uiState.value.copy(deviceHostname = resolveDeviceHostname())
+    }
+
+    /**
+     * A copyable hostname label for this phone. Android does not expose one
+     * canonical mDNS hostname, so derive a stable, friendly slug from the
+     * marketing device name (e.g. "SM-S908U1" → "sm-s908u1").
+     */
+    private fun resolveDeviceHostname(): String {
+        val model = android.os.Build.MODEL?.trim().orEmpty()
+        return if (model.isEmpty()) "android-device"
+        else model.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]+"), "-")
+            .trim('-').ifEmpty { "android-device" }
+    }
+
+    /** Home port editor: change the listening port (default stays 8080). */
+    fun setServerPort(port: Int) {
+        viewModelScope.launch {
+            settingsRepository.setServerPort(port)
+        }
+    }
 
     private val tickerFlow = flow {
         while (true) {

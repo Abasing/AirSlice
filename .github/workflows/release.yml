@@ -54,6 +54,11 @@ on:
         required: false
         type: string
         default: ''
+      app_version_code:
+        description: 'Optional versionCode passed as -PappVersionCode (MAJOR*10M + MINOR*100k + PATCH*100 + dev counter)'
+        required: false
+        type: string
+        default: ''
       run_tests:
         description: 'true runs the unit test suite before building'
         required: true
@@ -127,12 +132,16 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || secrets.KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.KEY_PASSWORD }}
           APP_VERSION_NAME: ${{ inputs.app_version_name }}
+          APP_VERSION_CODE: ${{ inputs.app_version_code }}
         run: |
-          VERSION_ARG=""
+          VERSION_ARGS=""
           if [ -n "$APP_VERSION_NAME" ]; then
-            VERSION_ARG="-PappVersionName=$APP_VERSION_NAME"
+            VERSION_ARGS="$VERSION_ARGS -PappVersionName=$APP_VERSION_NAME"
           fi
-          ./gradlew ${{ inputs.apk_task }} $VERSION_ARG --stacktrace
+          if [ -n "$APP_VERSION_CODE" ]; then
+            VERSION_ARGS="$VERSION_ARGS -PappVersionCode=$APP_VERSION_CODE"
+          fi
+          ./gradlew ${{ inputs.apk_task }} $VERSION_ARGS --stacktrace
 
       - name: Verify the APK signature
         run: |
