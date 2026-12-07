@@ -106,6 +106,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -1487,6 +1488,7 @@ private fun PinEntrySheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = AppColors.Surface1,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
@@ -1759,6 +1761,7 @@ private fun PrivateConnectSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = AppColors.Surface1,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
@@ -2077,8 +2080,36 @@ private fun QrScanSheet(
     val decodedFirst = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
     val analyzerExecutor = remember { java.util.concurrent.Executors.newSingleThreadExecutor() }
 
+    // Torch continuity: binding the camera makes Android switch the flashlight
+    // off (the torch IS the camera's flash unit). Remember whether it was on
+    // before we take the camera, and switch it back on when the scanner is
+    // done — opening the QR sheet must leave the phone as the user had it.
+    val torchManager = remember {
+        context.getSystemService(android.content.Context.CAMERA_SERVICE)
+            as? android.hardware.camera2.CameraManager
+    }
+    val torchCameraId = remember(torchManager) {
+        val manager = torchManager ?: return@remember null
+        try {
+            manager.cameraIdList.firstOrNull { id ->
+                manager.getCameraCharacteristics(id)
+                    .get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+    var torchWasOn by remember { mutableStateOf(false) }
+
     if (hasCameraPermission) {
         DisposableEffect(lifecycleOwner) {
+            torchWasOn = try {
+                torchCameraId != null &&
+                    torchManager?.getTorchMode(torchCameraId) ==
+                        android.hardware.camera2.CameraManager.TORCH_MODE_ON
+            } catch (_: Exception) {
+                false
+            }
             val providerFuture = androidx.camera.lifecycle.ProcessCameraProvider
                 .getInstance(context.applicationContext)
             providerFuture.addListener({
@@ -2122,12 +2153,21 @@ private fun QrScanSheet(
                 } catch (_: Exception) {
                 }
                 analyzerExecutor.shutdown()
+                // Leave the flashlight as the user had it: our camera session
+                // switched it off, so bring it back after the camera is free.
+                if (torchWasOn && torchCameraId != null) {
+                    try {
+                        torchManager?.setTorchMode(torchCameraId, true)
+                    } catch (_: Exception) {
+                    }
+                }
             }
         }
     }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = AppColors.Surface1,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
@@ -3930,6 +3970,7 @@ private fun PlaybackSettingsSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = AppColors.Surface1,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {

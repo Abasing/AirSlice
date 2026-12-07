@@ -56,6 +56,8 @@
     <string name="disconnect">قطع الاتصال</string>
     <string name="start_server">تشغيل الخادم</string>
     <string name="stop_server">إيقاف الخادم</string>
+    <string name="dock_start">ابدأ</string>
+    <string name="dock_stop">إيقاف</string>
     <string name="hotspot_turbo_short">نقطة الاتصال السريعة</string>
     <string name="wifi_router_short">راوتر Wi-Fi</string>
     <string name="usb_tethering_short">تشارك الإنترنت عبر USB</string>
@@ -264,7 +266,7 @@
     <string name="guest_pin_required_badge">يتطلب رمز اقتران</string>
     <string name="guest_host_hint">مثال 192.168.1.42:8080</string>
     <!-- 1.4.1: dock power, quiet home, short copy -->
-    <string name="server_off_hint">اضغط زر التشغيل بالأسفل لبدء المشاركة</string>
+    <string name="server_off_hint">اضغط ابدأ بالأسفل لمشاركة مجلداتك</string>
     <string name="device_name_title">الاسم</string>
     <string name="device_name_dialog_title">اسم الجهاز</string>
     <string name="device_name_hint">الاسم</string>

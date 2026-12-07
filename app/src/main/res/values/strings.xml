@@ -56,6 +56,8 @@
     <string name="disconnect">Disconnect</string>
     <string name="start_server">Start Server</string>
     <string name="stop_server">Stop Server</string>
+    <string name="dock_start">Start</string>
+    <string name="dock_stop">Stop</string>
     <string name="hotspot_turbo_short">Hotspot Turbo</string>
     <string name="usb_tethering_short">USB Tethering</string>
     <string name="wifi_router_short">Wi-Fi Router</string>
@@ -265,7 +267,7 @@
     <string name="guest_pin_required_badge">Requires pairing code</string>
     <string name="guest_host_hint">e.g. 192.168.1.42:8080</string>
     <!-- 1.4.1: dock power, quiet home, short copy -->
-    <string name="server_off_hint">Tap the power button below to start sharing</string>
+    <string name="server_off_hint">Tap Start below to share your folders</string>
     <string name="device_name_title">Name</string>
     <string name="device_name_dialog_title">Device name</string>
     <string name="device_name_hint">Name</string>

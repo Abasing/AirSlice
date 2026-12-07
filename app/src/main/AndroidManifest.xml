@@ -12,6 +12,9 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- QR connect: the in-app scanner reads the host QR (token auto-auth) -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Torch continuity: remember and restore the flashlight the QR scanner
+         has to switch off while the camera is bound -->
+    <uses-permission android:name="android.permission.FLASHLIGHT" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"
         tools:ignore="ForegroundServicesPolicy" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
@@ -37,7 +40,7 @@
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher_final"
         android:label="@string/app_name"
-        android:enableOnBackInvokedCallback="true"
+        android:enableOnBackInvokedCallback="false"
         android:localeConfig="@xml/locales_config"
         android:roundIcon="@mipmap/ic_launcher_final_round"
         android:supportsRtl="false"
