@@ -127,6 +127,7 @@ import com.abasing.airslice.domain.model.ActivityLogEntry
 import com.abasing.airslice.domain.model.ActivityLogKind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -996,6 +997,7 @@ private fun CompactShareCard(
                                 Image(
                                     bitmap = qr,
                                     contentDescription = stringResource(id = R.string.server_url_label),
+                                    filterQuality = FilterQuality.High,
                                     modifier = Modifier
                                         .padding(10.dp)
                                         .fillMaxSize()
@@ -2614,6 +2616,7 @@ private fun QrEnlargeSheet(
                             Image(
                                 bitmap = qr,
                                 contentDescription = stringResource(id = R.string.server_url_label),
+                                filterQuality = FilterQuality.High,
                                 modifier = Modifier
                                     .padding(12.dp)
                                     .size(240.dp)

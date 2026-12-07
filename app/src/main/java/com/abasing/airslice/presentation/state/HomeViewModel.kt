@@ -13,10 +13,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.abasing.airslice.R
 import com.abasing.airslice.data.DeviceFolderAccessManager
 import com.abasing.airslice.data.FileManager
 import com.abasing.airslice.data.LockManager
 import com.abasing.airslice.data.QrCodeGenerator
+import com.abasing.airslice.data.qr.QrLogoPixels
 import com.abasing.airslice.data.ThumbnailGenerator
 import com.abasing.airslice.data.UploadApprovalManager
 import com.abasing.airslice.data.WatchResumeStore
@@ -173,6 +175,27 @@ class HomeViewModel @Inject constructor(
     private var cachedQrBitmap: Bitmap? = null
     private var cachedQrImage: ImageBitmap? = null
 
+    // The embedded QR logo is the actual AirSlice app icon (ic_app_logo);
+    // its pixel buffer is decoded once and reused for every branded render.
+    @Volatile
+    private var cachedQrLogo: QrLogoPixels? = null
+
+    private fun loadQrLogo(): QrLogoPixels? {
+        cachedQrLogo?.let { return it }
+        return runCatching {
+            val drawable = ContextCompat.getDrawable(appContext, R.drawable.ic_app_logo)
+                ?: return@runCatching null
+            val side = 384
+            val bmp = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bmp)
+            drawable.setBounds(0, 0, side, side)
+            drawable.draw(canvas)
+            val pixels = IntArray(side * side)
+            bmp.getPixels(pixels, 0, side, 0, 0, side, side)
+            QrLogoPixels(pixels, side, side)
+        }.getOrNull()?.also { cachedQrLogo = it }
+    }
+
     init {
         // Collect reactive cache size emissions directly from ThumbnailGenerator
         thumbnailGenerator.cacheSizeBytesFlow.onEach { sizeBytes ->
@@ -308,10 +331,22 @@ class HomeViewModel @Inject constructor(
                 qrBitmap = cachedQrBitmap
                 qrImage = cachedQrImage
             } else {
-                qrBitmap = qrUrl?.let { url -> qrCodeGenerator.generateQrCodeBitmap(url, 320) }
-                qrImage = withContext(Dispatchers.Default) {
-                    qrBitmap?.asImageBitmap()
+                // The branded render is a real rasterization pass (fluid
+                // modules + logo composite), so run it off the main thread.
+                // The URL cache keeps it to one pass per connection change,
+                // not once per uptime tick.
+                val built = if (qrUrl != null) {
+                    withContext(Dispatchers.Default) {
+                        val bmp = qrCodeGenerator.generateQrCodeBitmap(
+                            qrUrl, QR_RENDER_SIZE_PX, loadQrLogo()
+                        )
+                        bmp to bmp?.asImageBitmap()
+                    }
+                } else {
+                    null
                 }
+                qrBitmap = built?.first
+                qrImage = built?.second
                 cachedQrUrl = qrUrl
                 cachedQrBitmap = qrBitmap
                 cachedQrImage = qrImage
@@ -583,5 +618,12 @@ class HomeViewModel @Inject constructor(
 
     private companion object {
         const val STORAGE_PERMISSION_REQUEST_CODE = 4201
+
+        /**
+         * Master render size for the branded QR. Deliberately above every display
+         * size the tile (116dp) or the enlarge sheet (240dp) can hit even on 4K
+         * flagships, so the Image never upscales and the code never goes blurry.
+         */
+        const val QR_RENDER_SIZE_PX = 1024
     }
 }
