@@ -12,6 +12,9 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- QR connect: the in-app scanner reads the host QR (token auto-auth) -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Torch continuity: remember and restore the flashlight the QR scanner
+         has to switch off while the camera is bound -->
+    <uses-permission android:name="android.permission.FLASHLIGHT" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"
         tools:ignore="ForegroundServicesPolicy" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
@@ -26,6 +29,10 @@
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="AllFilesAccessPolicy,ScopedStorage" />
 
+    <!-- Layout stays LTR even under Arabic: the custom dock, chips and
+         player HUD are asymmetric and mirror badly. Arabic text still
+         renders right-to-left inside its paragraphs (bidi is text-level,
+         not layout-level), so only the geometry stays put. -->
     <application
         android:name=".di.AirSliceApplication"
         android:allowBackup="false"
@@ -33,10 +40,10 @@
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher_final"
         android:label="@string/app_name"
-        android:enableOnBackInvokedCallback="true"
+        android:enableOnBackInvokedCallback="false"
         android:localeConfig="@xml/locales_config"
         android:roundIcon="@mipmap/ic_launcher_final_round"
-        android:supportsRtl="true"
+        android:supportsRtl="false"
         android:theme="@style/Theme.AirSlice"
         android:usesCleartextTraffic="true">
 

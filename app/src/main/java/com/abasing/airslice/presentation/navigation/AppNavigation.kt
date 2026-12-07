@@ -1,7 +1,11 @@
 package com.abasing.airslice.presentation.navigation
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.runtime.Composable
@@ -17,32 +21,38 @@ import com.abasing.airslice.presentation.ui.screens.SettingsScreen
 fun AppNavigation(
     navController: NavHostController = rememberNavController()
 ) {
-    // iOS push/pop feel with a TRUE mirror: every direction uses the same
-    // symmetric ease-in-out curve and the same duration, so closing is the
-    // exact frame-reverse of opening. The previous pair of curves (a
-    // decelerating enter + an accelerating exit) made the close feel broken:
-    // the incoming home screen raced ahead while settings barely moved and
-    // then vanished — users read it as the screen "going inside" instead of
-    // sliding back out to the right.
-    val navSpec = tween<IntOffset>(
-        durationMillis = 340,
+    // iOS modal feel for the settings sheet: settings slides in from the
+    // right and slides back out to the right (a true frame-reverse), but the
+    // home screen underneath stays completely still. An earlier variant let
+    // home drift/fade along, which re-triggered the slide animation on every
+    // section (shared folders, connected devices) each time settings closed —
+    // the content visibly "replayed" itself for a change that did not need
+    // it. With a static home layer the lists never re-animate on return.
+    val slideSpec = tween<IntOffset>(
+        durationMillis = 320,
         easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
     )
+    val fadeInSpec = tween<Float>(durationMillis = 280, easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f))
+    val fadeOutSpec = tween<Float>(durationMillis = 240, easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f))
 
     NavHost(
         navController = navController,
         startDestination = "home",
         enterTransition = {
-            slideInHorizontally(animationSpec = navSpec) { full -> full }
+            slideInHorizontally(slideSpec) { full -> full } + fadeIn(fadeInSpec)
         },
         exitTransition = {
-            slideOutHorizontally(animationSpec = navSpec) { full -> -full / 3 }
+            // Keep home static while settings covers it.
+            ExitTransition.KeepUntilTransitionsFinished
         },
         popEnterTransition = {
-            slideInHorizontally(animationSpec = navSpec) { full -> -full / 3 }
+            // Home snaps back to full visibility instantly (it never visually
+            // moved) while settings slides out to the right — no re-triggered
+            // motion on any of its sections.
+            EnterTransition.None
         },
         popExitTransition = {
-            slideOutHorizontally(animationSpec = navSpec) { full -> full }
+            slideOutHorizontally(slideSpec) { full -> full } + fadeOut(fadeOutSpec)
         }
     ) {
         composable("home") {

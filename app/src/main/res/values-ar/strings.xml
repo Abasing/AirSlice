@@ -2,7 +2,7 @@
     <string name="notification_permission_required">يلزم الحصول على إذن الإشعارات لتشغيل خدمة الخادم في الخلفية.</string>
     <string name="storage_permission_required">يلزم الحصول على إذن الوصول إلى جميع الملفات لمشاركة الملفات المحلية.</string>
     <string name="storage_scan_unhealthy_title">إذن التخزين لا يسري مفعوله</string>
-    <string name="storage_scan_unhealthy_body">الوصول إلى جميع الملفات مفعّل، لكن أندرويد ما زال يرفض مسح المجلدات في هذه الجلسة — سيشاهد الضيوف مجلدات فارغة. أوقف الخادم ثم شغّله من جديد (وإذا استمرت المشكلة أعد تشغيل الهاتف مرة واحدة).</string>
+    <string name="storage_scan_unhealthy_body">الوصول إلى التخزين لا يعمل في هذه الجلسة. أعد تشغيل الخادم لإصلاحه.</string>
     <string name="restart_server_action">إعادة تشغيل الخادم</string>
     <string name="connect_wifi_or_hotspot_prompt">يرجى الاتصال بشبكة Wi-Fi أو تشغيل نقطة الاتصال المحمولة لبدء تشغيل الخادم.</string>
     <string name="copied_toast_format">تم نسخ %1$s إلى الحافظة!</string>
@@ -56,6 +56,8 @@
     <string name="disconnect">قطع الاتصال</string>
     <string name="start_server">تشغيل الخادم</string>
     <string name="stop_server">إيقاف الخادم</string>
+    <string name="dock_start">ابدأ</string>
+    <string name="dock_stop">إيقاف</string>
     <string name="hotspot_turbo_short">نقطة الاتصال السريعة</string>
     <string name="wifi_router_short">راوتر Wi-Fi</string>
     <string name="usb_tethering_short">تشارك الإنترنت عبر USB</string>
@@ -79,6 +81,7 @@
 
     <!-- Settings Sections & Controls -->
     <string name="settings_title">الإعدادات</string>
+    <string name="section_sharing">المشاركة والضيوف</string>
     <string name="section_appearance">المظهر واللغة</string>
     <string name="section_security">الأمان والوصول</string>
     <string name="section_server_files">إعدادات الخادم والملفات</string>
@@ -90,24 +93,24 @@
     <string name="language_setting_desc">اختر لغة عرض التطبيق</string>
 
     <string name="require_pin_title">طلب رمز PIN عند الاتصال</string>
-    <string name="require_pin_desc">طلب رمز PIN مكون من 4 أرقام للدخول عبر المتصفح</string>
+    <string name="require_pin_desc">ضيوف المتصفح يُدخلون رمز PIN</string>
     <string name="accept_incoming_title">قبول الملفات من الزوار</string>
-    <string name="accept_incoming_desc">يجب على الزائر أن يطلب، وأن توافق على كل ملف وارد قبل حفظه</string>
+    <string name="accept_incoming_desc">توافق على كل ملف وارد</string>
     <string name="private_stream_title">بث خاص</string>
-    <string name="private_stream_desc">إخفاء هذا الهاتف عن الاكتشاف التلقائي — لن يظهر في قائمة الاكتشاف لدى الأجهزة الأخرى. الاتصال اليدوي بالعنوان ورمز PIN لا يزال يعمل</string>
+    <string name="private_stream_desc">مخفي عن قوائم الاكتشاف في الأجهزة الأخرى</string>
     <string name="show_hidden_title">إظهار الملفات المخفية</string>
-    <string name="show_hidden_desc">إظهار الملفات والمجلدات التي تبدأ بـ \".\"</string>
+    <string name="show_hidden_desc">إظهار الملفات التي تبدأ بـ \".\"</string>
     <string name="shared_folders_title">المجلدات المشتركة</string>
-    <string name="shared_folders_summary_all">يمكن للضيوف رؤية التخزين بالكامل. اختر مجلدات لتقييد المشاركة.</string>
-    <string name="shared_folders_summary_count">تمت مشاركة %1$d مجلد — لا يرى الضيوف سواها</string>
+    <string name="shared_folders_summary_all">كل شيء مشترك</string>
+    <string name="shared_folders_summary_count">تمت مشاركة %1$d مجلد</string>
     <string name="shared_folders_pick">اختيار</string>
     <string name="shared_folders_hide">إخفاء</string>
     <string name="shared_folders_none_found">لم يتم العثور على مجلدات</string>
     <string name="shared_folders_share_all">مشاركة كل شيء</string>
     <string name="server_port_title">منفذ الخادم</string>
-    <string name="server_port_desc_format">المنفذ: %1$s (يسري عند تشغيل الخادم القادم)</string>
+    <string name="server_port_desc_format">المنفذ %1$s</string>
     <string name="keep_screen_on_title">إبقاء الشاشة قيد التشغيل</string>
-    <string name="keep_screen_on_desc">منع الشاشة من الإيقاف أثناء تشغيل الخادم</string>
+    <string name="keep_screen_on_desc">تبقى الشاشة مشتعلة أثناء المشاركة</string>
 
     <string name="github_title">المستودع الرسمي (GitHub)</string>
 
@@ -156,7 +159,7 @@
     <!-- Guest Mode: automatic discovery of nearby hosts -->
     <string name="guest_discovery_title">على هذه الشبكة</string>
     <string name="guest_discovery_scanning">جارٍ البحث عن أجهزة AirSlice قريبة…</string>
-    <string name="guest_discovery_none">لم يُكتشف أي جهاز مضيف بعد. أبقِ هذه الشاشة مفتوحة — أو استخدم الاتصال الخاص أدناه لإدخال العنوان يدويًا. الجهاز المضيف الذي فعّل البث الخاص يبقى غير مرئي هنا.</string>
+    <string name="guest_discovery_none">لم يُعثر على أي جهاز بعد. أبقِ هذه الشاشة مفتوحة، أو اتصل بالعنوان أدناه.</string>
     <!-- Guest Mode: manual Private Connection -->
     <string name="guest_private_connect_title">اتصال خاص</string>
     <string name="guest_private_connect_hint">العنوان + رمز اقتران (اختياري)</string>
@@ -215,6 +218,14 @@
     <string name="guest_filter_folders">المجلدات</string>
     <string name="guest_filter_subtitles">الترجمات</string>
     <string name="guest_play">تشغيل</string>
+    <string name="guest_options_title">خيارات</string>
+    <string name="guest_download">تنزيل</string>
+    <string name="guest_download_zip">تنزيل كملف ZIP</string>
+    <string name="guest_copy_link">نسخ الرابط</string>
+    <string name="guest_download_started">بدأ التنزيل — تحقق من شريط الإشعارات</string>
+    <string name="guest_download_failed">تعذّر بدء التنزيل</string>
+    <string name="guest_link_copied">تم نسخ الرابط</string>
+    <string name="guest_seek_unavailable">لا يمكن التنقل في هذا البث — حاويته لا تحتوي على فهرس تنقّل.</string>
     <string name="guest_watched_format">شوهد %1$s</string>
     <string name="guest_player_spec">%1$s • بث مباشر</string>
     <string name="guest_direct_stream">بث مباشر</string>
@@ -232,7 +243,7 @@
     <string name="guest_aspect_fit">ملاءمة الشاشة</string>
     <string name="guest_aspect_stretch">تمدد</string>
     <string name="guest_aspect_zoom">تكبير</string>
-    <string name="server_still_running_toast">يعمل خادم إرسال الملفات في الخلفية — أوقفه من الإشعار</string>
+    <string name="server_still_running_toast">ما زلت تشارك — أوقفه من الإشعار</string>
 
     <!-- 1.3.10: dock power, recent activity feed, approvals, auto-off, QR + PIN pad -->
     <string name="server_status_stopped">متوقف</string>
@@ -241,9 +252,9 @@
     <string name="activity_connected">تم الاتصال</string>
     <string name="activity_disconnected">انقطع الاتصال</string>
     <string name="connection_approval_title">اعتماد الاتصالات</string>
-    <string name="connection_approval_desc">بعد إدخال الضيف الرمز الصحيح، يظهر على هذا الهاتف زر اعتماد بضغطة واحدة. الأجهزة الموثوقة لا ترى الطلب مجددًا.</string>
+    <string name="connection_approval_desc">اعتماد كل جهاز جديد مرة واحدة</string>
     <string name="auto_off_title">إيقاف تلقائي عند الخمول</string>
-    <string name="auto_off_desc">يوقف الخادم تلقائيًا عند عدم اتصال أي جهاز لفترة من الوقت</string>
+    <string name="auto_off_desc">يوقف المشاركة عند عدم اتصال أحد</string>
     <string name="auto_off_dialog_title">إيقاف تلقائي عند الخمول</string>
     <string name="auto_off_disabled">إيقاف</string>
     <string name="auto_off_minutes_format">%1$s دقيقة</string>
@@ -263,4 +274,25 @@
     <string name="guest_pin_sheet_opened">فتحت لوحة الاقتران لهذا المضيف</string>
     <string name="guest_pin_required_badge">يتطلب رمز اقتران</string>
     <string name="guest_host_hint">مثال 192.168.1.42:8080</string>
+    <!-- 1.4.1: dock power, quiet home, short copy -->
+    <string name="server_off_hint">اضغط ابدأ بالأسفل لمشاركة مجلداتك</string>
+    <string name="device_name_title">الاسم</string>
+    <string name="device_name_dialog_title">اسم الجهاز</string>
+    <string name="device_name_hint">الاسم</string>
+    <string name="device_name_fallback_note">هذا هو الاسم الذي يراه الضيوف. فارغ = %1$s</string>
+    <string name="hostname_label">اسم المضيف</string>
+    <string name="hostname_copied">تم نسخ اسم المضيف</string>
+    <string name="port_copied">تم نسخ المنفذ</string>
+    <string name="port_edit_title">تغيير المنفذ</string>
+    <string name="port_edit_hint">1024–65535 · الافتراضي 8080</string>
+    <string name="auto_off_state_never">يعمل حتى توقفه</string>
+    <string name="auto_off_state_format">يتوقف %1$s بعد مغادرة آخر مشاهد</string>
+    <string name="save">حفظ</string>
+    <string name="backspace">مسح</string>
+    <!-- Player: decoder switch (NextPlayer engine) -->
+    <string name="guest_decoder_row">فك التشفير</string>
+    <string name="decoder_auto">تلقائي</string>
+    <string name="decoder_hardware">أجهزة</string>
+    <string name="decoder_software">برمجيات</string>
+    <string name="decoder_ffmpeg">FFmpeg</string>
 </resources>

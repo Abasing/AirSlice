@@ -2,7 +2,7 @@
     <string name="notification_permission_required">Notification permission is required to run the background server service.</string>
     <string name="storage_permission_required">All Files Access permission is required to serve local files.</string>
     <string name="storage_scan_unhealthy_title">Storage grant is not taking effect</string>
-    <string name="storage_scan_unhealthy_body">All Files Access is on, but Android is still refusing folder scans for this session — guests would see empty folders. Stop the server and start it again (restart the phone once if it persists).</string>
+    <string name="storage_scan_unhealthy_body">Storage access isn\'t working this session. Restart the server to fix it.</string>
     <string name="restart_server_action">Restart Server</string>
     <string name="connect_wifi_or_hotspot_prompt">Please connect to Wi-Fi or turn on Mobile Hotspot to start the server.</string>
     <string name="copied_toast_format">Copied %1$s to clipboard!</string>
@@ -56,6 +56,8 @@
     <string name="disconnect">Disconnect</string>
     <string name="start_server">Start Server</string>
     <string name="stop_server">Stop Server</string>
+    <string name="dock_start">Start</string>
+    <string name="dock_stop">Stop</string>
     <string name="hotspot_turbo_short">Hotspot Turbo</string>
     <string name="usb_tethering_short">USB Tethering</string>
     <string name="wifi_router_short">Wi-Fi Router</string>
@@ -79,6 +81,7 @@
 
     <!-- Settings Sections & Controls -->
     <string name="settings_title">Settings</string>
+    <string name="section_sharing">Sharing &amp; Guests</string>
     <string name="section_appearance">Appearance &amp; Language</string>
     <string name="section_security">Security &amp; Access</string>
     <string name="section_server_files">Server &amp; File Preferences</string>
@@ -90,24 +93,24 @@
     <string name="language_setting_desc">Select application display language</string>
 
     <string name="require_pin_title">Require PIN on Connection</string>
-    <string name="require_pin_desc">Require 4-digit PIN for web browser access</string>
+    <string name="require_pin_desc">Web guests enter your PIN</string>
     <string name="accept_incoming_title">Accept Files from Guests</string>
-    <string name="accept_incoming_desc">Guests must ask and you approve every incoming file before it is saved</string>
+    <string name="accept_incoming_desc">You approve every incoming file</string>
     <string name="private_stream_title">Private Stream</string>
-    <string name="private_stream_desc">Hide this phone from automatic detection — it will not appear in other devices\' discovery list. Manual connections with the address and PIN still work</string>
+    <string name="private_stream_desc">Hidden from other devices\' discovery lists</string>
     <string name="show_hidden_title">Show Hidden Files</string>
-    <string name="show_hidden_desc">Display files and folders starting with \".\"</string>
+    <string name="show_hidden_desc">Show files that start with \".\"</string>
     <string name="shared_folders_title">Shared Folders</string>
-    <string name="shared_folders_summary_all">Guests can see the whole storage. Pick folders to restrict sharing.</string>
-    <string name="shared_folders_summary_count">%1$d folder(s) shared — guests only see these</string>
+    <string name="shared_folders_summary_all">Everything is shared</string>
+    <string name="shared_folders_summary_count">%1$d folders shared</string>
     <string name="shared_folders_pick">Choose</string>
     <string name="shared_folders_hide">Hide</string>
     <string name="shared_folders_none_found">No storage folders found</string>
     <string name="shared_folders_share_all">Share everything again</string>
     <string name="server_port_title">Server Port</string>
-    <string name="server_port_desc_format">Port: %1$s (applies on next server start)</string>
+    <string name="server_port_desc_format">Port %1$s</string>
     <string name="keep_screen_on_title">Keep Screen On</string>
-    <string name="keep_screen_on_desc">Prevent screen sleep while server is running</string>
+    <string name="keep_screen_on_desc">Screen stays awake while sharing</string>
 
     <string name="github_title">GitHub Repository</string>
     <string name="github_url_display" translatable="false">github.com/Abasing/AirSlice</string>
@@ -157,7 +160,7 @@
     <!-- Guest Mode: automatic discovery of nearby hosts -->
     <string name="guest_discovery_title">On this network</string>
     <string name="guest_discovery_scanning">Searching for nearby AirSlice hosts…</string>
-    <string name="guest_discovery_none">No hosts detected yet. Keep this screen open — or use Private Connection below to enter the address by hand. A host with Private Stream enabled stays invisible here.</string>
+    <string name="guest_discovery_none">No hosts found yet. Keep this screen open, or connect by address below.</string>
     <!-- Guest Mode: manual Private Connection -->
     <string name="guest_private_connect_title">Private Connection</string>
     <string name="guest_private_connect_hint">Address + optional pairing code</string>
@@ -216,6 +219,14 @@
     <string name="guest_filter_folders">Folders</string>
     <string name="guest_filter_subtitles">Subtitles</string>
     <string name="guest_play">Play</string>
+    <string name="guest_options_title">Options</string>
+    <string name="guest_download">Download</string>
+    <string name="guest_download_zip">Download as ZIP</string>
+    <string name="guest_copy_link">Copy link</string>
+    <string name="guest_download_started">Download started — check the notification shade</string>
+    <string name="guest_download_failed">Couldn\'t start the download</string>
+    <string name="guest_link_copied">Link copied</string>
+    <string name="guest_seek_unavailable">This stream can\'t be scrubbed — its container has no seek index.</string>
     <string name="guest_watched_format">%1$s watched</string>
     <string name="guest_player_spec">%1$s • Direct Stream</string>
     <string name="guest_direct_stream">Direct Stream</string>
@@ -233,7 +244,7 @@
     <string name="guest_aspect_fit">Fit screen</string>
     <string name="guest_aspect_stretch">Stretch</string>
     <string name="guest_aspect_zoom">Zoom</string>
-    <string name="server_still_running_toast">The file server keeps running in the background — stop it from the notification</string>
+    <string name="server_still_running_toast">Still sharing — stop it from the notification</string>
 
     <!-- 1.3.10: dock power, recent activity feed, approvals, auto-off, QR + PIN pad -->
     <string name="server_status_stopped">Stopped</string>
@@ -242,9 +253,9 @@
     <string name="activity_connected">Connected</string>
     <string name="activity_disconnected">Disconnected</string>
     <string name="connection_approval_title">Approve connections</string>
-    <string name="connection_approval_desc">After a guest enters the correct PIN, this phone shows a one-tap Approve prompt. Devices you trust skip future prompts.</string>
+    <string name="connection_approval_desc">Approve each new device once</string>
     <string name="auto_off_title">Auto-off when idle</string>
-    <string name="auto_off_desc">Stop the server automatically when no device is connected for a while</string>
+    <string name="auto_off_desc">Stops sharing when nobody is connected</string>
     <string name="auto_off_dialog_title">Auto-off when idle</string>
     <string name="auto_off_disabled">Off</string>
     <string name="auto_off_minutes_format">%1$s min</string>
@@ -264,21 +275,19 @@
     <string name="guest_pin_sheet_opened">The pairing pad opened for this host</string>
     <string name="guest_pin_required_badge">Requires pairing code</string>
     <string name="guest_host_hint">e.g. 192.168.1.42:8080</string>
-    <!-- 1.4.0: hero power card, copyable hostname/port, inline auto-off -->
-    <string name="hero_running_title">Server is running</string>
-    <string name="hero_running_desc">Guests can browse your shared folders</string>
-    <string name="hero_off_title">Server is off</string>
-    <string name="hero_off_desc">Tap the power button to start sharing</string>
-    <string name="hero_reconnecting_title">Reconnecting…</string>
-    <string name="tap_to_copy">tap · copy</string>
+    <!-- 1.4.1: dock power, quiet home, short copy -->
+    <string name="server_off_hint">Tap Start below to share your folders</string>
+    <string name="device_name_title">Name</string>
+    <string name="device_name_dialog_title">Device name</string>
+    <string name="device_name_hint">Name</string>
+    <string name="device_name_fallback_note">Guests see this name. Empty = %1$s</string>
     <string name="hostname_label">Hostname</string>
     <string name="hostname_copied">Hostname copied</string>
     <string name="port_copied">Port copied</string>
     <string name="port_edit_title">Change port</string>
     <string name="port_edit_hint">1024–65535 · default 8080</string>
-    <string name="auto_off_state_never">Runs until you stop it — nothing shuts down on its own</string>
+    <string name="auto_off_state_never">Runs until you stop it</string>
     <string name="auto_off_state_format">Stops %1$s after the last viewer leaves</string>
-    <string name="auto_off_footnote">Saves battery — nothing is shared while idle. Guests see the server go to sleep.</string>
     <string name="save">Save</string>
     <string name="backspace">Backspace</string>
     <!-- Player: decoder switch (NextPlayer engine) -->

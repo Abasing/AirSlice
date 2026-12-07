@@ -33,6 +33,8 @@ data class SettingsUiState(
     val connectionApprovalRequired: Boolean = false,
     /** Auto-off window in idle minutes with no guest connected (0 = off). */
     val autoOffIdleMinutes: Int = 0,
+    /** The share name guests see in their discovery list (empty = model name). */
+    val deviceName: String = "",
     /** Top-level storage folders offered in the share picker. */
     val topLevelFolders: List<String> = emptyList(),
 )
@@ -89,6 +91,10 @@ class SettingsViewModel @Inject constructor(
 
         settingsRepository.getAutoOffIdleMinutes().onEach { minutes ->
             _uiState.value = _uiState.value.copy(autoOffIdleMinutes = minutes)
+        }.launchIn(viewModelScope)
+
+        settingsRepository.getDeviceName().onEach { name ->
+            _uiState.value = _uiState.value.copy(deviceName = name)
         }.launchIn(viewModelScope)
 
         viewModelScope.launch(Dispatchers.IO) {
@@ -148,6 +154,13 @@ class SettingsViewModel @Inject constructor(
     fun setServerPort(port: Int) {
         viewModelScope.launch {
             settingsRepository.setServerPort(port)
+        }
+    }
+
+    /** The share name guests see; empty = the phone's model name. */
+    fun setDeviceName(name: String) {
+        viewModelScope.launch {
+            settingsRepository.setDeviceName(name)
         }
     }
 

@@ -55,4 +55,9 @@ interface SettingsRepository {
      *  guest. 0 = never auto-stop. */
     fun getAutoOffIdleMinutes(): Flow<Int>
     suspend fun setAutoOffIdleMinutes(minutes: Int)
+
+    /** The share name guests see in their discovery list. Empty = fall back to
+     *  the phone model name. */
+    fun getDeviceName(): Flow<String>
+    suspend fun setDeviceName(name: String)
 }

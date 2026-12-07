@@ -16,13 +16,29 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
@@ -64,7 +80,6 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
@@ -88,6 +103,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -130,18 +146,6 @@ import com.abasing.airslice.domain.model.ServerStatus
 import com.abasing.airslice.presentation.state.HomeUiState
 import com.abasing.airslice.presentation.state.HomeViewModel
 import com.abasing.airslice.presentation.ui.theme.AppColors
-import com.abasing.airslice.presentation.ui.theme.Hairline
-import com.abasing.airslice.presentation.ui.theme.HairlineStrong
-import com.abasing.airslice.presentation.ui.theme.IosAmber
-import com.abasing.airslice.presentation.ui.theme.IosBlue
-import com.abasing.airslice.presentation.ui.theme.IosGreen
-import com.abasing.airslice.presentation.ui.theme.IosRed
-import com.abasing.airslice.presentation.ui.theme.LocalAppPalette
-import com.abasing.airslice.presentation.ui.theme.Surface1
-import com.abasing.airslice.presentation.ui.theme.Surface2
-import com.abasing.airslice.presentation.ui.theme.Surface3
-import com.abasing.airslice.presentation.ui.theme.TextSecondary
-import com.abasing.airslice.presentation.ui.theme.TextTertiary
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -508,55 +512,34 @@ fun HomeScreen(
                 .padding(horizontal = 16.dp)
         ) {
 
-            // Top app bar: logo tile + name. The server power control lives in
-            // the bottom dock now, so the header stays clean.
+            // Top bar: logo tile + name. The server state lives in the dock's
+            // power button and status dot — the header stays quiet.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 10.dp, bottom = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(top = 10.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = AppColors.IosBlue.copy(alpha = 0.15f)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = AppColors.IosBlue.copy(alpha = 0.15f)
-                    ) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_broadcast),
-                            contentDescription = null,
-                            modifier = Modifier
-                                .padding(7.dp)
-                                .size(16.dp),
-                            tint = AppColors.AccentText
-                        )
-                    }
-                    Text(
-                        text = stringResource(id = R.string.app_name),
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.4).sp,
-                        color = AppColors.TextPrimary
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_broadcast),
+                        contentDescription = null,
+                        modifier = Modifier
+                            .padding(7.dp)
+                            .size(16.dp),
+                        tint = AppColors.AccentText
                     )
                 }
-
                 Text(
-                    text = when {
-                        uiState.serverStatus == ServerStatus.RECONNECTING ->
-                            stringResource(id = R.string.reconnecting_status)
-                        isServerRunning ->
-                            stringResource(id = R.string.live_status_format, uiState.formattedUptime.toAsciiDigits())
-                        else ->
-                            stringResource(id = R.string.server_status_stopped)
-                    },
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = AppColors.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    text = stringResource(id = R.string.app_name),
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.4).sp,
+                    color = AppColors.TextPrimary
                 )
             }
 
@@ -580,91 +563,103 @@ fun HomeScreen(
                     StorageHealthBanner(onRestart = { restartServer() })
                 }
 
-                // Hero server power card: the single most important control,
-                // full-width with a large power button and the copyable
-                // endpoint/hostname/port chips. Replaces the tiny 48dp dock
-                // button as the way to start and stop sharing.
-                HeroServerCard(
-                    uiState = uiState,
-                    isServerRunning = isServerRunning,
-                    isReconnecting = uiState.serverStatus == ServerStatus.RECONNECTING,
-                    onToggleServer = { onToggleServer() },
-                    onCopyEndpoint = { copyToClipboard(it, serverUrlLabel) },
-                    onCopyHostname = { copyToClipboard(it, hostnameCopiedText) },
-                    onCopyPort = { copyToClipboard(it, portCopiedText) },
-                    onEditPort = { showPortEditor = true }
-                )
+                // Server-off hint and the running share card swap places
+                // animated — starting the server grows the share card open
+                // instead of popping content in.
+                AnimatedVisibility(
+                    visible = !isServerRunning,
+                    enter = fadeIn(tween(200)) + expandVertically(
+                        animationSpec = tween(260, easing = FastOutSlowInEasing)
+                    ),
+                    exit = fadeOut(tween(150)) + shrinkVertically(animationSpec = tween(220))
+                ) {
+                    ServerOffHint()
+                }
+
+                AnimatedVisibility(
+                    visible = isServerRunning,
+                    enter = fadeIn(tween(220)) + expandVertically(
+                        animationSpec = tween(320, easing = FastOutSlowInEasing)
+                    ),
+                    exit = fadeOut(tween(160)) + shrinkVertically(animationSpec = tween(220))
+                ) {
+                    CompactShareCard(
+                        uiState = uiState,
+                        isServerRunning = isServerRunning,
+                        displayUrl = uiState.qrTargetUrl?.substringBefore("?")
+                            ?: uiState.networkState.serverUrl
+                            ?: "",
+                        onQrTap = { showQrDialog = true },
+                        onCopyUrl = { copyToClipboard(it, serverUrlLabel) },
+                        onShareUrl = { shareUrl(it) },
+                        onCopyPin = { copyToClipboard(it, pairingPinLabel) },
+                        onRegeneratePin = {
+                            // No toast: the refreshed PIN chip itself is the feedback,
+                            // and the old toast could carry a stale/wrong number.
+                            viewModel.regeneratePin()
+                        },
+                        onSetPrivate = { viewModel.setPrivateStream(it) },
+                        onCopyPort = { copyToClipboard(it, portCopiedText) },
+                        onEditPort = { showPortEditor = true }
+                    )
+                }
 
                 // Quick action: watch another device (guest mode entry)
-                WatchDeviceCard(
-                    onOpen = {
-                        context.startActivity(Intent(context, GuestActivity::class.java))
-                    }
-                )
-
-                // Synced Continue chip from the last guest playback
-                uiState.lastWatched?.let { last ->
-                    ContinueWatchingChip(
-                        entry = last,
-                        onResume = {
-                            val intent = Intent(context, GuestActivity::class.java).apply {
-                                putExtra(GuestActivity.EXTRA_CONNECT_HOST, last.host)
-                                putExtra(GuestActivity.EXTRA_RESUME_PATH, last.path)
-                                putExtra(GuestActivity.EXTRA_RESUME_POSITION_MS, last.positionMillis)
-                            }
-                            context.startActivity(intent)
+                FadeIn(delayMillis = 60) {
+                    WatchDeviceCard(
+                        onOpen = {
+                            context.startActivity(Intent(context, GuestActivity::class.java))
                         }
                     )
                 }
 
-                // Compact share card: QR, endpoint, actions, visibility, metadata
-                CompactShareCard(
-                    uiState = uiState,
-                    isServerRunning = isServerRunning,
-                    displayUrl = uiState.qrTargetUrl?.substringBefore("?")
-                        ?: uiState.networkState.serverUrl
-                        ?: "",
-                    onQrTap = { showQrDialog = true },
-                    onCopyUrl = { copyToClipboard(it, serverUrlLabel) },
-                    onShareUrl = { shareUrl(it) },
-                    onCopyPin = { copyToClipboard(it, pairingPinLabel) },
-                    onRegeneratePin = {
-                        // No toast: the refreshed PIN chip itself is the feedback,
-                        // and the old toast could carry a stale/wrong number.
-                        viewModel.regeneratePin()
-                    },
-                    onSetPrivate = { viewModel.setPrivateStream(it) },
-                    onCopyHostname = { copyToClipboard(it, hostnameCopiedText) },
-                    onCopyPort = { copyToClipboard(it, portCopiedText) },
-                    onEditPort = { showPortEditor = true }
-                )
+                // Synced Continue chip from the last guest playback
+                FadeIn(delayMillis = 110, visible = uiState.lastWatched != null) {
+                    uiState.lastWatched?.let { last ->
+                        ContinueWatchingChip(
+                            entry = last,
+                            onResume = {
+                                val intent = Intent(context, GuestActivity::class.java).apply {
+                                    putExtra(GuestActivity.EXTRA_CONNECT_HOST, last.host)
+                                    putExtra(GuestActivity.EXTRA_RESUME_PATH, last.path)
+                                    putExtra(GuestActivity.EXTRA_RESUME_POSITION_MS, last.positionMillis)
+                                }
+                                context.startActivity(intent)
+                            }
+                        )
+                    }
+                }
 
                 // Scoped shared folders chips + manage
-                SharedFoldersSection(
-                    uiState = uiState,
-                    onManage = { showFoldersSheet = true }
-                )
+                FadeIn(delayMillis = 160) {
+                    SharedFoldersSection(
+                        uiState = uiState,
+                        onManage = { showFoldersSheet = true }
+                    )
+                }
 
                 // Connected devices with per-device folder access
-                ConnectedDevicesSection(
-                    uiState = uiState,
-                    onOpenDeviceFolders = { folderAccessDevice = it },
-                    onToggleSendPermission = { viewModel.toggleDeviceSendPermission(it) },
-                    onRevokeSession = { viewModel.revokeClientSession(it) }
-                )
+                FadeIn(delayMillis = 210) {
+                    ConnectedDevicesSection(
+                        uiState = uiState,
+                        onOpenDeviceFolders = { folderAccessDevice = it },
+                        onToggleSendPermission = { viewModel.toggleDeviceSendPermission(it) },
+                        onRevokeSession = { viewModel.revokeClientSession(it) }
+                    )
+                }
 
                 // Recent activity feed with a Clear action (hidden when empty)
-                RecentActivitySection(
-                    activityLog = uiState.activityLog,
-                    onClear = { viewModel.clearActivityLog() }
-                )
+                FadeIn(delayMillis = 260) {
+                    RecentActivitySection(
+                        activityLog = uiState.activityLog,
+                        onClear = { viewModel.clearActivityLog() }
+                    )
+                }
             }
         }
 
-        // Floating glass utility dock: interface pill (opens network/server
-        // status) + settings. The server power control moved to the hero card
-        // at the top — start/stop is the important action and gets the big
-        // surface, this dock stays for the smaller utilities.
+        // Floating dock: connection pill, the server power button in the
+        // middle, settings on the right. Start/stop lives where a thumb rests.
         FloatingDock(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -675,6 +670,7 @@ fun HomeScreen(
             mode = uiState.networkState.connectionMode,
             isServerRunning = isServerRunning,
             isReconnecting = uiState.serverStatus == ServerStatus.RECONNECTING,
+            onToggleServer = { onToggleServer() },
             onOpenInspector = { showInspectorSheet = true },
             onOpenSettings = onOpenSettings
         )
@@ -683,7 +679,7 @@ fun HomeScreen(
     // Port editor dialog (default stays 8080)
     if (showPortEditor) {
         PortEditDialog(
-            currentPort = uiState.networkState.selectedPort,
+            currentPort = uiState.activeServerPort ?: uiState.configuredServerPort,
             onConfirm = { port ->
                 viewModel.setServerPort(port)
                 showPortEditor = false
@@ -826,7 +822,7 @@ private fun ContinueWatchingChip(
     }
 }
 
-/** Compact share card replacing the oversized QR block of the old hub. */
+/** Compact share card: QR, endpoint, actions, visibility, port + PIN. */
 @Composable
 private fun CompactShareCard(
     uiState: HomeUiState,
@@ -838,12 +834,19 @@ private fun CompactShareCard(
     onCopyPin: (String) -> Unit,
     onRegeneratePin: () -> Unit,
     onSetPrivate: (Boolean) -> Unit,
-    onCopyHostname: (String) -> Unit,
     onCopyPort: (String) -> Unit,
     onEditPort: () -> Unit
 ) {
     val endpoint = displayUrl.substringAfter("://").ifBlank { displayUrl }
     val isReconnecting = uiState.serverStatus == ServerStatus.RECONNECTING
+
+    // The live/offline dim used to snap between 0.7 and 1.0 in a single
+    // frame; easing it reads as the card waking up with the server.
+    val cardAlpha by animateFloatAsState(
+        targetValue = if (isServerRunning) 1f else 0.7f,
+        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+        label = "shareCardAlpha"
+    )
 
     Surface(
         shape = RoundedCornerShape(22.dp),
@@ -851,7 +854,7 @@ private fun CompactShareCard(
         border = BorderStroke(0.5.dp, AppColors.Hairline),
         modifier = Modifier
             .fillMaxWidth()
-            .alpha(if (isServerRunning) 1f else 0.7f)
+            .alpha(cardAlpha)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -865,29 +868,95 @@ private fun CompactShareCard(
                 // light in BOTH themes so the dark QR modules keep their
                 // contrast for the guest's camera — that is why it ignores
                 // the dark palette.
+                val qrLive = uiState.qrCodeImage != null
+                val liveGlow by animateFloatAsState(
+                    targetValue = if (qrLive) 1f else 0f,
+                    animationSpec = tween(durationMillis = 460, easing = FastOutSlowInEasing),
+                    label = "qrLiveGlow"
+                )
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = QrTileColor,
                     onClick = onQrTap,
-                    enabled = uiState.qrCodeImage != null,
+                    enabled = qrLive,
                     modifier = Modifier.size(116.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        if (uiState.qrCodeImage != null) {
-                            Image(
-                                bitmap = uiState.qrCodeImage!!,
-                                contentDescription = stringResource(id = R.string.server_url_label),
+                        // Null-safe on purpose: stopping the server clears
+                        // qrCodeImage while this tile is STILL composing its
+                        // exit frames — a bare !! here crashed the app on
+                        // every stop. AnimatedContent captures the bitmap
+                        // value itself, so its exit frames stay safe too.
+                        val qrImage = uiState.qrCodeImage
+                        // Soft blue halo that blooms behind the QR the moment
+                        // the server comes alive, and recedes when it stops.
+                        if (liveGlow > 0.01f) {
+                            Box(
                                 modifier = Modifier
-                                    .padding(10.dp)
-                                    .fillMaxSize()
+                                    .size(112.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(
+                                        Brush.radialGradient(
+                                            colors = listOf(
+                                                AppColors.IosBlue.copy(alpha = 0.30f * liveGlow),
+                                                Color.Transparent
+                                            ),
+                                            radius = 220f
+                                        )
+                                    )
                             )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Filled.Wifi,
-                                contentDescription = null,
-                                modifier = Modifier.size(28.dp),
-                                tint = AppColors.TextPrimary
-                            )
+                        }
+                        // The QR materializes with a springy scale+fade and
+                        // dissolves back to the idle Wi-Fi glyph on stop —
+                        // replacing the abrupt content swap.
+                        AnimatedContent(
+                            targetState = qrImage,
+                            transitionSpec = {
+                                if (targetState != null) {
+                                    (
+                                        fadeIn(tween(durationMillis = 240, delayMillis = 50)) +
+                                            scaleIn(
+                                                initialScale = 0.72f,
+                                                animationSpec = spring(
+                                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                    stiffness = Spring.StiffnessMediumLow
+                                                )
+                                            )
+                                        ).togetherWith(fadeOut(tween(durationMillis = 120)))
+                                } else {
+                                    (
+                                        fadeIn(tween(durationMillis = 60, delayMillis = 90)) +
+                                            scaleIn(
+                                                initialScale = 0.9f,
+                                                animationSpec = tween(durationMillis = 170, easing = FastOutSlowInEasing)
+                                            )
+                                        ).togetherWith(
+                                            fadeOut(tween(durationMillis = 170)) +
+                                                scaleOut(
+                                                    targetScale = 0.84f,
+                                                    animationSpec = tween(durationMillis = 170, easing = FastOutSlowInEasing)
+                                                )
+                                        )
+                                }
+                            },
+                            label = "qrTileSwap"
+                        ) { qr ->
+                            if (qr != null) {
+                                Image(
+                                    bitmap = qr,
+                                    contentDescription = stringResource(id = R.string.server_url_label),
+                                    modifier = Modifier
+                                        .padding(10.dp)
+                                        .fillMaxSize()
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.Wifi,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(28.dp),
+                                    tint = AppColors.TextPrimary
+                                )
+                            }
                         }
                         Surface(
                             shape = RoundedCornerShape(6.dp),
@@ -930,34 +999,6 @@ private fun CompactShareCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.basicMarquee()
                         )
-                        // Device hostname: tap to copy (per-device sharing hint)
-                        if (uiState.deviceHostname.isNotBlank()) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier.clickable {
-                                    onCopyHostname(uiState.deviceHostname)
-                                }
-                            ) {
-                                Text(
-                                    text = stringResource(id = R.string.hostname_label),
-                                    fontSize = 11.5.sp,
-                                    color = AppColors.TextTertiary
-                                )
-                                Text(
-                                    text = uiState.deviceHostname,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = AppColors.AccentPurple
-                                )
-                                Icon(
-                                    imageVector = Icons.Filled.ContentCopy,
-                                    contentDescription = stringResource(id = R.string.hostname_copied),
-                                    modifier = Modifier.size(10.dp),
-                                    tint = AppColors.TextTertiary
-                                )
-                            }
-                        }
                     }
 
                     Row(
@@ -1062,7 +1103,7 @@ private fun CompactShareCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.clickable {
                         onCopyPort(
-                            (uiState.activeServerPort ?: uiState.networkState.selectedPort).toString()
+                            (uiState.activeServerPort ?: uiState.configuredServerPort).toString()
                         )
                     }
                 ) {
@@ -1073,7 +1114,7 @@ private fun CompactShareCard(
                     )
                     Text(
                         text = (uiState.activeServerPort?.toString()
-                            ?: uiState.networkState.selectedPort.toString()).toAsciiDigits(),
+                            ?: uiState.configuredServerPort.toString()).toAsciiDigits(),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         fontFamily = FontFamily.Monospace,
@@ -1596,267 +1637,202 @@ private fun DeviceRow(
     }
 }
 
-/** Floating frosted dock: server power, transport pill and settings. */
+/** Floating dock: connection pill, server power in the middle, settings. */
 @Composable
 private fun FloatingDock(
     modifier: Modifier = Modifier,
     mode: ConnectionMode,
     isServerRunning: Boolean,
     isReconnecting: Boolean,
+    onToggleServer: () -> Unit,
     onOpenInspector: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
-    Row(
+    // The whole dock lives on ONE shared background — a single pill container
+    // holding all three controls, the same segmented treatment as the web
+    // guest UI's sort control (one surface, inner pills, circular end button).
+    // Status sits left, the Start/Stop action is a filled text pill (no power
+    // glyph — it read like a VPN app), settings is the quiet circular segment.
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = AppColors.Surface2,
+        border = BorderStroke(0.5.dp, AppColors.HairlineStrong),
+        shadowElevation = 16.dp,
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 16.dp)
+            .height(60.dp)
     ) {
-        Surface(
-            shape = RoundedCornerShape(50),
-            color = Surface2.copy(alpha = 0.88f),
-            border = BorderStroke(0.5.dp, AppColors.HairlineStrong),
-            shadowElevation = 16.dp,
-            onClick = onOpenInspector,
-            modifier = Modifier
-                .weight(1f)
-                .height(46.dp)
+        Row(
+            modifier = Modifier.padding(horizontal = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            // Connection status segment — tap opens the inspector sheet.
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = Color.Transparent,
+                onClick = onOpenInspector,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(50.dp)
             ) {
-                PulsingStatusDot(
-                    color = when {
-                        isReconnecting -> AppColors.IosAmber
-                        isServerRunning -> AppColors.IosGreen
-                        mode == ConnectionMode.DISCONNECTED -> AppColors.TextTertiary
-                        else -> AppColors.TextTertiary
-                    },
-                    pulse = isServerRunning
-                )
-                Text(
-                    text = when (mode) {
-                        ConnectionMode.HOTSPOT_DIRECT -> stringResource(id = R.string.hotspot_turbo_short)
-                        ConnectionMode.USB_TETHERING -> stringResource(id = R.string.usb_tethering_short)
-                        ConnectionMode.WIFI_ROUTER -> stringResource(id = R.string.wifi_router_short)
-                        ConnectionMode.DISCONNECTED -> stringResource(id = R.string.offline_short)
-                    },
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = AppColors.TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Icon(
-                    imageVector = Icons.Filled.KeyboardArrowUp,
-                    contentDescription = null,
-                    modifier = Modifier.size(15.dp),
-                    tint = AppColors.TextSecondary
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    PulsingStatusDot(
+                        color = when {
+                            isReconnecting -> AppColors.IosAmber
+                            isServerRunning -> AppColors.IosGreen
+                            else -> AppColors.TextTertiary
+                        },
+                        pulse = isServerRunning
+                    )
+                    Text(
+                        text = when (mode) {
+                            ConnectionMode.HOTSPOT_DIRECT -> stringResource(id = R.string.hotspot_turbo_short)
+                            ConnectionMode.USB_TETHERING -> stringResource(id = R.string.usb_tethering_short)
+                            ConnectionMode.WIFI_ROUTER -> stringResource(id = R.string.wifi_router_short)
+                            ConnectionMode.DISCONNECTED -> stringResource(id = R.string.offline_short)
+                        },
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AppColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowUp,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp),
+                        tint = AppColors.TextSecondary
+                    )
+                }
             }
-        }
 
-        Surface(
-            shape = CircleShape,
-            color = Surface2.copy(alpha = 0.88f),
-            border = BorderStroke(0.5.dp, AppColors.HairlineStrong),
-            shadowElevation = 16.dp,
-            onClick = onOpenSettings,
-            modifier = Modifier.size(46.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Filled.Settings,
-                    contentDescription = stringResource(id = R.string.settings_title),
-                    modifier = Modifier.size(18.dp),
-                    tint = AppColors.TextPrimary
-                )
+            // Start/Stop pill — the primary dock action. Presses bounce: the
+            // pill scales down on touch and springs back on release, so
+            // flipping the server FEELS like a real control.
+            val startInteraction = remember { MutableInteractionSource() }
+            val startPressed by startInteraction.collectIsPressedAsState()
+            val startScale by animateFloatAsState(
+                targetValue = if (startPressed) 0.94f else 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                ),
+                label = "startPillScale"
+            )
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = if (isServerRunning) AppColors.Surface3 else AppColors.IosBlue,
+                onClick = onToggleServer,
+                interactionSource = startInteraction,
+                modifier = Modifier
+                    .height(50.dp)
+                    .graphicsLayer { scaleX = startScale; scaleY = startScale }
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 26.dp)
+                ) {
+                    Text(
+                        text = stringResource(
+                            id = if (isServerRunning) R.string.dock_stop else R.string.dock_start
+                        ),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isServerRunning) AppColors.TextPrimary else Color.White
+                    )
+                }
+            }
+
+            // Settings — quiet circular segment on the same background.
+            Surface(
+                shape = CircleShape,
+                color = Color.Transparent,
+                onClick = onOpenSettings,
+                modifier = Modifier.size(50.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.Settings,
+                        contentDescription = stringResource(id = R.string.settings_title),
+                        modifier = Modifier.size(20.dp),
+                        tint = AppColors.TextPrimary
+                    )
+                }
             }
         }
     }
 }
 
 /**
- * The hero control of the home screen: a large power button with the live
- * server state, plus the endpoint/hostname/port chips — each tap copies it.
- * Start/stop used to be a 48dp dock button at the bottom left while the less
- * important network status got the big card; this is the swap the other way.
+ * One-line hint while the server is off. The dock's Start pill — not a
+ * whole hero card — is what starts the server.
  */
 @Composable
-private fun HeroServerCard(
-    uiState: HomeUiState,
-    isServerRunning: Boolean,
-    isReconnecting: Boolean,
-    onToggleServer: () -> Unit,
-    onCopyEndpoint: (String) -> Unit,
-    onCopyHostname: (String) -> Unit,
-    onCopyPort: (String) -> Unit,
-    onEditPort: () -> Unit
-) {
-    val palette = LocalAppPalette.current
-    val endpoint = uiState.networkState.selectedIpAddress
-        ?.let { "$it:${uiState.activeServerPort ?: uiState.networkState.selectedPort}" }
-        .orEmpty()
-    val port = uiState.activeServerPort ?: uiState.networkState.selectedPort
-
+private fun ServerOffHint() {
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(18.dp),
         color = AppColors.Surface1,
-        border = BorderStroke(0.5.dp, AppColors.Hairline)
+        border = BorderStroke(0.5.dp, AppColors.Hairline),
+        modifier = Modifier.fillMaxWidth()
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 15.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = stringResource(
-                        id = when {
-                            isReconnecting -> R.string.hero_reconnecting_title
-                            isServerRunning -> R.string.hero_running_title
-                            else -> R.string.hero_off_title
-                        }
-                    ),
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = AppColors.TextPrimary
-                )
-                Text(
-                    text = stringResource(
-                        id = if (isServerRunning || isReconnecting) R.string.hero_running_desc
-                        else R.string.hero_off_desc
-                    ),
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = AppColors.TextSecondary
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(top = 6.dp)
-                ) {
-                    if (endpoint.isNotBlank() && isServerRunning) {
-                        HeroCopyChip(
-                            label = endpoint,
-                            tint = palette.tintBlue,
-                            contentColor = AppColors.IosBlue,
-                            onClick = { onCopyEndpoint(endpoint) }
-                        )
-                    }
-                    if (uiState.deviceHostname.isNotBlank()) {
-                        HeroCopyChip(
-                            label = uiState.deviceHostname,
-                            tint = palette.tintPurple,
-                            contentColor = AppColors.AccentPurple,
-                            onClick = { onCopyHostname(uiState.deviceHostname) }
-                        )
-                    }
-                    HeroCopyChip(
-                        label = ":${port.toString().toAsciiDigits()}",
-                        tint = palette.tintTeal,
-                        contentColor = AppColors.AccentTeal,
-                        onClick = { onCopyPort(port.toString()) },
-                        trailing = {
-                            Icon(
-                                imageVector = Icons.Filled.Edit,
-                                contentDescription = stringResource(id = R.string.port_edit_title),
-                                modifier = Modifier.size(11.dp),
-                                tint = AppColors.AccentTeal
-                            )
-                        },
-                        onTrailingClick = onEditPort
-                    )
-                }
-            }
-
-            // The big power button — gradient fill so the most important
-            // control reads as such in both themes.
-            val buttonBrush = when {
-                isReconnecting -> Brush.linearGradient(listOf(AppColors.IosAmber, AppColors.IosAmber.copy(alpha = 0.75f)))
-                isServerRunning -> Brush.linearGradient(palette.powerOnGradient)
-                else -> Brush.linearGradient(palette.powerOffGradient)
-            }
-            Surface(
-                shape = CircleShape,
-                color = Color.Transparent,
-                onClick = onToggleServer,
-                modifier = Modifier.size(78.dp)
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(CircleShape)
-                        .background(buttonBrush)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.PowerSettingsNew,
-                        contentDescription = stringResource(
-                            id = if (isServerRunning) R.string.stop_server else R.string.start_server
-                        ),
-                        modifier = Modifier.size(32.dp),
-                        tint = Color.White
-                    )
-                }
-            }
-        }
-    }
-}
-
-/** Small tinted "tap · copy" chip used by the hero card. */
-@Composable
-private fun HeroCopyChip(
-    label: String,
-    tint: Color,
-    contentColor: Color,
-    onClick: () -> Unit,
-    trailing: (@Composable () -> Unit)? = null,
-    onTrailingClick: (() -> Unit)? = null
-) {
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = tint,
-        onClick = onClick
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Text(
-                text = label,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace,
-                color = contentColor
+            Icon(
+                imageVector = Icons.Filled.Wifi,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = AppColors.TextTertiary
             )
             Text(
-                text = stringResource(id = R.string.tap_to_copy),
-                fontSize = 10.sp,
+                text = stringResource(id = R.string.server_off_hint),
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
-                color = contentColor.copy(alpha = 0.65f)
+                color = AppColors.TextSecondary,
+                modifier = Modifier.weight(1f)
             )
-            if (trailing != null && onTrailingClick != null) {
-                Surface(
-                    shape = CircleShape,
-                    color = Color.Transparent,
-                    onClick = onTrailingClick
-                ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(16.dp)) {
-                        trailing()
-                    }
-                }
-            }
         }
     }
 }
 
-/** Inline port editor shown from the hero card; default stays 8080. */
+/**
+ * Gentle staggered entrance for the home sections: each card fades in and
+ * drifts up a few pixels a beat after the previous one — quiet motion, no
+ * bouncing, the way system apps greet their content.
+ */
+@Composable
+private fun FadeIn(
+    delayMillis: Int = 0,
+    visible: Boolean = true,
+    content: @Composable () -> Unit
+) {
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(delayMillis.toLong())
+        shown = true
+    }
+    AnimatedVisibility(
+        visible = shown && visible,
+        enter = fadeIn(tween(280)) + slideInVertically(
+            animationSpec = tween(280, easing = FastOutSlowInEasing),
+            initialOffsetY = { it / 8 }
+        ),
+        exit = fadeOut(tween(120))
+    ) {
+        content()
+    }
+}
+
+/** Inline port editor; the change applies live to a running server. */
 @Composable
 private fun PortEditDialog(
     currentPort: Int,
@@ -1914,6 +1890,7 @@ private fun ScopedFoldersSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = AppColors.Surface1,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
@@ -2043,6 +2020,7 @@ private fun DeviceFolderAccessSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = AppColors.Surface1,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
@@ -2359,71 +2337,99 @@ private fun QrEnlargeSheet(
     uiState: HomeUiState,
     onDismiss: () -> Unit
 ) {
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = AppColors.Surface1,
-            border = BorderStroke(0.5.dp, AppColors.HairlineStrong)
+    // The platform Dialog default (an abrupt fade) read as cheap. The sheet
+    // now springs up from the share tile with a slight overshoot and plays
+    // the mirror shrink+fade on the way out — including for outside taps and
+    // the back gesture, which route through the same dismiss pipeline.
+    val appearState = remember { MutableTransitionState(false).apply { targetState = true } }
+    val scope = rememberCoroutineScope()
+
+    fun dismissAnimated() {
+        if (!appearState.targetState) return
+        appearState.targetState = false
+        scope.launch { delay(190); onDismiss() }
+    }
+
+    Dialog(onDismissRequest = { dismissAnimated() }) {
+        AnimatedVisibility(
+            visibleState = appearState,
+            enter = scaleIn(
+                initialScale = 0.82f,
+                animationSpec = spring(
+                    dampingRatio = 0.72f,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            ) + fadeIn(tween(durationMillis = 200)),
+            exit = scaleOut(
+                targetScale = 0.86f,
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+            ) + fadeOut(tween(durationMillis = 180))
         ) {
-            Column(
-                modifier = Modifier.padding(20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = AppColors.Surface1,
+                border = BorderStroke(0.5.dp, AppColors.HairlineStrong)
             ) {
-                Text(
-                    text = stringResource(id = R.string.qr_sheet_title),
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = AppColors.TextPrimary
-                )
-
-                uiState.qrCodeImage?.let { qr ->
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = Color.White
-                    ) {
-                        Image(
-                            bitmap = qr,
-                            contentDescription = stringResource(id = R.string.server_url_label),
-                            modifier = Modifier
-                                .padding(12.dp)
-                                .size(240.dp)
-                        )
-                    }
-                }
-
-                Text(
-                    text = (uiState.qrTargetUrl?.substringBefore("?") ?: "").toAsciiDigits(),
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFamily = FontFamily.Monospace,
-                    color = AppColors.AccentText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                if (uiState.isPinRequired && uiState.pinCode.isNotEmpty()) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     Text(
-                        text = stringResource(id = R.string.pin_prefix, uiState.pinCode.toAsciiDigits()),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        text = stringResource(id = R.string.qr_sheet_title),
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
                         color = AppColors.TextPrimary
                     )
-                }
 
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = AppColors.Surface2,
-                    onClick = onDismiss,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Box(modifier = Modifier.padding(vertical = 11.dp), contentAlignment = Alignment.Center) {
+                    uiState.qrCodeImage?.let { qr ->
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color.White
+                        ) {
+                            Image(
+                                bitmap = qr,
+                                contentDescription = stringResource(id = R.string.server_url_label),
+                                modifier = Modifier
+                                    .padding(12.dp)
+                                    .size(240.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = (uiState.qrTargetUrl?.substringBefore("?") ?: "").toAsciiDigits(),
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = AppColors.AccentText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    if (uiState.isPinRequired && uiState.pinCode.isNotEmpty()) {
                         Text(
-                            text = stringResource(id = R.string.close),
-                            fontSize = 13.5.sp,
+                            text = stringResource(id = R.string.pin_prefix, uiState.pinCode.toAsciiDigits()),
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = AppColors.TextPrimary
                         )
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = AppColors.Surface2,
+                        onClick = { dismissAnimated() },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Box(modifier = Modifier.padding(vertical = 11.dp), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = stringResource(id = R.string.close),
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AppColors.TextPrimary
+                            )
+                        }
                     }
                 }
             }
@@ -2609,13 +2615,14 @@ private fun InspectorSheet(
 ) {
     val mode = uiState.networkState.connectionMode
     val interfaceName = uiState.networkState.interfaceName ?: "N/A"
-    val port = uiState.activeServerPort ?: uiState.networkState.selectedPort
+    val port = uiState.activeServerPort ?: uiState.configuredServerPort
     val ip = uiState.networkState.selectedIpAddress
     val offlineText = stringResource(id = R.string.offline)
     val endpoint = if (ip != null) "http://$ip:$port" else offlineText
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = AppColors.Surface1,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
