@@ -40,6 +40,15 @@ class HostUrlChangeTest {
         override suspend fun setTrustedApprovalIps(ips: Set<String>) {
         }
 
+        override fun getBlockedClientIps(): kotlinx.coroutines.flow.Flow<Set<String>> =
+            kotlinx.coroutines.flow.MutableStateFlow(emptySet())
+
+        override suspend fun blockClientIp(ip: String) {
+        }
+
+        override suspend fun unblockClientIp(ip: String) {
+        }
+
         override fun getAutoOffIdleMinutes(): kotlinx.coroutines.flow.Flow<Int> =
             kotlinx.coroutines.flow.MutableStateFlow(0)
 
