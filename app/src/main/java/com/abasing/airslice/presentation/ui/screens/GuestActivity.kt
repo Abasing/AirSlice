@@ -1760,19 +1760,32 @@ private fun PinPad(
         listOf("7", "8", "9"),
         listOf("", "0", "del")
     )
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // Keys stretch with a weight so the pad fills the sheet edge-to-edge
+    // symmetrically on every screen width. The old wrap-content rows left
+    // the whole keypad hugging the left edge on wide screens (Galaxy S22
+    // Ultra) because the full-width Connect button stretched the column
+    // while the key rows stayed narrow — the pad read as "broken".
+    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
         rows.forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
                 row.forEach { key ->
                     when (key) {
-                        "" -> Spacer(modifier = Modifier.size(72.dp, 54.dp))
+                        "" -> Spacer(modifier = Modifier.weight(1f).height(52.dp))
                         "del" -> Surface(
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(15.dp),
                             color = AppColors.Surface2,
                             onClick = onBackspace,
-                            modifier = Modifier.size(72.dp, 54.dp)
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(52.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.fillMaxSize()
+                            ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.Backspace,
                                     contentDescription = stringResource(id = R.string.delete),
@@ -1782,12 +1795,17 @@ private fun PinPad(
                             }
                         }
                         else -> Surface(
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(15.dp),
                             color = AppColors.Surface2,
                             onClick = { onDigit(key) },
-                            modifier = Modifier.size(72.dp, 54.dp)
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(52.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.fillMaxSize()
+                            ) {
                                 Text(
                                     text = key.toAsciiDigits(),
                                     fontSize = 20.sp,

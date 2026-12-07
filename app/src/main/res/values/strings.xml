@@ -141,6 +141,9 @@
     <string name="port_tile">Port</string>
     <string name="live_status_format">Live • %1$s</string>
     <string name="pin_tile">PIN</string>
+    <string name="pin_state_off">Off</string>
+    <string name="pin_toggle_on_desc">Turn off the pairing PIN</string>
+    <string name="pin_toggle_off_desc">Turn on the pairing PIN</string>
 
     <!-- Guest Mode: browse and stream from another device on the network -->
     <string name="guest_mode_title">Watch another device</string>

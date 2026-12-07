@@ -159,6 +159,16 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Home PIN toggle: flip between PIN-gated and pinless pairing straight
+     * from the share card — the same setting the Security page exposes.
+     */
+    fun setPinRequired(required: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setRequirePinAuth(required)
+        }
+    }
+
     private val tickerFlow = flow {
         while (true) {
             emit(System.currentTimeMillis())

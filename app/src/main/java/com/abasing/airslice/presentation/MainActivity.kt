@@ -7,10 +7,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -26,6 +28,8 @@ import com.abasing.airslice.presentation.navigation.AppNavigation
 import com.abasing.airslice.presentation.state.HomeViewModel
 import com.abasing.airslice.presentation.state.SettingsViewModel
 import com.abasing.airslice.presentation.ui.theme.AirSliceTheme
+import com.abasing.airslice.presentation.ui.theme.AppColors
+import com.abasing.airslice.presentation.ui.theme.airSliceThemeState
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
@@ -69,17 +73,30 @@ class MainActivity : AppCompatActivity() {
                 AppTheme.SYSTEM -> isSystemInDarkTheme()
             }
 
+            // The theme GLIDES instead of snapping: one animated fraction
+            // drives both the palette and the Material scheme through a
+            // per-channel lerp. A pick that does not change the effective
+            // mode (Light → System while the system is light, and the mirror
+            // case for dark) keeps the animation target where it already is,
+            // so the app no longer "refreshes" for nothing.
+            val themeFraction by animateFloatAsState(
+                targetValue = if (isDarkTheme) 1f else 0f,
+                animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+                label = "themeShift"
+            )
+            val themeState = airSliceThemeState(themeFraction)
+
             // Status bar icons follow the app theme, not the system theme —
             // otherwise picking Light leaves dark icons on a light canvas.
             val windowInsetsController = WindowCompat.getInsetsController(window, window.decorView)
             windowInsetsController.isAppearanceLightStatusBars = !isDarkTheme
             windowInsetsController.isAppearanceLightNavigationBars = !isDarkTheme
 
-            AirSliceTheme(darkTheme = isDarkTheme) {
+            AirSliceTheme(darkTheme = isDarkTheme, themeState = themeState) {
                 Surface(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.background)
+                        .background(AppColors.canvas)
                 ) {
                     AppNavigation()
                 }

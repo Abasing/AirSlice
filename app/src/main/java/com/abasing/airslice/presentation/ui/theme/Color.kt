@@ -3,6 +3,7 @@ package com.abasing.airslice.presentation.ui.theme
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 
 // AirSlice 2026 OLED palette — true #000000 canvas so OLED pixels stay off,
 // deep #0A0B0E / #12141A / #1A1D24 layered surfaces with crisp 1px hairlines.
@@ -94,6 +95,10 @@ val DarkAppPalette = AppPalette(
     iosRed = IosRed,
     accentPurple = Color(0xFFA78BFA),
     accentTeal = Color(0xFF2DD4BF),
+    // The dock's power gradients are brand constants, NOT theme variants —
+    // the Start tile must look identical in light and dark mode.
+    powerOnGradient = listOf(Color(0xFF34C759), Color(0xFF16A34A)),
+    powerOffGradient = listOf(Color(0xFF3B82F6), Color(0xFF2563EB)),
 )
 
 // High-contrast, colorful light palette: #F2F4F8 canvas, white inset cards,
@@ -129,3 +134,42 @@ val LightAppPalette = AppPalette(
 )
 
 val LocalAppPalette = staticCompositionLocalOf { DarkAppPalette }
+
+/**
+ * Per-channel interpolation between the light and dark palettes, driven by the
+ * theme-shift fraction t (0 = full light, 1 = full dark). This is what makes
+ * theme changes glide instead of snapping — every AppColors-painted surface
+ * dissolves through the in-between tones.
+ */
+fun lerpAppPalette(from: AppPalette, to: AppPalette, t: Float): AppPalette {
+    fun mix(a: Color, b: Color) = lerp(a, b, t)
+    fun mixList(a: List<Color>, b: List<Color>) = a.zip(b) { x, y -> lerp(x, y, t) }
+    return AppPalette(
+        canvas = mix(from.canvas, to.canvas),
+        deepInk = mix(from.deepInk, to.deepInk),
+        surface1 = mix(from.surface1, to.surface1),
+        surface2 = mix(from.surface2, to.surface2),
+        surface3 = mix(from.surface3, to.surface3),
+        hairline = mix(from.hairline, to.hairline),
+        hairlineStrong = mix(from.hairlineStrong, to.hairlineStrong),
+        textPrimary = mix(from.textPrimary, to.textPrimary),
+        textSecondary = mix(from.textSecondary, to.textSecondary),
+        textTertiary = mix(from.textTertiary, to.textTertiary),
+        iosBlue = mix(from.iosBlue, to.iosBlue),
+        iosBlueDeep = mix(from.iosBlueDeep, to.iosBlueDeep),
+        accentText = mix(from.accentText, to.accentText),
+        iosGreen = mix(from.iosGreen, to.iosGreen),
+        iosAmber = mix(from.iosAmber, to.iosAmber),
+        iosRed = mix(from.iosRed, to.iosRed),
+        accentPurple = mix(from.accentPurple, to.accentPurple),
+        accentTeal = mix(from.accentTeal, to.accentTeal),
+        tintBlue = mix(from.tintBlue, to.tintBlue),
+        tintGreen = mix(from.tintGreen, to.tintGreen),
+        tintAmber = mix(from.tintAmber, to.tintAmber),
+        tintRed = mix(from.tintRed, to.tintRed),
+        tintPurple = mix(from.tintPurple, to.tintPurple),
+        tintTeal = mix(from.tintTeal, to.tintTeal),
+        powerOnGradient = mixList(from.powerOnGradient, to.powerOnGradient),
+        powerOffGradient = mixList(from.powerOffGradient, to.powerOffGradient),
+    )
+}

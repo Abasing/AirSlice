@@ -8,6 +8,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,11 +59,13 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
@@ -621,28 +624,11 @@ fun SettingsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
-                            AppTheme.entries.forEach { theme ->
-                                val selected = uiState.appTheme == theme
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (selected) MaterialTheme.colorScheme.primary
-                                    else AppColors.Surface2,
-                                    onClick = { viewModel.setAppTheme(theme) },
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text(
-                                        text = stringResource(id = theme.titleRes),
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        textAlign = TextAlign.Center,
-                                        color = if (selected) MaterialTheme.colorScheme.onPrimary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 10.dp)
-                                    )
-                                }
-                            }
+                            SlidingChipRow(
+                                labels = AppTheme.entries.map { stringResource(id = it.titleRes) },
+                                selectedIndex = AppTheme.entries.indexOfFirst { it == uiState.appTheme },
+                                onSelectIndex = { index -> viewModel.setAppTheme(AppTheme.entries[index]) }
+                            )
                         }
                     }
 
@@ -696,28 +682,12 @@ fun SettingsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
-                            listOf(0, 5, 10, 30, 60).forEach { minutes ->
-                                val selected = uiState.autoOffIdleMinutes == minutes
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (selected) MaterialTheme.colorScheme.primary
-                                    else AppColors.Surface2,
-                                    onClick = { viewModel.setAutoOffIdleMinutes(minutes) },
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text(
-                                        text = formatAutoOffMinutes(minutes),
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        textAlign = TextAlign.Center,
-                                        color = if (selected) MaterialTheme.colorScheme.onPrimary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 10.dp)
-                                    )
-                                }
-                            }
+                            SlidingChipRow(
+                                labels = listOf(0, 5, 10, 30, 60).map { formatAutoOffMinutes(it) },
+                                selectedIndex = listOf(0, 5, 10, 30, 60).indexOf(uiState.autoOffIdleMinutes)
+                                    .let { if (it < 0) 0 else it },
+                                onSelectIndex = { index -> viewModel.setAutoOffIdleMinutes(listOf(0, 5, 10, 30, 60)[index]) }
+                            )
                         }
                     }
                 }
@@ -1007,6 +977,66 @@ private fun formatAutoOffMinutes(minutes: Int): String {
         stringResource(id = R.string.auto_off_disabled)
     } else {
         stringResource(id = R.string.auto_off_minutes_format, minutes.toString())
+    }
+}
+
+/**
+ * Chip selector with sliding built in: the chips keep their inline look, but
+ * a horizontal drag sweeps the selection across them live (the highlighted
+ * chip follows the finger), so switching values is a slide, not a hunt for
+ * the right tap target. Tapping a chip still selects it directly.
+ */
+@Composable
+private fun SlidingChipRow(
+    labels: List<String>,
+    selectedIndex: Int,
+    onSelectIndex: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val currentIndex by rememberUpdatedState(selectedIndex)
+    val lastIndex = labels.lastIndex
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .pointerInput(labels) {
+                var dragging = false
+                detectHorizontalDragGestures(
+                    onDragStart = { dragging = true },
+                    onDragEnd = { dragging = false },
+                    onDragCancel = { dragging = false }
+                ) { change, _ ->
+                    if (!dragging) return@detectHorizontalDragGestures
+                    change.consume()
+                    val seg = size.width.toFloat() / labels.size
+                    val index = (change.position.x / seg).toInt().coerceIn(0, lastIndex)
+                    if (index != currentIndex) onSelectIndex(index)
+                }
+            },
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        labels.forEachIndexed { index, label ->
+            val selected = index == selectedIndex
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (selected) MaterialTheme.colorScheme.primary
+                else AppColors.Surface2,
+                onClick = { onSelectIndex(index) },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    color = if (selected) MaterialTheme.colorScheme.onPrimary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 10.dp)
+                )
+            }
+        }
     }
 }
 

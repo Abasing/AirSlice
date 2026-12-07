@@ -35,7 +35,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -44,11 +46,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -79,6 +85,8 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -110,6 +118,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -118,6 +128,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -138,6 +149,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.unit.IntOffset
 import androidx.core.content.ContextCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -186,6 +198,10 @@ internal fun formatWatchDuration(millis: Long): String {
  * modules keep maximum contrast for the guest's camera in either theme.
  */
 private val QrTileColor = Color(0xFFF4F4F6)
+
+/** One silhouette for the whole floating dock — status, power and settings. */
+private val DockTileShape = RoundedCornerShape(18.dp)
+private val DockTileHeight = 56.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -607,6 +623,7 @@ fun HomeScreen(
                             viewModel.regeneratePin()
                         },
                         onSetPrivate = { viewModel.setPrivateStream(it) },
+                        onSetPinRequired = { viewModel.setPinRequired(it) },
                         onCopyPort = { copyToClipboard(it, portCopiedText) },
                         onEditPort = { showPortEditor = true }
                     )
@@ -786,17 +803,33 @@ private fun ContinueWatchingChip(
         enableDismissFromStartToEnd = true,
         enableDismissFromEndToStart = true,
         backgroundContent = {
+            // Fill the FULL box, not just the width: a wrapping-height backdrop
+            // rendered as a short red strip peeking over the top of the card
+            // while sliding. Same shape as the front surface so the red reads
+            // as the card's own discard state.
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = AppColors.TintRed,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxSize()
             ) {
-                Box(contentAlignment = Alignment.CenterEnd) {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = null,
                         modifier = Modifier
-                            .padding(horizontal = 18.dp)
+                            .padding(start = 18.dp)
+                            .size(16.dp),
+                        tint = AppColors.IosRed
+                    )
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = null,
+                        modifier = Modifier
+                            .padding(end = 18.dp)
                             .size(16.dp),
                         tint = AppColors.IosRed
                     )
@@ -886,6 +919,7 @@ private fun CompactShareCard(
     onCopyPin: (String) -> Unit,
     onRegeneratePin: () -> Unit,
     onSetPrivate: (Boolean) -> Unit,
+    onSetPinRequired: (Boolean) -> Unit,
     onCopyPort: (String) -> Unit,
     onEditPort: () -> Unit
 ) {
@@ -1042,6 +1076,8 @@ private fun CompactShareCard(
                             fontWeight = FontWeight.Medium,
                             color = AppColors.TextSecondary
                         )
+                        // Tap the address itself to copy it — no ripple, the
+                        // clipboard toast from the copy handler is the feedback.
                         Text(
                             text = endpoint.ifBlank { "—" }.toAsciiDigits(),
                             fontSize = 14.5.sp,
@@ -1050,7 +1086,13 @@ private fun CompactShareCard(
                             color = AppColors.AccentText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.basicMarquee()
+                            modifier = Modifier
+                                .basicMarquee()
+                                .pointerInput(Unit) {
+                                    detectTapGestures {
+                                        if (displayUrl.isNotBlank()) onCopyUrl(displayUrl)
+                                    }
+                                }
                         )
                     }
 
@@ -1117,167 +1159,264 @@ private fun CompactShareCard(
                         }
                     }
 
-                    // Public vs Private (unlisted) segmented pill
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = AppColors.Surface2,
-                        border = BorderStroke(0.5.dp, AppColors.Hairline)
-                    ) {
-                        Row(modifier = Modifier.padding(2.dp)) {
-                            VisibilitySegmentButton(
-                                label = stringResource(id = R.string.visibility_public),
-                                selected = !uiState.privateStream,
-                                onClick = { onSetPrivate(false) },
-                                modifier = Modifier.weight(1f)
-                            )
-                            VisibilitySegmentButton(
-                                label = stringResource(id = R.string.visibility_private),
-                                selected = uiState.privateStream,
-                                onClick = { onSetPrivate(true) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
+                    // Public vs Private — a two-position slider. Drag the
+                    // thumb across or tap a half; deliberately ripple-free,
+                    // selection follows the thumb instead of a white flash.
+                    VisibilitySlider(
+                        privateSelected = uiState.privateStream,
+                        onSelect = onSetPrivate
+                    )
                 }
             }
 
-            // Metadata strip: Port (tap = copy, pencil = edit) | PIN | state
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(0.dp)),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            // Port | PIN | discovery — one grouped background (the same
+            // grouped-rows pattern as the web guest UI). The PIN segment
+            // carries its own lock toggle, so pinless pairing is one tap
+            // away from home, and the value itself tap-copies / regenerates.
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = AppColors.Surface2,
+                border = BorderStroke(0.5.dp, AppColors.Hairline)
             ) {
-                // Port tile: tap copies the port, the pencil opens the editor.
-                // The default stays 8080.
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.clickable {
-                        onCopyPort(
-                            (uiState.activeServerPort ?: uiState.configuredServerPort).toString()
-                        )
-                    }
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min)
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = stringResource(id = R.string.port_tile),
-                        fontSize = 12.sp,
-                        color = AppColors.TextSecondary
-                    )
-                    Text(
-                        text = (uiState.activeServerPort?.toString()
-                            ?: uiState.configuredServerPort.toString()).toAsciiDigits(),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFamily = FontFamily.Monospace,
-                        color = AppColors.AccentPurple
-                    )
-                    Surface(
-                        shape = CircleShape,
-                        color = AppColors.TintPurple,
-                        onClick = onEditPort
+                    // Port segment: tap copies the port, the pencil opens
+                    // the editor. The default stays 8080.
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .pointerInput(Unit) {
+                                detectTapGestures {
+                                    onCopyPort(
+                                        (uiState.activeServerPort ?: uiState.configuredServerPort).toString()
+                                    )
+                                }
+                            }
+                            .padding(horizontal = 9.dp)
                     ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = stringResource(id = R.string.port_tile),
+                                fontSize = 10.5.sp,
+                                color = AppColors.TextSecondary
+                            )
+                            Text(
+                                text = (uiState.activeServerPort?.toString()
+                                    ?: uiState.configuredServerPort.toString()).toAsciiDigits(),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = FontFamily.Monospace,
+                                color = AppColors.AccentPurple
+                            )
+                        }
                         Icon(
                             imageVector = Icons.Filled.Edit,
                             contentDescription = stringResource(id = R.string.port_edit_title),
                             modifier = Modifier
+                                .pointerInput(Unit) { detectTapGestures { onEditPort() } }
                                 .padding(4.dp)
-                                .size(11.dp),
+                                .size(12.dp),
                             tint = AppColors.AccentPurple
                         )
                     }
-                }
 
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = AppColors.Surface2,
-                    onClick = {
-                        if (isServerRunning && uiState.isPinRequired && uiState.pinCode.isNotEmpty()) {
-                            onRegeneratePin()
-                        } else {
-                            onCopyPin(uiState.pinCode)
-                        }
-                    },
-                    enabled = isServerRunning && uiState.isPinRequired && uiState.pinCode.isNotEmpty()
-                ) {
+                    SegmentDivider()
+
+                    // PIN segment: the lock flips pinless ↔ PIN-gated, the
+                    // value tap-copies, the refresh rolls a new PIN while the
+                    // server is live.
                     Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .pointerInput(Unit) {
+                                detectTapGestures {
+                                    if (isServerRunning && uiState.isPinRequired && uiState.pinCode.isNotEmpty()) {
+                                        onCopyPin(uiState.pinCode)
+                                    }
+                                }
+                            }
+                            .padding(horizontal = 9.dp)
                     ) {
-                        Text(
-                            text = stringResource(id = R.string.pin_tile),
-                            fontSize = 12.sp,
-                            color = AppColors.TextSecondary
-                        )
-                        Text(
-                            text = ("\u202D" + uiState.pinCode.toAsciiDigits() + "\u202C"),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            fontFamily = FontFamily.Monospace,
-                            color = AppColors.AccentText
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = stringResource(id = R.string.pin_tile),
+                                fontSize = 10.5.sp,
+                                color = AppColors.TextSecondary
+                            )
+                            Text(
+                                text = if (uiState.isPinRequired && uiState.pinCode.isNotEmpty()) {
+                                    ("\u202D" + uiState.pinCode.toAsciiDigits() + "\u202C")
+                                } else {
+                                    stringResource(id = R.string.pin_state_off)
+                                },
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = FontFamily.Monospace,
+                                color = if (uiState.isPinRequired) AppColors.AccentText else AppColors.TextTertiary
+                            )
+                        }
                         Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = stringResource(id = R.string.regenerate_pin),
-                            modifier = Modifier.size(12.dp),
-                            tint = AppColors.TextTertiary
+                            imageVector = if (uiState.isPinRequired) Icons.Filled.Lock else Icons.Filled.LockOpen,
+                            contentDescription = stringResource(
+                                id = if (uiState.isPinRequired) R.string.pin_toggle_on_desc
+                                else R.string.pin_toggle_off_desc
+                            ),
+                            modifier = Modifier
+                                .pointerInput(Unit) { detectTapGestures { onSetPinRequired(!uiState.isPinRequired) } }
+                                .padding(4.dp)
+                                .size(13.dp),
+                            tint = if (uiState.isPinRequired) AppColors.IosGreen else AppColors.TextTertiary
+                        )
+                        if (isServerRunning && uiState.isPinRequired && uiState.pinCode.isNotEmpty()) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = stringResource(id = R.string.regenerate_pin),
+                                modifier = Modifier
+                                    .pointerInput(Unit) { detectTapGestures { onRegeneratePin() } }
+                                    .padding(4.dp)
+                                    .size(13.dp),
+                                tint = AppColors.TextTertiary
+                            )
+                        }
+                    }
+
+                    SegmentDivider()
+
+                    // Discovery segment: state-aware — an offline server must
+                    // not claim to be discoverable, it is simply offline.
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 9.dp)
+                    ) {
+                        val visibilityState = when {
+                            !isServerRunning && !isReconnecting -> Triple(
+                                stringResource(id = R.string.offline_short),
+                                AppColors.IosRed,
+                                AppColors.TintRed
+                            )
+                            uiState.privateStream -> Triple(
+                                stringResource(id = R.string.visibility_unlisted),
+                                AppColors.IosAmber,
+                                AppColors.TintAmber
+                            )
+                            else -> Triple(
+                                stringResource(id = R.string.visibility_discoverable),
+                                AppColors.IosGreen,
+                                AppColors.TintGreen
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(visibilityState.second)
+                        )
+                        Text(
+                            text = visibilityState.first,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = visibilityState.second,
+                            maxLines = 1
                         )
                     }
-                }
-
-                // State-aware visibility note: an offline server must not
-                // claim to be discoverable — it is simply offline.
-                val visibilityState = when {
-                    !isServerRunning && !isReconnecting -> Triple(
-                        stringResource(id = R.string.offline_short),
-                        AppColors.IosRed,
-                        AppColors.TintRed
-                    )
-                    uiState.privateStream -> Triple(
-                        stringResource(id = R.string.visibility_unlisted),
-                        AppColors.IosAmber,
-                        AppColors.TintAmber
-                    )
-                    else -> Triple(
-                        stringResource(id = R.string.visibility_discoverable),
-                        AppColors.IosGreen,
-                        AppColors.TintGreen
-                    )
-                }
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = visibilityState.third
-                ) {
-                    Text(
-                        text = visibilityState.first,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = visibilityState.second,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
                 }
             }
         }
     }
 }
 
+/**
+ * Public/Private selector: a two-position track with a sliding thumb.
+ * Drag across the track to sweep between Public and Private, or tap a half.
+ * Deliberately ripple-free — selection follows the thumb, so neither hover
+ * nor tap paints any white flash over the labels.
+ */
 @Composable
-private fun VisibilitySegmentButton(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
+private fun VisibilitySlider(
+    privateSelected: Boolean,
+    onSelect: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Box(
+    BoxWithConstraints(
         modifier = modifier
-            .clip(RoundedCornerShape(9.dp))
-            .background(if (selected) AppColors.Surface1 else Color.Transparent)
-            .clickable { onClick() }
-            .padding(vertical = 6.dp),
-        contentAlignment = Alignment.Center
+            .fillMaxWidth()
+            .height(34.dp)
+            .clip(RoundedCornerShape(11.dp))
+            .background(AppColors.Surface3)
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    onSelect(offset.x > size.width / 2f)
+                }
+            }
+            .pointerInput(Unit) {
+                var dragged = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { dragged = 0f },
+                    onHorizontalDrag = { change, amount ->
+                        dragged += amount
+                        change.consume()
+                    },
+                    onDragEnd = {
+                        when {
+                            dragged > 40f -> onSelect(true)
+                            dragged < -40f -> onSelect(false)
+                        }
+                    }
+                )
+            }
     ) {
+        val thumbShift by animateFloatAsState(
+            targetValue = if (privateSelected) 1f else 0f,
+            animationSpec = spring(
+                dampingRatio = 0.9f,
+                stiffness = Spring.StiffnessMediumLow
+            ),
+            label = "visibilityThumb"
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .fillMaxWidth(0.5f)
+                .graphicsLayer { translationX = thumbShift * size.width }
+                .clip(RoundedCornerShape(11.dp))
+                .background(AppColors.Surface1)
+                .border(0.5.dp, AppColors.Hairline, RoundedCornerShape(11.dp))
+        )
+        Row(modifier = Modifier.fillMaxSize()) {
+            VisibilityLabel(
+                label = stringResource(id = R.string.visibility_public),
+                selected = !privateSelected,
+                modifier = Modifier.weight(1f)
+            )
+            VisibilityLabel(
+                label = stringResource(id = R.string.visibility_private),
+                selected = privateSelected,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+/** Label inside a [VisibilitySlider] half; never interactive on its own. */
+@Composable
+private fun VisibilityLabel(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier = modifier.fillMaxHeight(), contentAlignment = Alignment.Center) {
         Text(
             text = label,
             fontSize = 11.5.sp,
@@ -1286,6 +1425,17 @@ private fun VisibilitySegmentButton(
             maxLines = 1
         )
     }
+}
+
+/** Hairline separator between the grouped port / PIN / discovery segments. */
+@Composable
+private fun SegmentDivider() {
+    Box(
+        modifier = Modifier
+            .width(0.5.dp)
+            .fillMaxHeight()
+            .background(AppColors.Hairline)
+    )
 }
 
 /** Scoped shared folders chips + "+ Manage" pill. */
@@ -1728,111 +1878,108 @@ private fun FloatingDock(
     onOpenInspector: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
-    // The whole dock lives on ONE shared background — a single pill container
-    // holding all three controls, the same segmented treatment as the web
-    // guest UI's sort control. All three segments share the SAME silhouette:
-    // 48dp-tall fully-rounded pills, so the status segment reads as a pill,
-    // the Start/Stop action is a wide filled pill, and settings is a compact
-    // outline pill instead of a lonely circle.
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = AppColors.Surface2,
-        border = BorderStroke(0.5.dp, AppColors.HairlineStrong),
-        shadowElevation = 16.dp,
+    // Three SIBLING controls, one silhouette: equal width, equal height,
+    // equal corner radius, equal spacing. No shared pill container — the row
+    // reads as a symmetric control strip where every member belongs to the
+    // same family instead of one crowded capsule.
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .height(60.dp)
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        // Network + server status — tap opens the inspector sheet.
+        Surface(
+            shape = DockTileShape,
+            color = AppColors.Surface2,
+            border = BorderStroke(0.5.dp, AppColors.HairlineStrong),
+            onClick = onOpenInspector,
+            modifier = Modifier
+                .weight(1f)
+                .height(DockTileHeight)
         ) {
-            // Connection status segment — tap opens the inspector sheet.
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = Color.Transparent,
-                onClick = onOpenInspector,
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                PulsingStatusDot(
+                    color = when {
+                        isReconnecting -> AppColors.IosAmber
+                        isServerRunning -> AppColors.IosGreen
+                        else -> AppColors.TextTertiary
+                    },
+                    pulse = isServerRunning
+                )
+                Text(
+                    text = when (mode) {
+                        ConnectionMode.HOTSPOT_DIRECT -> stringResource(id = R.string.hotspot_turbo_short)
+                        ConnectionMode.USB_TETHERING -> stringResource(id = R.string.usb_tethering_short)
+                        ConnectionMode.WIFI_ROUTER -> stringResource(id = R.string.wifi_router_short)
+                        ConnectionMode.DISCONNECTED -> stringResource(id = R.string.offline_short)
+                    },
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AppColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = Icons.Filled.KeyboardArrowUp,
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    tint = AppColors.TextSecondary
+                )
+            }
+        }
+
+        // Start/Stop — the hero action. SAME silhouette as its siblings, but
+        // filled with the power gradient so the server state is the loudest
+        // thing on the dock. Presses bounce: the tile scales down on touch
+        // and springs back on release.
+        val startInteraction = remember { MutableInteractionSource() }
+        val startPressed by startInteraction.collectIsPressedAsState()
+        val startScale by animateFloatAsState(
+            targetValue = if (startPressed) 0.94f else 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMedium
+            ),
+            label = "startTileScale"
+        )
+        val powerGradient = if (isServerRunning) {
+            LocalAppPalette.current.powerOnGradient
+        } else {
+            LocalAppPalette.current.powerOffGradient
+        }
+        Surface(
+            shape = DockTileShape,
+            color = Color.Transparent,
+            onClick = onToggleServer,
+            interactionSource = startInteraction,
+            modifier = Modifier
+                .weight(1f)
+                .height(DockTileHeight)
+                .graphicsLayer { scaleX = startScale; scaleY = startScale }
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp)
+                    .fillMaxSize()
+                    .background(Brush.linearGradient(powerGradient))
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    PulsingStatusDot(
-                        color = when {
-                            isReconnecting -> AppColors.IosAmber
-                            isServerRunning -> AppColors.IosGreen
-                            else -> AppColors.TextTertiary
-                        },
-                        pulse = isServerRunning
-                    )
-                    Text(
-                        text = when (mode) {
-                            ConnectionMode.HOTSPOT_DIRECT -> stringResource(id = R.string.hotspot_turbo_short)
-                            ConnectionMode.USB_TETHERING -> stringResource(id = R.string.usb_tethering_short)
-                            ConnectionMode.WIFI_ROUTER -> stringResource(id = R.string.wifi_router_short)
-                            ConnectionMode.DISCONNECTED -> stringResource(id = R.string.offline_short)
-                        },
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = AppColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
                     Icon(
-                        imageVector = Icons.Filled.KeyboardArrowUp,
+                        imageVector = if (isServerRunning) Icons.Filled.Stop else Icons.Filled.PlayArrow,
                         contentDescription = null,
-                        modifier = Modifier.size(15.dp),
-                        tint = AppColors.TextSecondary
+                        modifier = Modifier.size(17.dp),
+                        tint = Color.White
                     )
-                }
-            }
-
-            // Start/Stop pill — the primary dock action, painted with the
-            // palette's power gradients: vivid blue while off, a green→blue
-            // "live" gradient while running. Gray-on-gray read like a dead
-            // control; this reads like the server state it carries. Presses
-            // bounce: the pill scales down on touch and springs back on
-            // release, so flipping the server FEELS like a real control.
-            val startInteraction = remember { MutableInteractionSource() }
-            val startPressed by startInteraction.collectIsPressedAsState()
-            val startScale by animateFloatAsState(
-                targetValue = if (startPressed) 0.94f else 1f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMedium
-                ),
-                label = "startPillScale"
-            )
-            val powerGradient = if (isServerRunning) {
-                LocalAppPalette.current.powerOnGradient
-            } else {
-                LocalAppPalette.current.powerOffGradient
-            }
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = Color.Transparent,
-                onClick = onToggleServer,
-                interactionSource = startInteraction,
-                modifier = Modifier
-                    .height(48.dp)
-                    .graphicsLayer { scaleX = startScale; scaleY = startScale }
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .background(
-                            Brush.linearGradient(powerGradient),
-                            RoundedCornerShape(50)
-                        )
-                        .padding(horizontal = 26.dp)
-                ) {
                     Text(
                         text = stringResource(
                             id = if (isServerRunning) R.string.dock_stop else R.string.dock_start
@@ -1843,28 +1990,25 @@ private fun FloatingDock(
                     )
                 }
             }
+        }
 
-            // Settings — a compact outline pill on the same background: same
-            // height and rounding as the Start/Stop pill, so the whole dock
-            // reads as one control family instead of pill + two circles.
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = Color.Transparent,
-                border = BorderStroke(0.5.dp, AppColors.HairlineStrong),
-                onClick = onOpenSettings,
-                modifier = Modifier.height(48.dp)
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.padding(horizontal = 19.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Settings,
-                        contentDescription = stringResource(id = R.string.settings_title),
-                        modifier = Modifier.size(20.dp),
-                        tint = AppColors.TextPrimary
-                    )
-                }
+        // Settings — icon tile with the same silhouette as the other two.
+        Surface(
+            shape = DockTileShape,
+            color = AppColors.Surface2,
+            border = BorderStroke(0.5.dp, AppColors.HairlineStrong),
+            onClick = onOpenSettings,
+            modifier = Modifier
+                .weight(1f)
+                .height(DockTileHeight)
+        ) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                Icon(
+                    imageVector = Icons.Filled.Settings,
+                    contentDescription = stringResource(id = R.string.settings_title),
+                    modifier = Modifier.size(21.dp),
+                    tint = AppColors.TextPrimary
+                )
             }
         }
     }
@@ -1989,14 +2133,18 @@ private fun ScopedFoldersSheet(
     onShareEverything: () -> Unit,
     listSubfolders: suspend (String) -> List<String>
 ) {
-    // Drill-down browsing: tap a folder's chevron to descend into its
-    // subfolders, the back row climbs one level up. Every level's folders
-    // toggle straight into the shared set, so a deep folder can be shared
-    // without sharing its whole parent.
-    var browsingPath by remember { mutableStateOf<String?>(null) }
-    val subFolders by produceState<List<String>?>(initialValue = null, key1 = browsingPath) {
-        value = null
-        value = browsingPath?.let { listSubfolders(it) }
+    // Drill-down browsing with a real path STACK: tap a folder's chevron to
+    // descend, the back row pops exactly ONE level (the old single nullable
+    // var jumped straight back to the storage root, which read as "back goes
+    // to the beginning"). Listings are cached per path so a level's rows stay
+    // alive during the slide transition, and every push/pop plays a
+    // directional slide — folders open smoothly instead of snapping in.
+    val pathStack = remember { mutableStateListOf<String>() }
+    val browsingPath: String? = pathStack.lastOrNull()
+    val listings = remember { mutableStateMapOf<String, List<String>>() }
+    LaunchedEffect(browsingPath) {
+        val path = browsingPath ?: return@LaunchedEffect
+        listings[path] = listSubfolders(path)
     }
 
     ModalBottomSheet(
@@ -2027,13 +2175,14 @@ private fun ScopedFoldersSheet(
                 )
             }
 
-            // Breadcrumb / back row while browsing inside a folder.
+            // Breadcrumb / back row while browsing inside a folder: pops one
+            // level off the stack.
             if (browsingPath != null) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = AppColors.Surface2,
                     border = BorderStroke(0.5.dp, AppColors.Hairline),
-                    onClick = { browsingPath = null },
+                    onClick = { pathStack.removeAt(pathStack.lastIndex) },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -2070,57 +2219,79 @@ private fun ScopedFoldersSheet(
                 }
             }
 
-            if (browsingPath == null) {
-                if (uiState.topLevelFolders.isEmpty()) {
-                    Text(
-                        text = stringResource(id = R.string.shared_folders_none_found),
-                        fontSize = 13.sp,
-                        color = AppColors.TextSecondary,
-                        modifier = Modifier.padding(vertical = 12.dp)
-                    )
-                } else {
-                    uiState.topLevelFolders.forEach { folderPath ->
-                        FolderPickerRow(
-                            folderPath = folderPath,
-                            active = folderPath in uiState.sharedFolders,
-                            canDescend = true,
-                            onToggle = { onToggleFolder(folderPath) },
-                            onDescend = { browsingPath = folderPath }
-                        )
+            // One directional slide per level change — forward into a
+            // subfolder, mirrored when climbing back up.
+            AnimatedContent(
+                targetState = browsingPath,
+                transitionSpec = {
+                    val forward = (targetState?.count { it == '/' } ?: 0) >
+                        (initialState?.count { it == '/' } ?: 0)
+                    val spec = tween<Float>(260, easing = FastOutSlowInEasing)
+                    val offsetSpec = tween<IntOffset>(260, easing = FastOutSlowInEasing)
+                    if (forward) {
+                        (slideInHorizontally(offsetSpec) { it / 3 } + fadeIn(spec)) togetherWith
+                            (slideOutHorizontally(offsetSpec) { -it / 3 } + fadeOut(tween(120)))
+                    } else {
+                        (slideInHorizontally(offsetSpec) { -it / 3 } + fadeIn(spec)) togetherWith
+                            (slideOutHorizontally(offsetSpec) { it / 3 } + fadeOut(tween(120)))
                     }
-                }
-            } else {
-                val subs = subFolders
-                if (subs == null) {
-                    // Listing in flight — a quiet placeholder keeps the row height.
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(56.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "…",
-                            fontSize = 14.sp,
-                            color = AppColors.TextTertiary
-                        )
-                    }
-                } else if (subs.isEmpty()) {
-                    Text(
-                        text = stringResource(id = R.string.folder_no_subfolders),
-                        fontSize = 13.sp,
-                        color = AppColors.TextSecondary,
-                        modifier = Modifier.padding(vertical = 12.dp)
-                    )
-                } else {
-                    subs.forEach { folderPath ->
-                        FolderPickerRow(
-                            folderPath = folderPath,
-                            active = folderPath in uiState.sharedFolders,
-                            canDescend = true,
-                            onToggle = { onToggleFolder(folderPath) },
-                            onDescend = { browsingPath = folderPath }
-                        )
+                },
+                label = "folderDrill"
+            ) { level ->
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (level == null) {
+                        if (uiState.topLevelFolders.isEmpty()) {
+                            Text(
+                                text = stringResource(id = R.string.shared_folders_none_found),
+                                fontSize = 13.sp,
+                                color = AppColors.TextSecondary,
+                                modifier = Modifier.padding(vertical = 12.dp)
+                            )
+                        } else {
+                            uiState.topLevelFolders.forEach { folderPath ->
+                                FolderPickerRow(
+                                    folderPath = folderPath,
+                                    active = folderPath in uiState.sharedFolders,
+                                    canDescend = true,
+                                    onToggle = { onToggleFolder(folderPath) },
+                                    onDescend = { pathStack.add(folderPath) }
+                                )
+                            }
+                        }
+                    } else {
+                        val subs = listings[level]
+                        if (subs == null) {
+                            // Listing in flight — a quiet placeholder keeps the row height.
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(56.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "…",
+                                    fontSize = 14.sp,
+                                    color = AppColors.TextTertiary
+                                )
+                            }
+                        } else if (subs.isEmpty()) {
+                            Text(
+                                text = stringResource(id = R.string.folder_no_subfolders),
+                                fontSize = 13.sp,
+                                color = AppColors.TextSecondary,
+                                modifier = Modifier.padding(vertical = 12.dp)
+                            )
+                        } else {
+                            subs.forEach { folderPath ->
+                                FolderPickerRow(
+                                    folderPath = folderPath,
+                                    active = folderPath in uiState.sharedFolders,
+                                    canDescend = true,
+                                    onToggle = { onToggleFolder(folderPath) },
+                                    onDescend = { pathStack.add(folderPath) }
+                                )
+                            }
+                        }
                     }
                 }
             }
