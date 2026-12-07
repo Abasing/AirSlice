@@ -1,5 +1,6 @@
 package com.abasing.airslice.presentation.navigation
 
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
@@ -42,11 +43,13 @@ fun AppNavigation(
         },
         exitTransition = {
             // Keep home static while settings covers it.
-            ExitTransition.Keep
+            ExitTransition.KeepUntilTransitionsFinished
         },
         popEnterTransition = {
-            // Keep home static when settings closes — no re-triggered motion.
-            ExitTransition.Keep
+            // Home snaps back to full visibility instantly (it never visually
+            // moved) while settings slides out to the right — no re-triggered
+            // motion on any of its sections.
+            EnterTransition.None
         },
         popExitTransition = {
             slideOutHorizontally(slideSpec) { full -> full } + fadeOut(fadeOutSpec)

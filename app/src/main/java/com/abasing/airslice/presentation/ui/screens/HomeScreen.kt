@@ -116,6 +116,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import com.abasing.airslice.domain.model.ActivityLogEntry
 import com.abasing.airslice.domain.model.ActivityLogKind
@@ -897,7 +898,7 @@ private fun CompactShareCard(
                                     .background(
                                         Brush.radialGradient(
                                             colors = listOf(
-                                                IosBlue.copy(alpha = 0.30f * liveGlow),
+                                                AppColors.IosBlue.copy(alpha = 0.30f * liveGlow),
                                                 Color.Transparent
                                             ),
                                             radius = 220f
@@ -924,12 +925,18 @@ private fun CompactShareCard(
                                         ).togetherWith(fadeOut(tween(durationMillis = 120)))
                                 } else {
                                     (
-                                        fadeOut(tween(durationMillis = 170)) +
-                                            scaleOut(
-                                                targetScale = 0.84f,
+                                        fadeIn(tween(durationMillis = 60, delayMillis = 90)) +
+                                            scaleIn(
+                                                initialScale = 0.9f,
                                                 animationSpec = tween(durationMillis = 170, easing = FastOutSlowInEasing)
                                             )
-                                        ).togetherWith(fadeIn(tween(durationMillis = 60, delayMillis = 90)))
+                                        ).togetherWith(
+                                            fadeOut(tween(durationMillis = 170)) +
+                                                scaleOut(
+                                                    targetScale = 0.84f,
+                                                    animationSpec = tween(durationMillis = 170, easing = FastOutSlowInEasing)
+                                                )
+                                        )
                                 }
                             },
                             label = "qrTileSwap"
