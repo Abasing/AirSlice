@@ -2081,9 +2081,9 @@ private fun QrScanSheet(
     val analyzerExecutor = remember { java.util.concurrent.Executors.newSingleThreadExecutor() }
 
     // Torch continuity: binding the camera makes Android switch the flashlight
-    // off (the torch IS the camera's flash unit). Remember whether it was on
-    // before we take the camera, and switch it back on when the scanner is
-    // done — opening the QR sheet must leave the phone as the user had it.
+    // off (the torch IS the camera's flash unit). Learn whether it was on via
+    // the torch callback — its first delivery reports the current state — and
+    // switch it back on when the scanner is done, leaving things as they were.
     val torchManager = remember {
         context.getSystemService(android.content.Context.CAMERA_SERVICE)
             as? android.hardware.camera2.CameraManager
@@ -2103,12 +2103,23 @@ private fun QrScanSheet(
 
     if (hasCameraPermission) {
         DisposableEffect(lifecycleOwner) {
-            torchWasOn = try {
-                torchCameraId != null &&
-                    torchManager?.getTorchMode(torchCameraId) ==
-                        android.hardware.camera2.CameraManager.TORCH_MODE_ON
+            // Only the FIRST delivery counts: it mirrors the state before the
+            // scanner takes the camera, so a later off (our own bind) cannot
+            // overwrite it.
+            val learnedTorchState = java.util.concurrent.atomic.AtomicBoolean(false)
+            val torchCallback = object : android.hardware.camera2.CameraManager.TorchCallback() {
+                override fun onTorchModeChanged(id: String, enabled: Boolean) {
+                    if (id == torchCameraId && learnedTorchState.compareAndSet(false, true)) {
+                        torchWasOn = enabled
+                    }
+                }
+            }
+            try {
+                torchManager?.registerTorchCallback(
+                    torchCallback,
+                    android.os.Handler(android.os.Looper.getMainLooper())
+                )
             } catch (_: Exception) {
-                false
             }
             val providerFuture = androidx.camera.lifecycle.ProcessCameraProvider
                 .getInstance(context.applicationContext)
@@ -2148,6 +2159,10 @@ private fun QrScanSheet(
             }, ContextCompat.getMainExecutor(context))
 
             onDispose {
+                try {
+                    torchManager?.unregisterTorchCallback(torchCallback)
+                } catch (_: Exception) {
+                }
                 try {
                     providerFuture.get().unbindAll()
                 } catch (_: Exception) {
