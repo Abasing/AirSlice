@@ -1,6 +1,7 @@
 @file:OptIn(
     ExperimentalMaterial3Api::class,
     ExperimentalLayoutApi::class,
+    androidx.compose.foundation.ExperimentalFoundationApi::class,
     androidx.media3.common.util.UnstableApi::class
 )
 
@@ -8,6 +9,7 @@ package com.abasing.airslice.presentation.ui.screens
 
 import android.Manifest
 import android.app.Activity
+import android.app.DownloadManager
 import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.ContextWrapper
@@ -19,6 +21,7 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.provider.OpenableColumns
 import android.util.Rational
 import android.view.WindowManager
@@ -36,6 +39,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -84,8 +88,11 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Pause
@@ -618,6 +625,16 @@ private class GuestHttpClient {
         return baseUrl() + "/api/stream?path=" + URLEncoder.encode(path, "UTF-8")
     }
 
+    /** Direct file download URL — the guest app hands it to the system DownloadManager. */
+    fun buildDownloadUrl(path: String): String {
+        return baseUrl() + "/api/download?path=" + URLEncoder.encode(path, "UTF-8")
+    }
+
+    /** Single-entry (file OR folder) on-the-fly ZIP stream URL. */
+    fun buildZipUrl(path: String): String {
+        return baseUrl() + "/api/zip?path=" + URLEncoder.encode(path, "UTF-8")
+    }
+
     /** Inline content URL (subtitles ride the same boundary-checked endpoint the web guest uses). */
     fun buildViewUrl(path: String): String {
         return baseUrl() + "/api/view?path=" + URLEncoder.encode(path, "UTF-8")
@@ -749,6 +766,9 @@ private fun GuestScreen(
     var playingEntry by remember { mutableStateOf<GuestEntry?>(null) }
     var resumePositionMs by remember { mutableLongStateOf(0L) }
 
+    // Long-press actions: which entry the Options sheet is open for
+    var actionEntry by remember { mutableStateOf<GuestEntry?>(null) }
+
     // Connect flow states: hosts that need a code open the PIN pad sheet,
     // private connections open the compact hostname sheet, and a scanned QR
     // connects token-authenticated without any prompt at all.
@@ -767,6 +787,10 @@ private fun GuestScreen(
     val listingErrorText = stringResource(id = R.string.guest_listing_error)
     val approvalDeniedText = stringResource(id = R.string.guest_approval_denied)
     val invalidQrText = stringResource(id = R.string.guest_invalid_qr)
+
+    val downloadStartedText = stringResource(id = R.string.guest_download_started)
+    val downloadFailedText = stringResource(id = R.string.guest_download_failed)
+    val linkCopiedText = stringResource(id = R.string.guest_link_copied)
 
     val stateIdleText = stringResource(id = R.string.guest_state_idle)
     val stateConnectingText = stringResource(id = R.string.guest_state_connecting)
@@ -805,6 +829,45 @@ private fun GuestScreen(
             playingEntry != null -> playingEntry = null
             pathStack.isNotEmpty() -> pathStack = pathStack.dropLast(1)
         }
+    }
+
+    /**
+     * Hands the file/folder to the system DownloadManager: files stream via
+     * /api/download, folders ride the on-the-fly /api/zip archive. The guest
+     * session cookie is attached so the host's auth boundary accepts the
+     * transfer, and progress/completion surface in the system notification.
+     */
+    fun startEntryDownload(entry: GuestEntry) {
+        try {
+            val url = if (entry.isDirectory) {
+                client.buildZipUrl(entry.path)
+            } else {
+                client.buildDownloadUrl(entry.path)
+            }
+            val fileName = if (entry.isDirectory) entry.name.substringAfterLast('/') + ".zip" else entry.name
+            val request = DownloadManager.Request(Uri.parse(url)).apply {
+                client.sessionCookie?.takeIf { it.isNotBlank() }?.let {
+                    addRequestHeader("Cookie", it)
+                }
+                setTitle(fileName)
+                setDescription(entry.name)
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                setMimeType(if (entry.isDirectory) "application/zip" else "application/octet-stream")
+                setAllowedOverMetered(true)
+            }
+            (context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager)?.enqueue(request)
+            Toast.makeText(context, downloadStartedText, Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            Toast.makeText(context, downloadFailedText, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun copyEntryLink(entry: GuestEntry) {
+        val url = if (entry.isDirectory) client.buildZipUrl(entry.path) else client.buildDownloadUrl(entry.path)
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("AirSlice", url))
+        Toast.makeText(context, linkCopiedText, Toast.LENGTH_SHORT).show()
     }
 
     /**
@@ -1027,6 +1090,7 @@ private fun GuestScreen(
                 onFilterChange = { browserFilter = it },
                 gridMode = gridMode,
                 onToggleGrid = { gridMode = !gridMode },
+                onLongPressEntry = { actionEntry = it },
                 onPlayVideo = { entry ->
                     val saved = resumeStore.positionFor(client.currentHost(), entry.path)
                     resumePositionMs = saved?.positionMillis ?: 0L
@@ -1104,6 +1168,29 @@ private fun GuestScreen(
                 }
             },
             onDismiss = { showQrScanner = false }
+        )
+    }
+
+    // Long-press Options sheet: play, download (file/ZIP) and copy link for
+    // any folder, video or file the guest is browsing.
+    actionEntry?.let { entry ->
+        GuestEntryActionsSheet(
+            entry = entry,
+            onDismiss = { actionEntry = null },
+            onPlay = {
+                actionEntry = null
+                val saved = resumeStore.positionFor(client.currentHost(), entry.path)
+                resumePositionMs = saved?.positionMillis ?: 0L
+                playingEntry = entry
+            },
+            onDownload = {
+                actionEntry = null
+                startEntryDownload(entry)
+            },
+            onCopyLink = {
+                actionEntry = null
+                copyEntryLink(entry)
+            }
         )
     }
 
@@ -2330,6 +2417,7 @@ private fun BrowserScreen(
     onFilterChange: (BrowserFilter) -> Unit,
     gridMode: Boolean,
     onToggleGrid: () -> Unit,
+    onLongPressEntry: (GuestEntry) -> Unit,
     onPlayVideo: (GuestEntry) -> Unit,
     onClose: () -> Unit
 ) {
@@ -2628,7 +2716,8 @@ private fun BrowserScreen(
                                 entry.isDirectory -> onOpenFolder(entry)
                                 isStreamableVideo(entry) -> onPlayVideo(entry)
                             }
-                        }
+                        },
+                        onLongClick = { onLongPressEntry(entry) }
                     )
                 }
             }
@@ -2645,7 +2734,8 @@ private fun BrowserScreen(
                         entry.isDirectory -> FolderRow(
                             entry = entry,
                             itemCount = if (browserFilter == BrowserFilter.ALL) null else null,
-                            onClick = { onOpenFolder(entry) }
+                            onClick = { onOpenFolder(entry) },
+                            onLongClick = { onLongPressEntry(entry) }
                         )
                         isStreamableVideo(entry) -> VideoRow(
                             entry = entry,
@@ -2656,9 +2746,13 @@ private fun BrowserScreen(
                                     formatPlaybackClock(it.positionMillis)
                                 )
                             },
-                            onClick = { onPlayVideo(entry) }
+                            onClick = { onPlayVideo(entry) },
+                            onLongClick = { onLongPressEntry(entry) }
                         )
-                        else -> SubtitleFileRow(entry = entry)
+                        else -> SubtitleFileRow(
+                            entry = entry,
+                            onLongClick = { onLongPressEntry(entry) }
+                        )
                     }
                 }
             }
@@ -2692,17 +2786,21 @@ private fun BrowserFilterChip(
 private fun FolderRow(
     entry: GuestEntry,
     itemCount: Int?,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = AppColors.Surface1,
         border = BorderStroke(0.5.dp, AppColors.Hairline),
-        onClick = onClick,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -2744,18 +2842,22 @@ private fun VideoRow(
     entry: GuestEntry,
     percent: Int,
     watchedLabel: String?,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
 ) {
     Box(modifier = Modifier.fillMaxWidth()) {
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = AppColors.Surface1,
             border = BorderStroke(0.5.dp, AppColors.Hairline),
-            onClick = onClick,
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -2838,7 +2940,10 @@ private fun VideoRow(
 }
 
 @Composable
-private fun SubtitleFileRow(entry: GuestEntry) {
+private fun SubtitleFileRow(
+    entry: GuestEntry,
+    onLongClick: () -> Unit
+) {
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = AppColors.Surface1,
@@ -2846,7 +2951,11 @@ private fun SubtitleFileRow(entry: GuestEntry) {
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .combinedClickable(onClick = {}, onLongClick = onLongClick)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -2901,17 +3010,21 @@ private fun SubtitleFileRow(entry: GuestEntry) {
 private fun GuestGridTile(
     entry: GuestEntry,
     resumePercent: Int,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = AppColors.Surface1,
         border = BorderStroke(0.5.dp, AppColors.Hairline),
-        onClick = onClick,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Surface(
@@ -2958,6 +3071,123 @@ private fun GuestGridTile(
 }
 
 // ---------------------------------------------------------------------------
+// GUEST ENTRY OPTIONS (long-press actions)
+// ---------------------------------------------------------------------------
+
+/**
+ * Long-press Options sheet for anything the guest is browsing: videos gain a
+ * Play shortcut, folders download as an on-the-fly ZIP archive, and every
+ * entry can be saved to the device's Downloads folder or shared out as a link.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GuestEntryActionsSheet(
+    entry: GuestEntry,
+    onDismiss: () -> Unit,
+    onPlay: () -> Unit,
+    onDownload: () -> Unit,
+    onCopyLink: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = AppColors.Surface1,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(id = R.string.guest_options_title),
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AppColors.TextPrimary
+                )
+                Text(
+                    text = entry.name,
+                    fontSize = 12.5.sp,
+                    color = AppColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (isStreamableVideo(entry)) {
+                GuestActionRow(
+                    icon = Icons.Filled.PlayArrow,
+                    label = stringResource(id = R.string.guest_play),
+                    onClick = onPlay
+                )
+            }
+
+            GuestActionRow(
+                icon = if (entry.isDirectory) Icons.Filled.FolderZip else Icons.Filled.Download,
+                label = stringResource(
+                    id = if (entry.isDirectory) R.string.guest_download_zip else R.string.guest_download
+                ),
+                onClick = onDownload
+            )
+
+            GuestActionRow(
+                icon = Icons.Filled.Link,
+                label = stringResource(id = R.string.guest_copy_link),
+                onClick = onCopyLink
+            )
+        }
+    }
+}
+
+/** Single tappable action row inside the guest Options sheet. */
+@Composable
+private fun GuestActionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = AppColors.Surface2,
+        border = BorderStroke(0.5.dp, AppColors.Hairline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = AppColors.IosBlue.copy(alpha = 0.15f)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .padding(8.dp)
+                        .size(16.dp),
+                    tint = AppColors.AccentText
+                )
+            }
+            Text(
+                text = label,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = AppColors.TextPrimary,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // SCREEN 4: IMMERSIVE VIDEO PLAYER (NextPlayer-style HUD on pure #000000)
 // ---------------------------------------------------------------------------
 
@@ -2989,6 +3219,13 @@ private fun VideoPlayerDialog(
     var isBuffering by remember { mutableStateOf(true) }
     var scrubbing by remember { mutableStateOf(false) }
     var scrubPositionMs by remember { mutableLongStateOf(0L) }
+
+    // True only when the loaded media actually has a seekable timeline. Raw
+    // TS captures (and a few odd containers) expose an unseekable SeekMap —
+    // ExoPlayer turns every scrub on them into a restart from byte zero,
+    // which is exactly the "seeking restarts the video" report. Gating the
+    // scrubber and gestures on this flag keeps playback intact instead.
+    var canScrub by remember { mutableStateOf(false) }
 
     // Seek gesture indicator: "+42s • 18:15"
     var seekFeedbackDeltaMs by remember { mutableLongStateOf(0L) }
@@ -3097,6 +3334,17 @@ private fun VideoPlayerDialog(
                         isBuffering = state == androidx.media3.common.Player.STATE_BUFFERING
                         if (state == androidx.media3.common.Player.STATE_READY) {
                             durationMs = duration.coerceAtLeast(0L)
+                            canScrub = run {
+                                try {
+                                    currentTimeline.windowCount > 0 &&
+                                        currentTimeline.getWindow(
+                                            currentMediaItemIndex,
+                                            androidx.media3.common.Timeline.Window()
+                                        ).isSeekable
+                                } catch (_: Exception) {
+                                    false
+                                }
+                            }
                         }
                     }
                 })
@@ -3340,11 +3588,21 @@ private fun VideoPlayerDialog(
                         onDoubleTap = { offset ->
                             if (!isInPip) {
                                 val target = if (offset.x < size.width / 2f) -10_000L else +15_000L
-                                val newPosition = (exoPlayer.currentPosition + target)
-                                    .coerceIn(0L, exoPlayer.duration.coerceAtLeast(0L))
-                                exoPlayer.seekTo(newPosition)
-                                positionMs = newPosition
-                                seekFeedbackDeltaMs = target
+                                if (!canScrub && target > 0L) {
+                                    // Unseekable stream: a forward jump would reset
+                                    // playback to byte zero — refuse it instead.
+                                    seekFeedbackDeltaMs = 0L
+                                } else {
+                                    val total = exoPlayer.duration
+                                    val newPosition = if (total > 0L) {
+                                        (exoPlayer.currentPosition + target).coerceIn(0L, total)
+                                    } else {
+                                        (exoPlayer.currentPosition + target).coerceAtLeast(0L)
+                                    }
+                                    exoPlayer.seekTo(newPosition)
+                                    positionMs = newPosition
+                                    seekFeedbackDeltaMs = target
+                                }
                             }
                         }
                     )
@@ -3356,13 +3614,20 @@ private fun VideoPlayerDialog(
                     detectHorizontalDragGestures(
                         onDragStart = { _ ->
                             accumulatedMs = 0f
-                            scrubbing = true
+                            if (canScrub) scrubbing = true
                         },
                         onDragEnd = {
-                            val target = (exoPlayer.currentPosition + seekFeedbackDeltaMs)
-                                .coerceIn(0L, exoPlayer.duration.coerceAtLeast(0L))
-                            exoPlayer.seekTo(target)
-                            positionMs = target
+                            if (canScrub) {
+                                val total = exoPlayer.duration
+                                val raw = exoPlayer.currentPosition + seekFeedbackDeltaMs
+                                val target = if (total > 0L) {
+                                    raw.coerceIn(0L, total)
+                                } else {
+                                    raw.coerceAtLeast(0L)
+                                }
+                                exoPlayer.seekTo(target)
+                                positionMs = target
+                            }
                             seekFeedbackDeltaMs = 0L
                             scrubbing = false
                         },
@@ -3371,10 +3636,14 @@ private fun VideoPlayerDialog(
                             scrubbing = false
                         }
                     ) { _, dragAmount ->
-                        val total = exoPlayer.duration.coerceAtLeast(1L)
-                        val deltaMs = (dragAmount / size.width) * total * 0.9f
-                        accumulatedMs += deltaMs
-                        seekFeedbackDeltaMs = accumulatedMs.toLong()
+                        // Without a seekable timeline the drag only builds the
+                        // indicator visually — committing it would restart.
+                        if (canScrub) {
+                            val total = exoPlayer.duration.coerceAtLeast(1L)
+                            val deltaMs = (dragAmount / size.width) * total * 0.9f
+                            accumulatedMs += deltaMs
+                            seekFeedbackDeltaMs = accumulatedMs.toLong()
+                        }
                     }
                 }
                 .pointerInput(Unit) {
@@ -3591,11 +3860,12 @@ private fun VideoPlayerDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     SeekStepButton(label = "-10s") {
-                        val target = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
-                        exoPlayer.seekTo(target)
-                        positionMs = target
+                        if (canScrub) {
+                            val target = (exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)
+                            exoPlayer.seekTo(target)
+                            positionMs = target
+                        }
                     }
-
                     // White chip + fixed ink glyph: the player HUD sits on top
                     // of video, not on themed chrome, so this color is the
                     // same in light and dark mode by design.
@@ -3616,10 +3886,16 @@ private fun VideoPlayerDialog(
                     }
 
                     SeekStepButton(label = "+15s") {
-                        val target = (exoPlayer.currentPosition + 15_000L)
-                            .coerceAtMost(exoPlayer.duration.coerceAtLeast(0L))
-                        exoPlayer.seekTo(target)
-                        positionMs = target
+                        if (canScrub) {
+                            val total = exoPlayer.duration
+                            val target = if (total > 0L) {
+                                (exoPlayer.currentPosition + 15_000L).coerceAtMost(total)
+                            } else {
+                                exoPlayer.currentPosition + 15_000L
+                            }
+                            exoPlayer.seekTo(target)
+                            positionMs = target
+                        }
                     }
                 }
             }
@@ -3752,11 +4028,20 @@ private fun VideoPlayerDialog(
                             scrubPositionMs = value.toLong()
                         },
                         onValueChangeFinished = {
-                            exoPlayer.seekTo(scrubPositionMs)
-                            positionMs = scrubPositionMs
+                            // Only commit when the stream truly exposes a
+                            // seekable timeline; otherwise the slider can
+                            // collapse to a 0..1 range (unknown duration) and
+                            // "seeking" would restart from the very beginning.
+                            val total = exoPlayer.duration
+                            if (canScrub && total > 0L) {
+                                val target = scrubPositionMs.coerceIn(0L, total)
+                                exoPlayer.seekTo(target)
+                                positionMs = target
+                            }
                             scrubbing = false
                         },
                         valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
+                        enabled = canScrub && durationMs > 1000L,
                         colors = androidx.compose.material3.SliderDefaults.colors(
                             activeTrackColor = Color.White,
                             inactiveTrackColor = Color.White.copy(alpha = 0.24f),
@@ -3764,6 +4049,17 @@ private fun VideoPlayerDialog(
                         ),
                         modifier = Modifier.fillMaxWidth()
                     )
+
+                    if (!canScrub) {
+                        Text(
+                            text = stringResource(id = R.string.guest_seek_unavailable),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White.copy(alpha = 0.72f),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),

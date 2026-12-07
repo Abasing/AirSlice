@@ -16,9 +16,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
@@ -31,8 +33,10 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.Image
@@ -835,11 +839,21 @@ private fun CompactShareCard(
     val endpoint = displayUrl.substringAfter("://").ifBlank { displayUrl }
     val isReconnecting = uiState.serverStatus == ServerStatus.RECONNECTING
 
+    // The live/offline dim used to snap between 0.7 and 1.0 in a single
+    // frame; easing it reads as the card waking up with the server.
+    val cardAlpha by animateFloatAsState(
+        targetValue = if (isServerRunning) 1f else 0.7f,
+        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+        label = "shareCardAlpha"
+    )
+
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = AppColors.Surface1,
         border = BorderStroke(0.5.dp, AppColors.Hairline),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(cardAlpha)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -853,35 +867,74 @@ private fun CompactShareCard(
                 // light in BOTH themes so the dark QR modules keep their
                 // contrast for the guest's camera — that is why it ignores
                 // the dark palette.
+                val qrLive = uiState.qrCodeImage != null
+                val liveGlow by animateFloatAsState(
+                    targetValue = if (qrLive) 1f else 0f,
+                    animationSpec = tween(durationMillis = 460, easing = FastOutSlowInEasing),
+                    label = "qrLiveGlow"
+                )
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = QrTileColor,
                     onClick = onQrTap,
-                    enabled = uiState.qrCodeImage != null,
+                    enabled = qrLive,
                     modifier = Modifier.size(116.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        val qrImage = uiState.qrCodeImage
-                        // The QR fades and scales in the moment it is ready.
-                        // Fully qualified: inside this Row the RowScope
-                        // extension would otherwise shadow the call.
-                        //
                         // Null-safe on purpose: stopping the server clears
-                        // qrCodeImage while this tile is STILL composed inside
-                        // its shrink/fade exit — a bare !! here crashed the
-                        // app on every stop.
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = qrImage != null,
-                            enter = scaleIn(
-                                initialScale = 0.7f,
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioNoBouncy,
-                                    stiffness = Spring.StiffnessMedium
-                                )
-                            ) + fadeIn(tween(200)),
-                            exit = fadeOut(tween(120))
-                        ) {
-                            qrImage?.let { qr ->
+                        // qrCodeImage while this tile is STILL composing its
+                        // exit frames — a bare !! here crashed the app on
+                        // every stop. AnimatedContent captures the bitmap
+                        // value itself, so its exit frames stay safe too.
+                        val qrImage = uiState.qrCodeImage
+                        // Soft blue halo that blooms behind the QR the moment
+                        // the server comes alive, and recedes when it stops.
+                        if (liveGlow > 0.01f) {
+                            Box(
+                                modifier = Modifier
+                                    .size(112.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(
+                                        Brush.radialGradient(
+                                            colors = listOf(
+                                                IosBlue.copy(alpha = 0.30f * liveGlow),
+                                                Color.Transparent
+                                            ),
+                                            radius = 220f
+                                        )
+                                    )
+                            )
+                        }
+                        // The QR materializes with a springy scale+fade and
+                        // dissolves back to the idle Wi-Fi glyph on stop —
+                        // replacing the abrupt content swap.
+                        AnimatedContent(
+                            targetState = qrImage,
+                            transitionSpec = {
+                                if (targetState != null) {
+                                    (
+                                        fadeIn(tween(durationMillis = 240, delayMillis = 50)) +
+                                            scaleIn(
+                                                initialScale = 0.72f,
+                                                animationSpec = spring(
+                                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                    stiffness = Spring.StiffnessMediumLow
+                                                )
+                                            )
+                                        ).togetherWith(fadeOut(tween(durationMillis = 120)))
+                                } else {
+                                    (
+                                        fadeOut(tween(durationMillis = 170)) +
+                                            scaleOut(
+                                                targetScale = 0.84f,
+                                                animationSpec = tween(durationMillis = 170, easing = FastOutSlowInEasing)
+                                            )
+                                        ).togetherWith(fadeIn(tween(durationMillis = 60, delayMillis = 90)))
+                                }
+                            },
+                            label = "qrTileSwap"
+                        ) { qr ->
+                            if (qr != null) {
                                 Image(
                                     bitmap = qr,
                                     contentDescription = stringResource(id = R.string.server_url_label),
@@ -889,15 +942,14 @@ private fun CompactShareCard(
                                         .padding(10.dp)
                                         .fillMaxSize()
                                 )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.Wifi,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(28.dp),
+                                    tint = AppColors.TextPrimary
+                                )
                             }
-                        }
-                        if (qrImage == null) {
-                            Icon(
-                                imageVector = Icons.Filled.Wifi,
-                                contentDescription = null,
-                                modifier = Modifier.size(28.dp),
-                                tint = AppColors.TextPrimary
-                            )
                         }
                         Surface(
                             shape = RoundedCornerShape(6.dp),
@@ -2278,71 +2330,99 @@ private fun QrEnlargeSheet(
     uiState: HomeUiState,
     onDismiss: () -> Unit
 ) {
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = AppColors.Surface1,
-            border = BorderStroke(0.5.dp, AppColors.HairlineStrong)
+    // The platform Dialog default (an abrupt fade) read as cheap. The sheet
+    // now springs up from the share tile with a slight overshoot and plays
+    // the mirror shrink+fade on the way out — including for outside taps and
+    // the back gesture, which route through the same dismiss pipeline.
+    val appearState = remember { MutableTransitionState(false).apply { targetState = true } }
+    val scope = rememberCoroutineScope()
+
+    fun dismissAnimated() {
+        if (!appearState.targetState) return
+        appearState.targetState = false
+        scope.launch { delay(190); onDismiss() }
+    }
+
+    Dialog(onDismissRequest = { dismissAnimated() }) {
+        AnimatedVisibility(
+            visibleState = appearState,
+            enter = scaleIn(
+                initialScale = 0.82f,
+                animationSpec = spring(
+                    dampingRatio = 0.72f,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            ) + fadeIn(tween(durationMillis = 200)),
+            exit = scaleOut(
+                targetScale = 0.86f,
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+            ) + fadeOut(tween(durationMillis = 180))
         ) {
-            Column(
-                modifier = Modifier.padding(20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = AppColors.Surface1,
+                border = BorderStroke(0.5.dp, AppColors.HairlineStrong)
             ) {
-                Text(
-                    text = stringResource(id = R.string.qr_sheet_title),
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = AppColors.TextPrimary
-                )
-
-                uiState.qrCodeImage?.let { qr ->
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = Color.White
-                    ) {
-                        Image(
-                            bitmap = qr,
-                            contentDescription = stringResource(id = R.string.server_url_label),
-                            modifier = Modifier
-                                .padding(12.dp)
-                                .size(240.dp)
-                        )
-                    }
-                }
-
-                Text(
-                    text = (uiState.qrTargetUrl?.substringBefore("?") ?: "").toAsciiDigits(),
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFamily = FontFamily.Monospace,
-                    color = AppColors.AccentText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                if (uiState.isPinRequired && uiState.pinCode.isNotEmpty()) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     Text(
-                        text = stringResource(id = R.string.pin_prefix, uiState.pinCode.toAsciiDigits()),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        text = stringResource(id = R.string.qr_sheet_title),
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
                         color = AppColors.TextPrimary
                     )
-                }
 
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = AppColors.Surface2,
-                    onClick = onDismiss,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Box(modifier = Modifier.padding(vertical = 11.dp), contentAlignment = Alignment.Center) {
+                    uiState.qrCodeImage?.let { qr ->
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color.White
+                        ) {
+                            Image(
+                                bitmap = qr,
+                                contentDescription = stringResource(id = R.string.server_url_label),
+                                modifier = Modifier
+                                    .padding(12.dp)
+                                    .size(240.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = (uiState.qrTargetUrl?.substringBefore("?") ?: "").toAsciiDigits(),
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = FontFamily.Monospace,
+                        color = AppColors.AccentText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    if (uiState.isPinRequired && uiState.pinCode.isNotEmpty()) {
                         Text(
-                            text = stringResource(id = R.string.close),
-                            fontSize = 13.5.sp,
+                            text = stringResource(id = R.string.pin_prefix, uiState.pinCode.toAsciiDigits()),
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = AppColors.TextPrimary
                         )
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = AppColors.Surface2,
+                        onClick = { dismissAnimated() },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Box(modifier = Modifier.padding(vertical = 11.dp), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = stringResource(id = R.string.close),
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AppColors.TextPrimary
+                            )
+                        }
                     }
                 }
             }

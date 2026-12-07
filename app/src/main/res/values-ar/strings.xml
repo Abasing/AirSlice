@@ -81,6 +81,7 @@
 
     <!-- Settings Sections & Controls -->
     <string name="settings_title">الإعدادات</string>
+    <string name="section_sharing">المشاركة والضيوف</string>
     <string name="section_appearance">المظهر واللغة</string>
     <string name="section_security">الأمان والوصول</string>
     <string name="section_server_files">إعدادات الخادم والملفات</string>
@@ -217,6 +218,14 @@
     <string name="guest_filter_folders">المجلدات</string>
     <string name="guest_filter_subtitles">الترجمات</string>
     <string name="guest_play">تشغيل</string>
+    <string name="guest_options_title">خيارات</string>
+    <string name="guest_download">تنزيل</string>
+    <string name="guest_download_zip">تنزيل كملف ZIP</string>
+    <string name="guest_copy_link">نسخ الرابط</string>
+    <string name="guest_download_started">بدأ التنزيل — تحقق من شريط الإشعارات</string>
+    <string name="guest_download_failed">تعذّر بدء التنزيل</string>
+    <string name="guest_link_copied">تم نسخ الرابط</string>
+    <string name="guest_seek_unavailable">لا يمكن التنقل في هذا البث — حاويته لا تحتوي على فهرس تنقّل.</string>
     <string name="guest_watched_format">شوهد %1$s</string>
     <string name="guest_player_spec">%1$s • بث مباشر</string>
     <string name="guest_direct_stream">بث مباشر</string>

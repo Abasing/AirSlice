@@ -1,5 +1,6 @@
 package com.abasing.airslice.presentation.navigation
 
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -19,11 +20,13 @@ import com.abasing.airslice.presentation.ui.screens.SettingsScreen
 fun AppNavigation(
     navController: NavHostController = rememberNavController()
 ) {
-    // iOS push/pop with a true frame-reverse mirror: settings slides in from
-    // the right over home (which drifts left behind a soft fade), and closing
-    // runs the exact opposite — settings slides back out to the right while
-    // home fades back in. The fades kill the old "screen going inside" glitch
-    // where the incoming destination momentarily covered the outgoing one.
+    // iOS modal feel for the settings sheet: settings slides in from the
+    // right and slides back out to the right (a true frame-reverse), but the
+    // home screen underneath stays completely still. An earlier variant let
+    // home drift/fade along, which re-triggered the slide animation on every
+    // section (shared folders, connected devices) each time settings closed —
+    // the content visibly "replayed" itself for a change that did not need
+    // it. With a static home layer the lists never re-animate on return.
     val slideSpec = tween<IntOffset>(
         durationMillis = 320,
         easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
@@ -38,10 +41,12 @@ fun AppNavigation(
             slideInHorizontally(slideSpec) { full -> full } + fadeIn(fadeInSpec)
         },
         exitTransition = {
-            slideOutHorizontally(slideSpec) { full -> -full / 3 } + fadeOut(fadeOutSpec, targetAlpha = 0.4f)
+            // Keep home static while settings covers it.
+            ExitTransition.Keep
         },
         popEnterTransition = {
-            slideInHorizontally(slideSpec) { full -> -full / 3 } + fadeIn(fadeInSpec, initialAlpha = 0.4f)
+            // Keep home static when settings closes — no re-triggered motion.
+            ExitTransition.Keep
         },
         popExitTransition = {
             slideOutHorizontally(slideSpec) { full -> full } + fadeOut(fadeOutSpec)

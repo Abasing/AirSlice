@@ -81,6 +81,7 @@
 
     <!-- Settings Sections & Controls -->
     <string name="settings_title">Settings</string>
+    <string name="section_sharing">Sharing &amp; Guests</string>
     <string name="section_appearance">Appearance &amp; Language</string>
     <string name="section_security">Security &amp; Access</string>
     <string name="section_server_files">Server &amp; File Preferences</string>
@@ -218,6 +219,14 @@
     <string name="guest_filter_folders">Folders</string>
     <string name="guest_filter_subtitles">Subtitles</string>
     <string name="guest_play">Play</string>
+    <string name="guest_options_title">Options</string>
+    <string name="guest_download">Download</string>
+    <string name="guest_download_zip">Download as ZIP</string>
+    <string name="guest_copy_link">Copy link</string>
+    <string name="guest_download_started">Download started — check the notification shade</string>
+    <string name="guest_download_failed">Couldn\'t start the download</string>
+    <string name="guest_link_copied">Link copied</string>
+    <string name="guest_seek_unavailable">This stream can\'t be scrubbed — its container has no seek index.</string>
     <string name="guest_watched_format">%1$s watched</string>
     <string name="guest_player_spec">%1$s • Direct Stream</string>
     <string name="guest_direct_stream">Direct Stream</string>
