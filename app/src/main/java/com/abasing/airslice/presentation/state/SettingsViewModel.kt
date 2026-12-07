@@ -33,6 +33,8 @@ data class SettingsUiState(
     val connectionApprovalRequired: Boolean = false,
     /** Auto-off window in idle minutes with no guest connected (0 = off). */
     val autoOffIdleMinutes: Int = 0,
+    /** Guest IPs on the blocklist, managed from the Connection group. */
+    val blockedClientIps: Set<String> = emptySet(),
     /** The share name guests see in their discovery list (empty = model name). */
     val deviceName: String = "",
     /** Top-level storage folders offered in the share picker. */
@@ -97,6 +99,10 @@ class SettingsViewModel @Inject constructor(
             _uiState.value = _uiState.value.copy(deviceName = name)
         }.launchIn(viewModelScope)
 
+        settingsRepository.getBlockedClientIps().onEach { blocked ->
+            _uiState.value = _uiState.value.copy(blockedClientIps = blocked)
+        }.launchIn(viewModelScope)
+
         viewModelScope.launch(Dispatchers.IO) {
             val folders = fileManager.listTopLevelFolders().map { it.absolutePath }
             _uiState.value = _uiState.value.copy(topLevelFolders = folders)
@@ -106,6 +112,13 @@ class SettingsViewModel @Inject constructor(
     fun setAppTheme(theme: AppTheme) {
         viewModelScope.launch {
             settingsRepository.setAppTheme(theme)
+        }
+    }
+
+    /** Unblock a guest from the Connection group's blocked-devices row. */
+    fun unblockClientIp(ip: String) {
+        viewModelScope.launch {
+            settingsRepository.unblockClientIp(ip)
         }
     }
 

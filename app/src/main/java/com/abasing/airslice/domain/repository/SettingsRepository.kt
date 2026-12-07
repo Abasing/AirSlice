@@ -51,6 +51,12 @@ interface SettingsRepository {
     fun getTrustedApprovalIps(): Flow<Set<String>>
     suspend fun setTrustedApprovalIps(ips: Set<String>)
 
+    /** Guest IPs on the permanent blocklist — they get a bare 403 on every
+     *  request, before the login page, the PIN gate or any asset is served. */
+    fun getBlockedClientIps(): Flow<Set<String>>
+    suspend fun blockClientIp(ip: String)
+    suspend fun unblockClientIp(ip: String)
+
     /** Auto-off: stop the server after this many idle minutes with no connected
      *  guest. 0 = never auto-stop. */
     fun getAutoOffIdleMinutes(): Flow<Int>

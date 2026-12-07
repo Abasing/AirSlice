@@ -41,6 +41,9 @@ class SettingsRepositoryImpl @Inject constructor(
     private val _trustedApprovalIps = MutableStateFlow(
         prefs.getStringSet(KEY_TRUSTED_APPROVAL_IPS, null)?.toSet() ?: emptySet()
     )
+    private val _blockedClientIps = MutableStateFlow(
+        prefs.getStringSet(KEY_BLOCKED_CLIENT_IPS, null)?.toSet() ?: emptySet()
+    )
     private val _autoOffIdleMinutes = MutableStateFlow(prefs.getInt(KEY_AUTO_OFF_IDLE_MINUTES, 0))
     private val _deviceName = MutableStateFlow(prefs.getString(KEY_DEVICE_NAME, "").orEmpty())
 
@@ -123,6 +126,21 @@ class SettingsRepositoryImpl @Inject constructor(
         _trustedApprovalIps.value = ips
     }
 
+    override fun getBlockedClientIps(): Flow<Set<String>> = _blockedClientIps.asStateFlow()
+
+    override suspend fun blockClientIp(ip: String) {
+        val normalized = ip.trim().removePrefix("::ffff:")
+        if (normalized.isEmpty()) return
+        prefs.edit { putStringSet(KEY_BLOCKED_CLIENT_IPS, _blockedClientIps.value + normalized) }
+        _blockedClientIps.value = _blockedClientIps.value + normalized
+    }
+
+    override suspend fun unblockClientIp(ip: String) {
+        val normalized = ip.trim().removePrefix("::ffff:")
+        prefs.edit { putStringSet(KEY_BLOCKED_CLIENT_IPS, _blockedClientIps.value - normalized) }
+        _blockedClientIps.value = _blockedClientIps.value - normalized
+    }
+
     override fun getAutoOffIdleMinutes(): Flow<Int> = _autoOffIdleMinutes.asStateFlow()
 
     override suspend fun setAutoOffIdleMinutes(minutes: Int) {
@@ -175,6 +193,7 @@ class SettingsRepositoryImpl @Inject constructor(
         private const val KEY_PRIVATE_STREAM = "key_private_stream"
         private const val KEY_CONNECTION_APPROVAL = "key_connection_approval"
         private const val KEY_TRUSTED_APPROVAL_IPS = "key_trusted_approval_ips"
+        private const val KEY_BLOCKED_CLIENT_IPS = "key_blocked_client_ips"
         private const val KEY_AUTO_OFF_IDLE_MINUTES = "key_auto_off_idle_minutes"
         private const val KEY_DEVICE_NAME = "key_device_name"
     }

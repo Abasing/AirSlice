@@ -1,6 +1,7 @@
 package com.abasing.airslice.presentation.state
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -84,6 +85,8 @@ data class HomeUiState(
     val connectionApprovalRequired: Boolean = false,
     /** Auto-off: stop the server after N idle minutes with no guest (0 = off). */
     val autoOffIdleMinutes: Int = 0,
+    /** Guest IPs the host blacklisted — they are refused before the login page. */
+    val blockedClientIps: Set<String> = emptySet(),
     /** Recent activity feed (newest first), rendered below Connected devices. */
     val activityLog: List<ActivityLogEntry> = emptyList(),
     /** Most recent guest playback, powering the Home "Continue" chip. */
@@ -163,6 +166,13 @@ class HomeViewModel @Inject constructor(
 
     private val clientsWithTickerFlow = combine(sessionRepository.connectedClients, tickerFlow) { clients, _ -> clients }
 
+    // Last-rendered QR identity. The combine re-emits every second (uptime
+    // ticker); keeping the bitmap for an unchanged URL keeps the tile's
+    // AnimatedContent from re-triggering its entrance — the blink fix.
+    private var cachedQrUrl: String? = null
+    private var cachedQrBitmap: Bitmap? = null
+    private var cachedQrImage: ImageBitmap? = null
+
     init {
         // Collect reactive cache size emissions directly from ThumbnailGenerator
         thumbnailGenerator.cacheSizeBytesFlow.onEach { sizeBytes ->
@@ -212,6 +222,9 @@ class HomeViewModel @Inject constructor(
         }.launchIn(viewModelScope)
         watchResumeStore.entries.onEach { _ ->
             _uiState.value = _uiState.value.copy(lastWatched = watchResumeStore.lastWatched())
+        }.launchIn(viewModelScope)
+        settingsRepository.getBlockedClientIps().onEach { blocked ->
+            _uiState.value = _uiState.value.copy(blockedClientIps = blocked)
         }.launchIn(viewModelScope)
         viewModelScope.launch(Dispatchers.IO) {
             val folders = fileManager.listTopLevelFolders().map { it.absolutePath }
@@ -284,13 +297,24 @@ class HomeViewModel @Inject constructor(
                 }
             } else null
 
-            val qrBitmap = qrUrl?.let { url ->
-                qrCodeGenerator.generateQrCodeBitmap(url, 320)
-            }
-
-            // Pre-convert QR Bitmap to Compose ImageBitmap off the main UI thread
-            val qrImage = withContext(Dispatchers.Default) {
-                qrBitmap?.asImageBitmap()
+            // The uptime ticker re-runs this combine EVERY second. Rendering the
+            // QR from scratch each tick produced a new Bitmap instance each time,
+            // and the tile's AnimatedContent then replayed its spring-in once a
+            // second — the "QR keeps blinking" bug. Cache by URL: the bitmap is
+            // only re-rendered when the encoded URL actually changes.
+            val qrImage: ImageBitmap?
+            val qrBitmap: Bitmap?
+            if (qrUrl != null && qrUrl == cachedQrUrl && cachedQrImage != null) {
+                qrBitmap = cachedQrBitmap
+                qrImage = cachedQrImage
+            } else {
+                qrBitmap = qrUrl?.let { url -> qrCodeGenerator.generateQrCodeBitmap(url, 320) }
+                qrImage = withContext(Dispatchers.Default) {
+                    qrBitmap?.asImageBitmap()
+                }
+                cachedQrUrl = qrUrl
+                cachedQrBitmap = qrBitmap
+                cachedQrImage = qrImage
             }
 
             _uiState.value.copy(
@@ -477,6 +501,35 @@ class HomeViewModel @Inject constructor(
             .firstOrNull { it.sessionId == sessionId }
             ?.let { deviceFolderAccessManager.clearFor(it.ipAddress) }
         sessionRepository.revokeClientSession(sessionId)
+    }
+
+    /** Blocklist: drop the guest's live session AND refuse them at the gate
+     *  forever — a blocked IP answers 403 before the login page even loads. */
+    fun blockClient(ip: String) {
+        val normalized = ip.trim().removePrefix("::ffff:")
+        viewModelScope.launch {
+            settingsRepository.blockClientIp(normalized)
+            sessionRepository.revokeClientIp(normalized)
+            deviceFolderAccessManager.clearFor(normalized)
+        }
+    }
+
+    /** Remove an address from the blocklist; they can pair again like new. */
+    fun unblockClient(ip: String) {
+        viewModelScope.launch {
+            settingsRepository.unblockClientIp(ip.trim().removePrefix("::ffff:"))
+        }
+    }
+
+    /** Swipe the Continue chip away: forget that resume position for good. */
+    fun clearWatchEntry(entry: WatchResumeStore.Entry) {
+        watchResumeStore.clearPosition(entry.host, entry.path)
+        _uiState.value = _uiState.value.copy(lastWatched = watchResumeStore.lastWatched())
+    }
+
+    /** Subfolders of [path] for the share picker's drill-down browsing. */
+    suspend fun listSubfolders(path: String): List<String> = withContext(Dispatchers.IO) {
+        fileManager.listSubFolders(path).map { it.absolutePath }
     }
 
     /** Segmented Public/Private pill: Private = invisible to LAN discovery. */

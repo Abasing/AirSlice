@@ -67,6 +67,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Bolt
@@ -98,7 +99,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -106,6 +110,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -146,6 +151,7 @@ import com.abasing.airslice.domain.model.ServerStatus
 import com.abasing.airslice.presentation.state.HomeUiState
 import com.abasing.airslice.presentation.state.HomeViewModel
 import com.abasing.airslice.presentation.ui.theme.AppColors
+import com.abasing.airslice.presentation.ui.theme.LocalAppPalette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -468,7 +474,8 @@ fun HomeScreen(
             uiState = uiState,
             onDismiss = { showFoldersSheet = false },
             onToggleFolder = { viewModel.toggleSharedFolder(it) },
-            onShareEverything = { viewModel.clearSharedFolders() }
+            onShareEverything = { viewModel.clearSharedFolders() },
+            listSubfolders = { path -> viewModel.listSubfolders(path) }
         )
     }
 
@@ -625,7 +632,8 @@ fun HomeScreen(
                                     putExtra(GuestActivity.EXTRA_RESUME_POSITION_MS, last.positionMillis)
                                 }
                                 context.startActivity(intent)
-                            }
+                            },
+                            onClear = { viewModel.clearWatchEntry(last) }
                         )
                     }
                 }
@@ -644,7 +652,9 @@ fun HomeScreen(
                         uiState = uiState,
                         onOpenDeviceFolders = { folderAccessDevice = it },
                         onToggleSendPermission = { viewModel.toggleDeviceSendPermission(it) },
-                        onRevokeSession = { viewModel.revokeClientSession(it) }
+                        onRevokeSession = { viewModel.revokeClientSession(it) },
+                        onBlockClient = { viewModel.blockClient(it) },
+                        onUnblockClient = { viewModel.unblockClient(it) }
                     )
                 }
 
@@ -748,76 +758,117 @@ private fun WatchDeviceCard(onOpen: () -> Unit) {
 }
 
 /** "Continue • title (17:33) — Resume" chip synced with the guest player. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ContinueWatchingChip(
     entry: WatchResumeStore.Entry,
-    onResume: () -> Unit
+    onResume: () -> Unit,
+    onClear: () -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = AppColors.Surface1,
-        border = BorderStroke(0.5.dp, AppColors.Hairline),
-        onClick = onResume,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+    // Swipe left OR right to clear the resume card for good — until then it
+    // persists by design. The red swipe backdrop spells "discard", the chip
+    // itself stays the calm tap-to-resume surface.
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            if (value == SwipeToDismissBoxValue.StartToEnd ||
+                value == SwipeToDismissBoxValue.EndToStart
+            ) {
+                onClear()
+                true
+            } else {
+                false
+            }
+        }
+    )
+    SwipeToDismissBox(
+        state = dismissState,
+        enableDismissFromStartToEnd = true,
+        enableDismissFromEndToStart = true,
+        backgroundContent = {
             Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = AppColors.IosBlue.copy(alpha = 0.15f)
+                shape = RoundedCornerShape(14.dp),
+                color = AppColors.TintRed,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(
-                    imageVector = Icons.Filled.PlayArrow,
-                    contentDescription = null,
-                    modifier = Modifier
-                        .padding(4.dp)
-                        .size(14.dp),
-                    tint = AppColors.AccentText
-                )
+                Box(contentAlignment = Alignment.CenterEnd) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = null,
+                        modifier = Modifier
+                            .padding(horizontal = 18.dp)
+                            .size(16.dp),
+                        tint = AppColors.IosRed
+                    )
+                }
             }
+        }
+    ) {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = AppColors.Surface1,
+            border = BorderStroke(0.5.dp, AppColors.Hairline),
+            onClick = onResume,
+            modifier = Modifier.fillMaxWidth()
+        ) {
             Row(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = AppColors.IosBlue.copy(alpha = 0.15f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier
+                            .padding(4.dp)
+                            .size(14.dp),
+                        tint = AppColors.AccentText
+                    )
+                }
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = stringResource(id = R.string.continue_label),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AppColors.AccentText,
+                        maxLines = 1
+                    )
+                    Text(
+                        text = "•",
+                        fontSize = 12.5.sp,
+                        color = AppColors.TextTertiary
+                    )
+                    Text(
+                        text = entry.name.substringBeforeLast('.'),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = AppColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Text(
+                        text = "(${formatWatchDuration(entry.positionMillis).toAsciiDigits()})",
+                        fontSize = 12.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = AppColors.TextSecondary,
+                        maxLines = 1
+                    )
+                }
                 Text(
-                    text = stringResource(id = R.string.continue_label),
-                    fontSize = 12.5.sp,
+                    text = stringResource(id = R.string.resume),
+                    fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = AppColors.AccentText,
-                    maxLines = 1
-                )
-                Text(
-                    text = "•",
-                    fontSize = 12.5.sp,
-                    color = AppColors.TextTertiary
-                )
-                Text(
-                    text = entry.name.substringBeforeLast('.'),
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = AppColors.TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                Text(
-                    text = "(${formatWatchDuration(entry.positionMillis).toAsciiDigits()})",
-                    fontSize = 12.5.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = AppColors.TextSecondary,
-                    maxLines = 1
+                    color = AppColors.TextSecondary
                 )
             }
-            Text(
-                text = stringResource(id = R.string.resume),
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = AppColors.TextSecondary
-            )
         }
     }
 }
@@ -1346,13 +1397,15 @@ private fun SharedFoldersSection(
     }
 }
 
-/** Connected devices with per-device folder access pills and upload toggles. */
+/** Connected devices with per-device folder access pills, send toggles and block. */
 @Composable
 private fun ConnectedDevicesSection(
     uiState: HomeUiState,
     onOpenDeviceFolders: (ConnectedClient) -> Unit,
     onToggleSendPermission: (String) -> Unit,
-    onRevokeSession: (String) -> Unit
+    onRevokeSession: (String) -> Unit,
+    onBlockClient: (String) -> Unit,
+    onUnblockClient: (String) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -1400,11 +1453,14 @@ private fun ConnectedDevicesSection(
                         DeviceRow(
                             client = client,
                             uiState = uiState,
+                            isBlocked = client.ipAddress.trim().removePrefix("::ffff:") in uiState.blockedClientIps,
                             onOpenFolders = { onOpenDeviceFolders(client) },
                             onToggleSend = {
                                 onToggleSendPermission(client.ipAddress.trim().removePrefix("::ffff:"))
                             },
-                            onRevoke = { onRevokeSession(client.sessionId) }
+                            onRevoke = { onRevokeSession(client.sessionId) },
+                            onBlock = { onBlockClient(client.ipAddress.trim().removePrefix("::ffff:")) },
+                            onUnblock = { onUnblockClient(client.ipAddress.trim().removePrefix("::ffff:")) }
                         )
                         if (index < uiState.connectedClients.lastIndex) {
                             Box(
@@ -1426,9 +1482,12 @@ private fun ConnectedDevicesSection(
 private fun DeviceRow(
     client: ConnectedClient,
     uiState: HomeUiState,
+    isBlocked: Boolean,
     onOpenFolders: () -> Unit,
     onToggleSend: () -> Unit,
-    onRevoke: () -> Unit
+    onRevoke: () -> Unit,
+    onBlock: () -> Unit,
+    onUnblock: () -> Unit
 ) {
     val (activityType, targetFileName) = client.currentActivity
 
@@ -1548,6 +1607,25 @@ private fun DeviceRow(
                 )
             }
 
+            // Block / Unblock — blacklisting revokes the live session AND
+            // refuses the address at the server gate from now on.
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (isBlocked) AppColors.TintGreen else AppColors.TintRed,
+                onClick = if (isBlocked) onUnblock else onBlock
+            ) {
+                Text(
+                    text = stringResource(
+                        id = if (isBlocked) R.string.unblock_action else R.string.block_action
+                    ),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isBlocked) AppColors.IosGreen else AppColors.IosRed,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                )
+            }
+
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = AppColors.IosRed.copy(alpha = 0.14f),
@@ -1650,9 +1728,10 @@ private fun FloatingDock(
 ) {
     // The whole dock lives on ONE shared background — a single pill container
     // holding all three controls, the same segmented treatment as the web
-    // guest UI's sort control (one surface, inner pills, circular end button).
-    // Status sits left, the Start/Stop action is a filled text pill (no power
-    // glyph — it read like a VPN app), settings is the quiet circular segment.
+    // guest UI's sort control. All three segments share the SAME silhouette:
+    // 48dp-tall fully-rounded pills, so the status segment reads as a pill,
+    // the Start/Stop action is a wide filled pill, and settings is a compact
+    // outline pill instead of a lonely circle.
     Surface(
         shape = RoundedCornerShape(50),
         color = AppColors.Surface2,
@@ -1675,7 +1754,7 @@ private fun FloatingDock(
                 onClick = onOpenInspector,
                 modifier = Modifier
                     .weight(1f)
-                    .height(50.dp)
+                    .height(48.dp)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp),
@@ -1713,9 +1792,12 @@ private fun FloatingDock(
                 }
             }
 
-            // Start/Stop pill — the primary dock action. Presses bounce: the
-            // pill scales down on touch and springs back on release, so
-            // flipping the server FEELS like a real control.
+            // Start/Stop pill — the primary dock action, painted with the
+            // palette's power gradients: vivid blue while off, a green→blue
+            // "live" gradient while running. Gray-on-gray read like a dead
+            // control; this reads like the server state it carries. Presses
+            // bounce: the pill scales down on touch and springs back on
+            // release, so flipping the server FEELS like a real control.
             val startInteraction = remember { MutableInteractionSource() }
             val startPressed by startInteraction.collectIsPressedAsState()
             val startScale by animateFloatAsState(
@@ -1726,18 +1808,28 @@ private fun FloatingDock(
                 ),
                 label = "startPillScale"
             )
+            val powerGradient = if (isServerRunning) {
+                LocalAppPalette.current.powerOnGradient
+            } else {
+                LocalAppPalette.current.powerOffGradient
+            }
             Surface(
                 shape = RoundedCornerShape(50),
-                color = if (isServerRunning) AppColors.Surface3 else AppColors.IosBlue,
+                color = Color.Transparent,
                 onClick = onToggleServer,
                 interactionSource = startInteraction,
                 modifier = Modifier
-                    .height(50.dp)
+                    .height(48.dp)
                     .graphicsLayer { scaleX = startScale; scaleY = startScale }
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier.padding(horizontal = 26.dp)
+                    modifier = Modifier
+                        .background(
+                            Brush.linearGradient(powerGradient),
+                            RoundedCornerShape(50)
+                        )
+                        .padding(horizontal = 26.dp)
                 ) {
                     Text(
                         text = stringResource(
@@ -1745,19 +1837,25 @@ private fun FloatingDock(
                         ),
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (isServerRunning) AppColors.TextPrimary else Color.White
+                        color = Color.White
                     )
                 }
             }
 
-            // Settings — quiet circular segment on the same background.
+            // Settings — a compact outline pill on the same background: same
+            // height and rounding as the Start/Stop pill, so the whole dock
+            // reads as one control family instead of pill + two circles.
             Surface(
-                shape = CircleShape,
+                shape = RoundedCornerShape(50),
                 color = Color.Transparent,
+                border = BorderStroke(0.5.dp, AppColors.HairlineStrong),
                 onClick = onOpenSettings,
-                modifier = Modifier.size(50.dp)
+                modifier = Modifier.height(48.dp)
             ) {
-                Box(contentAlignment = Alignment.Center) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 19.dp)
+                ) {
                     Icon(
                         imageVector = Icons.Filled.Settings,
                         contentDescription = stringResource(id = R.string.settings_title),
@@ -1886,8 +1984,19 @@ private fun ScopedFoldersSheet(
     uiState: HomeUiState,
     onDismiss: () -> Unit,
     onToggleFolder: (String) -> Unit,
-    onShareEverything: () -> Unit
+    onShareEverything: () -> Unit,
+    listSubfolders: suspend (String) -> List<String>
 ) {
+    // Drill-down browsing: tap a folder's chevron to descend into its
+    // subfolders, the back row climbs one level up. Every level's folders
+    // toggle straight into the shared set, so a deep folder can be shared
+    // without sharing its whole parent.
+    var browsingPath by remember { mutableStateOf<String?>(null) }
+    val subFolders by produceState<List<String>?>(initialValue = null, key1 = browsingPath) {
+        value = null
+        value = browsingPath?.let { listSubfolders(it) }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -1916,51 +2025,100 @@ private fun ScopedFoldersSheet(
                 )
             }
 
-            if (uiState.topLevelFolders.isEmpty()) {
-                Text(
-                    text = stringResource(id = R.string.shared_folders_none_found),
-                    fontSize = 13.sp,
-                    color = AppColors.TextSecondary,
-                    modifier = Modifier.padding(vertical = 12.dp)
-                )
-            } else {
-                uiState.topLevelFolders.forEach { folderPath ->
-                    val active = folderPath in uiState.sharedFolders
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = AppColors.Surface2,
-                        border = BorderStroke(0.5.dp, AppColors.Hairline),
-                        onClick = { onToggleFolder(folderPath) },
-                        modifier = Modifier.fillMaxWidth()
+            // Breadcrumb / back row while browsing inside a folder.
+            if (browsingPath != null) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = AppColors.Surface2,
+                    border = BorderStroke(0.5.dp, AppColors.Hairline),
+                    onClick = { browsingPath = null },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = File(folderPath).name,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = AppColors.TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = stringResource(id = R.string.folder_item_subtitle),
-                                    fontSize = 11.5.sp,
-                                    color = AppColors.TextSecondary,
-                                    maxLines = 1
-                                )
-                            }
-                            OledSwitch(checked = active, onCheckedChange = { onToggleFolder(folderPath) })
-                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                            tint = AppColors.AccentText
+                        )
+                        Text(
+                            text = stringResource(id = R.string.folder_up_one_level),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = AppColors.AccentText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = File(browsingPath ?: "").name,
+                            fontSize = 11.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = AppColors.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            if (browsingPath == null) {
+                if (uiState.topLevelFolders.isEmpty()) {
+                    Text(
+                        text = stringResource(id = R.string.shared_folders_none_found),
+                        fontSize = 13.sp,
+                        color = AppColors.TextSecondary,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                } else {
+                    uiState.topLevelFolders.forEach { folderPath ->
+                        FolderPickerRow(
+                            folderPath = folderPath,
+                            active = folderPath in uiState.sharedFolders,
+                            canDescend = true,
+                            onToggle = { onToggleFolder(folderPath) },
+                            onDescend = { browsingPath = folderPath }
+                        )
+                    }
+                }
+            } else {
+                val subs = subFolders
+                if (subs == null) {
+                    // Listing in flight — a quiet placeholder keeps the row height.
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "…",
+                            fontSize = 14.sp,
+                            color = AppColors.TextTertiary
+                        )
+                    }
+                } else if (subs.isEmpty()) {
+                    Text(
+                        text = stringResource(id = R.string.folder_no_subfolders),
+                        fontSize = 13.sp,
+                        color = AppColors.TextSecondary,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                } else {
+                    subs.forEach { folderPath ->
+                        FolderPickerRow(
+                            folderPath = folderPath,
+                            active = folderPath in uiState.sharedFolders,
+                            canDescend = true,
+                            onToggle = { onToggleFolder(folderPath) },
+                            onDescend = { browsingPath = folderPath }
+                        )
                     }
                 }
             }
@@ -1993,6 +2151,72 @@ private fun ScopedFoldersSheet(
                     )
                 }
             }
+        }
+    }
+}
+
+/** One folder row of the share picker: toggle switch + drill-down chevron. */
+@Composable
+private fun FolderPickerRow(
+    folderPath: String,
+    active: Boolean,
+    canDescend: Boolean,
+    onToggle: () -> Unit,
+    onDescend: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = AppColors.Surface2,
+        border = BorderStroke(0.5.dp, AppColors.Hairline),
+        onClick = onToggle,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Folder,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = if (active) AppColors.AccentText else AppColors.TextTertiary
+                )
+                Text(
+                    text = File(folderPath).name,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AppColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            if (canDescend) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = AppColors.TintBlue,
+                    onClick = onDescend
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = stringResource(id = R.string.folder_browse_subfolders),
+                        modifier = Modifier
+                            .padding(5.dp)
+                            .size(14.dp),
+                        tint = AppColors.AccentText
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            OledSwitch(checked = active, onCheckedChange = { onToggle() })
         }
     }
 }

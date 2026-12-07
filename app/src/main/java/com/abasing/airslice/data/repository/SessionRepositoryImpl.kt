@@ -40,4 +40,8 @@ class SessionRepositoryImpl @Inject constructor(
     override fun revokeClientSession(sessionId: String) {
         connectedSessionManager.revokeSession(sessionId)
     }
+
+    override fun revokeClientIp(clientIp: String) {
+        connectedSessionManager.revokeSessionForIp(clientIp)
+    }
 }

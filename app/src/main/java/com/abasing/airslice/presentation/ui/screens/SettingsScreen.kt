@@ -2,12 +2,16 @@ package com.abasing.airslice.presentation.ui.screens
 
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,6 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.HowToReg
 import androidx.compose.material.icons.filled.Timer
@@ -57,6 +62,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
@@ -77,6 +83,7 @@ import com.abasing.airslice.R
 import com.abasing.airslice.domain.model.AppLanguage
 import com.abasing.airslice.domain.model.AppTheme
 import com.abasing.airslice.presentation.state.SettingsViewModel
+import com.abasing.airslice.presentation.ui.theme.AppColors
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -93,11 +100,12 @@ fun SettingsScreen(
     // predictive-back zoom — the "screen shrinks into itself" effect.
     BackHandler { onNavigateBack() }
 
-    var showThemeDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showPortDialog by remember { mutableStateOf(false) }
     var showNameDialog by remember { mutableStateOf(false) }
     var expandedSharedFolders by remember { mutableStateOf(false) }
+    // Blocklist manager row expansion inside the Connection group card.
+    var expandedBlocked by remember { mutableStateOf(false) }
 
     if (showNameDialog) {
         NameDialog(
@@ -108,17 +116,6 @@ fun SettingsScreen(
                 showNameDialog = false
             },
             onDismiss = { showNameDialog = false }
-        )
-    }
-
-    if (showThemeDialog) {
-        ThemeSelectionDialog(
-            currentTheme = uiState.appTheme,
-            onSelectTheme = { selectedTheme ->
-                viewModel.setAppTheme(selectedTheme)
-                showThemeDialog = false
-            },
-            onDismiss = { showThemeDialog = false }
         )
     }
 
@@ -179,7 +176,11 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
 
-            // Section 1: Sharing & Guests
+            // Section 1: Connection & Access — the PIN gate, one-tap approval,
+            // incoming files, discovery (Private Stream), the port and the
+            // blocklist share ONE grouped container: a single rounded surface
+            // with hairline row dividers, exactly the treatment the guest web
+            // UI uses for its "Dates" grouping.
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = stringResource(id = R.string.section_sharing),
@@ -189,12 +190,12 @@ fun SettingsScreen(
                     modifier = Modifier.padding(start = 4.dp)
                 )
 
-                // Item 4b: Shared Folders — restrict what guests can see
+                // Shared Folders — restrict what guests can see. Its own card
+                // because it carries the expandable folder picker.
                 Card(
                     shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                    ),
+                    colors = CardDefaults.cardColors(containerColor = AppColors.Surface1),
+                    border = BorderStroke(0.5.dp, AppColors.Hairline),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column {
@@ -221,13 +222,7 @@ fun SettingsScreen(
                                 )
                             },
                             leadingContent = {
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.primaryContainer),
-                                    contentAlignment = Alignment.Center
-                                ) {
+                                SettingsRowIcon {
                                     Icon(
                                         imageVector = Icons.Filled.Folder,
                                         contentDescription = "Shared Folders",
@@ -301,209 +296,206 @@ fun SettingsScreen(
                     }
                 }
 
+                // The grouped access panel: every guest-gate control on one
+                // shared background.
+                SettingsGroupCard {
+                    SettingsSwitchRow(
+                        icon = {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_lock),
+                                contentDescription = "Security",
+                                modifier = Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        },
+                        title = stringResource(id = R.string.require_pin_title),
+                        subtitle = stringResource(id = R.string.require_pin_desc),
+                        checked = uiState.requirePinAuth,
+                        onCheckedChange = { viewModel.setRequirePinAuth(it) }
+                    )
 
-                // Item 3: Require PIN Auth Switch
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    ListItem(
-                        headlineContent = {
-                            Text(
-                                text = stringResource(id = R.string.require_pin_title),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp
+                    SettingsGroupDivider()
+
+                    // One-tap sign-in: the host explicitly approves every new
+                    // guest after the PIN phase; trusted devices skip it.
+                    SettingsSwitchRow(
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Filled.HowToReg,
+                                contentDescription = "Approval",
+                                modifier = Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.primary
                             )
                         },
-                        supportingContent = {
-                            Text(
-                                text = stringResource(id = R.string.require_pin_desc),
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                        title = stringResource(id = R.string.connection_approval_title),
+                        subtitle = stringResource(id = R.string.connection_approval_desc),
+                        checked = uiState.connectionApprovalRequired,
+                        onCheckedChange = { viewModel.setConnectionApprovalRequired(it) }
+                    )
+
+                    SettingsGroupDivider()
+
+                    SettingsSwitchRow(
+                        icon = {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_upload),
+                                contentDescription = "Incoming Files",
+                                modifier = Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.primary
                             )
                         },
-                        leadingContent = {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
+                        title = stringResource(id = R.string.accept_incoming_title),
+                        subtitle = stringResource(id = R.string.accept_incoming_desc),
+                        checked = uiState.acceptIncomingFiles,
+                        onCheckedChange = { viewModel.setAcceptIncomingFiles(it) }
+                    )
+
+                    SettingsGroupDivider()
+
+                    // Private Stream — opt out of automatic LAN discovery
+                    // (UDP + mDNS stay silent); manual address + PIN still work.
+                    SettingsSwitchRow(
+                        icon = {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_lock),
+                                contentDescription = "Private Stream",
+                                modifier = Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        },
+                        title = stringResource(id = R.string.private_stream_title),
+                        subtitle = stringResource(id = R.string.private_stream_desc),
+                        checked = uiState.privateStream,
+                        onCheckedChange = { viewModel.setPrivateStream(it) }
+                    )
+
+                    SettingsGroupDivider()
+
+                    // Server port — value row with the live port number.
+                    val portAscii = uiState.serverPort.toString().toAsciiDigits()
+                    SettingsRow(
+                        icon = {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_numbers),
+                                contentDescription = "Port",
+                                modifier = Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        },
+                        title = stringResource(id = R.string.server_port_title),
+                        subtitle = stringResource(id = R.string.server_port_desc_format, portAscii),
+                        onClick = { showPortDialog = true }
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = null,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .rotate(180f),
+                            tint = AppColors.TextTertiary
+                        )
+                    }
+
+                    SettingsGroupDivider()
+
+                    // Blocklist manager: expand to see (and unblock) every
+                    // blacklisted guest address.
+                    Column {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { expandedBlocked = !expandedBlocked }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            SettingsRowIcon {
                                 Icon(
-                                    painter = painterResource(id = R.drawable.ic_lock),
-                                    contentDescription = "Security",
+                                    imageVector = Icons.Filled.Block,
+                                    contentDescription = "Blocked devices",
                                     modifier = Modifier.size(20.dp),
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             }
-                        },
-                        trailingContent = {
-                            Switch(
-                                checked = uiState.requirePinAuth,
-                                onCheckedChange = { viewModel.setRequirePinAuth(it) }
-                            )
-                        }
-                    )
-                }
-
-
-                // One-tap sign-in: the host explicitly approves every new guest
-                // after the PIN phase (foreground dialog, background notification);
-                // devices trusted once skip the prompt forever.
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    ListItem(
-                        headlineContent = {
-                            Text(
-                                text = stringResource(id = R.string.connection_approval_title),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp
-                            )
-                        },
-                        supportingContent = {
-                            Text(
-                                text = stringResource(id = R.string.connection_approval_desc),
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        leadingContent = {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.HowToReg,
-                                    contentDescription = "Approval",
-                                    modifier = Modifier.size(20.dp),
-                                    tint = MaterialTheme.colorScheme.primary
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(id = R.string.blocked_devices_title),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (uiState.blockedClientIps.isEmpty()) {
+                                        stringResource(id = R.string.blocked_devices_summary_zero)
+                                    } else {
+                                        stringResource(
+                                            id = R.string.blocked_devices_summary_format,
+                                            uiState.blockedClientIps.size.toString().toAsciiDigits()
+                                        )
+                                    },
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                        },
-                        trailingContent = {
-                            Switch(
-                                checked = uiState.connectionApprovalRequired,
-                                onCheckedChange = { viewModel.setConnectionApprovalRequired(it) }
-                            )
-                        }
-                    )
-                }
-
-
-                // Item 3b: Accept incoming files from guests (default OFF —
-                // the host must explicitly allow guest uploads, and every
-                // transfer additionally raises a live approval prompt).
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    ListItem(
-                        headlineContent = {
-                            Text(
-                                text = stringResource(id = R.string.accept_incoming_title),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp
-                            )
-                        },
-                        supportingContent = {
-                            Text(
-                                text = stringResource(id = R.string.accept_incoming_desc),
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        leadingContent = {
-                            Box(
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = null,
                                 modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_upload),
-                                    contentDescription = "Incoming Files",
-                                    modifier = Modifier.size(20.dp),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        },
-                        trailingContent = {
-                            Switch(
-                                checked = uiState.acceptIncomingFiles,
-                                onCheckedChange = { viewModel.setAcceptIncomingFiles(it) }
+                                    .size(16.dp)
+                                    .rotate(if (expandedBlocked) 90f else 180f),
+                                tint = AppColors.TextTertiary
                             )
                         }
-                    )
-                }
 
-
-                // Item 3c: Private Stream — opt out of automatic discovery.
-                // When ON, the LAN announcer (UDP + mDNS) stays silent so this
-                // phone never appears in another device's "detected hosts"
-                // list; manual address + PIN connections are unaffected.
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    ListItem(
-                        headlineContent = {
-                            Text(
-                                text = stringResource(id = R.string.private_stream_title),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp
-                            )
-                        },
-                        supportingContent = {
-                            Text(
-                                text = stringResource(id = R.string.private_stream_desc),
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        leadingContent = {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_lock),
-                                    contentDescription = "Private Stream",
-                                    modifier = Modifier.size(20.dp),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = expandedBlocked,
+                            enter = androidx.compose.animation.expandVertically(
+                                animationSpec = tween(220, easing = FastOutSlowInEasing)
+                            ) + androidx.compose.animation.fadeIn(tween(180)),
+                            exit = androidx.compose.animation.shrinkVertically(
+                                animationSpec = tween(200, easing = FastOutSlowInEasing)
+                            ) + androidx.compose.animation.fadeOut(tween(140))
+                        ) {
+                            Column(modifier = Modifier.padding(bottom = 10.dp)) {
+                                if (uiState.blockedClientIps.isEmpty()) {
+                                    Text(
+                                        text = stringResource(id = R.string.blocked_devices_none),
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                    )
+                                } else {
+                                    uiState.blockedClientIps.sorted().forEach { ip ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = ip.toAsciiDigits(),
+                                                fontSize = 13.sp,
+                                                fontFamily = FontFamily.Monospace,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            TextButton(onClick = { viewModel.unblockClientIp(ip) }) {
+                                                Text(
+                                                    text = stringResource(id = R.string.unblock_action),
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                        },
-                        trailingContent = {
-                            Switch(
-                                checked = uiState.privateStream,
-                                onCheckedChange = { viewModel.setPrivateStream(it) }
-                            )
                         }
-                    )
+                    }
                 }
-
             }
 
             // Section 2: Server & File Preferences
@@ -516,111 +508,81 @@ fun SettingsScreen(
                     modifier = Modifier.padding(start = 4.dp)
                 )
 
-                // Device name: the share name guests see in their discovery
-                // list. Editing it re-announces to the network immediately.
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showNameDialog = true }
-                ) {
-                    ListItem(
-                        headlineContent = {
-                            Text(
-                                text = stringResource(id = R.string.device_name_title),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp
+                SettingsGroupCard {
+                    // Device name: editing re-announces to the network live.
+                    SettingsRow(
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Filled.Badge,
+                                contentDescription = "Device name",
+                                modifier = Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.primary
                             )
                         },
-                        supportingContent = {
-                            Text(
-                                text = uiState.deviceName.ifBlank { Build.MODEL ?: "" },
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                        title = stringResource(id = R.string.device_name_title),
+                        subtitle = uiState.deviceName.ifBlank { Build.MODEL ?: "" },
+                        onClick = { showNameDialog = true }
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = null,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .rotate(180f),
+                            tint = AppColors.TextTertiary
+                        )
+                    }
+
+                    SettingsGroupDivider()
+
+                    SettingsSwitchRow(
+                        icon = {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_stay_current_portrait),
+                                contentDescription = "Keep Screen On",
+                                modifier = Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.primary
                             )
                         },
-                        leadingContent = {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Badge,
-                                    contentDescription = "Device name",
-                                    modifier = Modifier.size(20.dp),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
+                        title = stringResource(id = R.string.keep_screen_on_title),
+                        subtitle = stringResource(id = R.string.keep_screen_on_desc),
+                        checked = uiState.keepScreenOn,
+                        onCheckedChange = { viewModel.setKeepScreenOn(it) }
+                    )
+
+                    SettingsGroupDivider()
+
+                    SettingsSwitchRow(
+                        icon = {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_visibility),
+                                contentDescription = "Hidden Files",
+                                modifier = Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        },
+                        title = stringResource(id = R.string.show_hidden_title),
+                        subtitle = stringResource(id = R.string.show_hidden_desc),
+                        checked = uiState.showHiddenFiles,
+                        onCheckedChange = { viewModel.setShowHiddenFiles(it) }
                     )
                 }
+            }
 
-                // Item 6: Keep Screen On Switch
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    ListItem(
-                        headlineContent = {
-                            Text(
-                                text = stringResource(id = R.string.keep_screen_on_title),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp
-                            )
-                        },
-                        supportingContent = {
-                            Text(
-                                text = stringResource(id = R.string.keep_screen_on_desc),
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        leadingContent = {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_stay_current_portrait),
-                                    contentDescription = "Keep Screen On",
-                                    modifier = Modifier.size(20.dp),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        },
-                        trailingContent = {
-                            Switch(
-                                checked = uiState.keepScreenOn,
-                                onCheckedChange = { viewModel.setKeepScreenOn(it) }
-                            )
-                        }
-                    )
-                }
+            // Section 3: Appearance & Language — theme and auto-off ride the
+            // SAME grouped card (one shared background, hairline divider),
+            // and both use inline segmented controls instead of dialogs.
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = stringResource(id = R.string.section_appearance),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(start = 4.dp)
+                )
 
-                // Auto-off: politely stop the server when nobody is using it.
-                // Inline chip selector — no dialog, the effect of each choice
-                // is spelled out right under the chips.
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                SettingsGroupCard {
+                    // Theme: System / Light / Dark chips, no dialog hop.
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -631,13 +593,74 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
+                            SettingsRowIcon {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_palette),
+                                    contentDescription = "Theme Icon",
+                                    modifier = Modifier.size(20.dp),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(id = R.string.theme_setting_title),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = stringResource(id = uiState.appTheme.titleRes),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            AppTheme.entries.forEach { theme ->
+                                val selected = uiState.appTheme == theme
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (selected) MaterialTheme.colorScheme.primary
+                                    else AppColors.Surface2,
+                                    onClick = { viewModel.setAppTheme(theme) },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        text = stringResource(id = theme.titleRes),
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        textAlign = TextAlign.Center,
+                                        color = if (selected) MaterialTheme.colorScheme.onPrimary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 10.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    SettingsGroupDivider()
+
+                    // Auto-off: same inline chip selector, now sharing the
+                    // theme's grouped background.
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SettingsRowIcon {
                                 Icon(
                                     imageVector = Icons.Filled.Timer,
                                     contentDescription = "Auto off",
@@ -649,7 +672,7 @@ fun SettingsScreen(
                                 Text(
                                     text = stringResource(id = R.string.auto_off_title),
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp,
+                                    fontSize = 15.5.sp,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
@@ -678,7 +701,7 @@ fun SettingsScreen(
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
                                     color = if (selected) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    else AppColors.Surface2,
                                     onClick = { viewModel.setAutoOffIdleMinutes(minutes) },
                                     modifier = Modifier.weight(1f)
                                 ) {
@@ -699,209 +722,31 @@ fun SettingsScreen(
                     }
                 }
 
-
-                // Item 5: Server Port Selection
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showPortDialog = true }
-                ) {
-                    val portAscii = uiState.serverPort.toString().toAsciiDigits()
-                    ListItem(
-                        headlineContent = {
-                            Text(
-                                text = stringResource(id = R.string.server_port_title),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp
+                // Language keeps its selection dialog behind a value row.
+                SettingsGroupCard {
+                    SettingsRow(
+                        icon = {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_language),
+                                contentDescription = "Language Icon",
+                                modifier = Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.primary
                             )
                         },
-                        supportingContent = {
-                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                Text(
-                                    text = stringResource(id = R.string.server_port_desc_format, portAscii),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontSize = 12.sp,
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        localeList = androidx.compose.ui.text.intl.LocaleList("en"),
-                                        fontFeatureSettings = "tnum"
-                                    )
-                                )
-                            }
-                        },
-                        leadingContent = {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_numbers),
-                                    contentDescription = "Port",
-                                    modifier = Modifier.size(20.dp),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                    )
+                        title = stringResource(id = R.string.language_setting_title),
+                        subtitle = stringResource(id = uiState.appLanguage.titleRes),
+                        onClick = { showLanguageDialog = true }
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = null,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .rotate(180f),
+                            tint = AppColors.TextTertiary
+                        )
+                    }
                 }
-
-
-                // Item 4: Show Hidden Files Switch
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    ListItem(
-                        headlineContent = {
-                            Text(
-                                text = stringResource(id = R.string.show_hidden_title),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp
-                            )
-                        },
-                        supportingContent = {
-                            Text(
-                                text = stringResource(id = R.string.show_hidden_desc),
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        leadingContent = {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_visibility),
-                                    contentDescription = "Hidden Files",
-                                    modifier = Modifier.size(20.dp),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        },
-                        trailingContent = {
-                            Switch(
-                                checked = uiState.showHiddenFiles,
-                                onCheckedChange = { viewModel.setShowHiddenFiles(it) }
-                            )
-                        }
-                    )
-                }
-
-
-            }
-
-            // Section 3: Appearance & Language
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = stringResource(id = R.string.section_appearance),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(start = 4.dp)
-                )
-
-                // Item 1: App Theme Mode
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showThemeDialog = true }
-                ) {
-                    ListItem(
-                        headlineContent = {
-                            Text(
-                                text = stringResource(id = R.string.theme_setting_title),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp
-                            )
-                        },
-                        supportingContent = {
-                            Text(
-                                text = stringResource(id = uiState.appTheme.titleRes),
-                                color = MaterialTheme.colorScheme.primary,
-                                fontSize = 13.sp
-                            )
-                        },
-                        leadingContent = {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_palette),
-                                    contentDescription = "Theme Icon",
-                                    modifier = Modifier.size(20.dp),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                    )
-                }
-
-
-                // Item 2: App Language / Locale
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showLanguageDialog = true }
-                ) {
-                    ListItem(
-                        headlineContent = {
-                            Text(
-                                text = stringResource(id = R.string.language_setting_title),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp
-                            )
-                        },
-                        supportingContent = {
-                            Text(
-                                text = stringResource(id = uiState.appLanguage.titleRes),
-                                color = MaterialTheme.colorScheme.primary,
-                                fontSize = 13.sp
-                            )
-                        },
-                        leadingContent = {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_language),
-                                    contentDescription = "Language Icon",
-                                    modifier = Modifier.size(20.dp),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                    )
-                }
-
             }
 
             // Section 4: About Section
@@ -914,59 +759,35 @@ fun SettingsScreen(
                     modifier = Modifier.padding(start = 4.dp)
                 )
 
-                // Item 7: GitHub Repository Link
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
+                SettingsGroupCard {
+                    SettingsRow(
+                        icon = {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_public),
+                                contentDescription = "GitHub",
+                                modifier = Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        },
+                        title = stringResource(id = R.string.github_title),
+                        subtitle = stringResource(id = R.string.github_url_display),
+                        onClick = {
                             try {
                                 uriHandler.openUri("https://github.com/Abasing/AirSlice")
                             } catch (_: Exception) {
                                 // Fallback
                             }
                         }
-                ) {
-                    ListItem(
-                        headlineContent = {
-                            Text(
-                                text = stringResource(id = R.string.github_title),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp
-                            )
-                        },
-                        supportingContent = {
-                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                Text(
-                                    text = stringResource(id = R.string.github_url_display),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontSize = 12.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        },
-                        leadingContent = {
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_public),
-                                    contentDescription = "GitHub",
-                                    modifier = Modifier.size(20.dp),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                    )
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = null,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .rotate(180f),
+                            tint = AppColors.TextTertiary
+                        )
+                    }
                 }
             }
 
@@ -1022,63 +843,106 @@ fun SettingsScreen(
     }
 }
 
+/** 40dp tinted circle behind every settings row icon — the iOS settings look. */
 @Composable
-private fun ThemeSelectionDialog(
-    currentTheme: AppTheme,
-    onSelectTheme: (AppTheme) -> Unit,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = stringResource(id = R.string.theme_dialog_title),
-                fontWeight = FontWeight.Bold,
-                fontSize = 20.sp
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .selectableGroup()
-            ) {
-                AppTheme.entries.forEach { theme ->
-                    val isSelected = theme == currentTheme
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .selectable(
-                                selected = isSelected,
-                                onClick = { onSelectTheme(theme) },
-                                role = Role.RadioButton
-                            )
-                            .padding(vertical = 12.dp, horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        RadioButton(
-                            selected = isSelected,
-                            onClick = null
-                        )
-                        Text(
-                            text = stringResource(id = theme.titleRes),
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(id = R.string.cancel))
-            }
-        }
+private fun SettingsRowIcon(content: @Composable () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.primaryContainer),
+        contentAlignment = Alignment.Center
+    ) {
+        content()
+    }
+}
+
+/**
+ * One grouped card for several settings rows: a single rounded surface with
+ * one border, so sibling rows read as a family — the web guest UI's "Dates"
+ * grouping, brought to the app's settings.
+ */
+@Composable
+private fun SettingsGroupCard(content: @Composable ColumnScope.() -> Unit) {
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = AppColors.Surface1),
+        border = BorderStroke(0.5.dp, AppColors.Hairline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(content = content)
+    }
+}
+
+/** Hairline divider between rows of a [SettingsGroupCard], inset past the icon. */
+@Composable
+private fun SettingsGroupDivider() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 62.dp)
+            .height(0.5.dp)
+            .background(AppColors.HairlineStrong)
     )
 }
 
+/** A settings row: leading icon, title + subtitle, optional trailing slot. */
+@Composable
+private fun SettingsRow(
+    icon: @Composable () -> Unit,
+    title: String,
+    subtitle: String,
+    onClick: (() -> Unit)? = null,
+    trailing: @Composable () -> Unit = {}
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        SettingsRowIcon(icon)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.5.sp,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        trailing()
+    }
+}
+
+/** Switch row of a [SettingsGroupCard] — a [SettingsRow] whose trailing is a Switch. */
+@Composable
+private fun SettingsSwitchRow(
+    icon: @Composable () -> Unit,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    SettingsRow(
+        icon = icon,
+        title = title,
+        subtitle = subtitle
+    ) {
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange
+        )
+    }
+}
 @Composable
 private fun LanguageSelectionDialog(
     currentLanguage: AppLanguage,

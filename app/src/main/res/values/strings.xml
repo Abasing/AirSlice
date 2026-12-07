@@ -296,4 +296,15 @@
     <string name="decoder_hardware">Hardware</string>
     <string name="decoder_software">Software</string>
     <string name="decoder_ffmpeg">FFmpeg</string>
+    <!-- Folder picker drill-down (subfolder sharing) -->
+    <string name="folder_up_one_level">Up one level</string>
+    <string name="folder_browse_subfolders">Browse subfolders</string>
+    <string name="folder_no_subfolders">No subfolders here</string>
+    <!-- Blocklist -->
+    <string name="block_action">Block</string>
+    <string name="unblock_action">Unblock</string>
+    <string name="blocked_devices_title">Blocked devices</string>
+    <string name="blocked_devices_summary_zero">No devices are blocked</string>
+    <string name="blocked_devices_summary_format">%1$s blocked</string>
+    <string name="blocked_devices_none">Nobody is blocked. Blocked guests cannot even open the login page.</string>
 </resources>

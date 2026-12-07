@@ -205,6 +205,18 @@ class ConnectedSessionManager @Inject constructor() {
         }
     }
 
+    /** Kick a guest by address — the Block action revokes the live session of
+     *  a blocked IP so the guest drops the moment they are blacklisted. */
+    fun revokeSessionForIp(clientIp: String) {
+        val normalizedIp = normalizeIp(clientIp)
+        val client = sessionsMap[normalizedIp] ?: return
+        activityJobs[normalizedIp]?.cancel()
+        activityJobs.remove(normalizedIp)
+        appendActivity(ActivityLogKind.DISCONNECTED, normalizedIp, client.deviceAndBrowser)
+        sessionsMap.remove(normalizedIp)
+        emitStateFlow()
+    }
+
     fun clearAllSessions() {
         activityJobs.values.forEach { it.cancel() }
         activityJobs.clear()

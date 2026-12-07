@@ -295,4 +295,15 @@
     <string name="decoder_hardware">أجهزة</string>
     <string name="decoder_software">برمجيات</string>
     <string name="decoder_ffmpeg">FFmpeg</string>
+    <!-- Folder picker drill-down (subfolder sharing) -->
+    <string name="folder_up_one_level">مستوى واحد للأعلى</string>
+    <string name="folder_browse_subfolders">استعرض المجلدات الفرعية</string>
+    <string name="folder_no_subfolders">لا توجد مجلدات فرعية هنا</string>
+    <!-- Blocklist -->
+    <string name="block_action">حظر</string>
+    <string name="unblock_action">إلغاء الحظر</string>
+    <string name="blocked_devices_title">الأجهزة المحظورة</string>
+    <string name="blocked_devices_summary_zero">لا توجد أجهزة محظورة</string>
+    <string name="blocked_devices_summary_format">%1$s محظور</string>
+    <string name="blocked_devices_none">لا يوجد حظر لأحد. الضيوف المحظورون لا يستطيعون فتح صفحة الدخول أصلًا.</string>
 </resources>

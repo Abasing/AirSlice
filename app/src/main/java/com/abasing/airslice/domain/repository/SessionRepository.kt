@@ -16,4 +16,7 @@ interface SessionRepository {
     fun approveConnectionRequest(requestId: String)
     fun denyConnectionRequest(requestId: String)
     fun revokeClientSession(sessionId: String)
+
+    /** Kick a guest by address (the Block action drops the live session). */
+    fun revokeClientIp(clientIp: String)
 }

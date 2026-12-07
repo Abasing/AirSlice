@@ -339,6 +339,19 @@ class LocalServerEngine @Inject constructor(
                 method.equals("HEAD", ignoreCase = true)
             outputStream.beginRequest(clientAllowsKeepAlive && reusableMethod)
 
+            // Blocklist gate: a blocked guest gets a bare 403 on EVERY request —
+            // before the QR auto-auth, the login page, any asset or API route.
+            // The phone itself can never be blocked, so loopback stays open.
+            val isLoopbackRequest = clientIp == "127.0.0.1" || clientIp == "::1"
+            if (!isLoopbackRequest && isClientBlocked(clientIp)) {
+                sendJsonResponse(
+                    outputStream,
+                    "{\"success\":false,\"error\":\"Forbidden\"}",
+                    403, "Forbidden", acceptEncoding
+                )
+                return true
+            }
+
             // Method whitelist: the API is read-heavy (GET/HEAD) with exactly two
             // POST endpoints (login, upload). Everything else — PUT, DELETE,
             // TRACE, CONNECT, OPTIONS — has no business on this server.
@@ -1900,6 +1913,18 @@ class LocalServerEngine @Inject constructor(
             settingsRepository.getTrustedApprovalIps().first()
         }.getOrDefault(emptySet())
         return normalizedIp !in trusted
+    }
+
+    /**
+     * Blacklist check for the engine's earliest gate: a blocked guest never
+     * reaches the login page or the PIN brute-force limiter — every request
+     * dies with a bare 403 until the host unblocks the address.
+     */
+    private suspend fun isClientBlocked(clientIp: String): Boolean {
+        val normalizedIp = clientIp.trim().removePrefix("::ffff:")
+        return runCatching {
+            settingsRepository.getBlockedClientIps().first().contains(normalizedIp)
+        }.getOrDefault(false)
     }
 
     /**

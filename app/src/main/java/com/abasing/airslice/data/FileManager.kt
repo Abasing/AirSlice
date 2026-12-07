@@ -134,6 +134,18 @@ class FileManager @Inject constructor(
         }
     }
 
+    /** Direct subfolders of [path] — the share picker's drill-down level. */
+    fun listSubFolders(path: String): List<File> {
+        return try {
+            val dir = File(path)
+            (dir.listFiles() ?: emptyArray())
+                .filter { it.isDirectory && !it.name.startsWith(".") }
+                .sortedBy { it.name.lowercase(Locale.ROOT) }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     fun getDefaultStoragePath(): String {
         return Environment.getExternalStorageDirectory().absolutePath
     }
