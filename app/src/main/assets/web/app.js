@@ -1103,31 +1103,42 @@
         pollingTimer = setInterval(async () => {
             try {
                 const res = await fetch(`/auth/check-approval?requestId=${encodeURIComponent(requestId)}`);
-                if (res.ok) {
-                    const data = await res.json();
-                    const statusText = document.getElementById('approval-status-text');
+                // A structured rejection (DEVICE_LIMIT above all) ends the poll
+                // with the server's own explanation instead of polling forever.
+                if (!res.ok) {
+                    let reason = '';
+                    try {
+                        const body = await res.json();
+                        reason = (body && body.error && !/HTTP/i.test(body.error)) ? body.error : '';
+                    } catch (_) { /* non-JSON rejection */ }
+                    clearInterval(pollingTimer);
+                    pollingTimer = null;
+                    resetApprovalButton(reason || t.declined);
+                    return;
+                }
+                const data = await res.json();
+                const statusText = document.getElementById('approval-status-text');
 
-                    if (data.status === 'APPROVED') {
-                        clearInterval(pollingTimer);
-                        pollingTimer = null;
-                        hasEverAuthenticated = true;
+                if (data.status === 'APPROVED') {
+                    clearInterval(pollingTimer);
+                    pollingTimer = null;
+                    hasEverAuthenticated = true;
 
-                        if (statusText) statusText.innerText = t.approved;
+                    if (statusText) statusText.innerText = t.approved;
 
-                        setTimeout(async () => {
-                            const modal = document.getElementById('login-modal');
-                            if (modal) modal.classList.add('hidden');
+                    setTimeout(async () => {
+                        const modal = document.getElementById('login-modal');
+                        if (modal) modal.classList.add('hidden');
 
-                            await loadServerInfo();
-                            await loadStorageStats();
-                            await loadFolder(currentPath);
-                        }, 500);
+                        await loadServerInfo();
+                        await loadStorageStats();
+                        await loadFolder(currentPath);
+                    }, 500);
 
-                    } else if (data.status === 'DENIED') {
-                        clearInterval(pollingTimer);
-                        pollingTimer = null;
-                        resetApprovalButton(t.declined);
-                    }
+                } else if (data.status === 'DENIED') {
+                    clearInterval(pollingTimer);
+                    pollingTimer = null;
+                    resetApprovalButton(t.declined);
                 }
             } catch (err) {
                 console.log('Poll error:', err);
