@@ -126,6 +126,63 @@ class LocalServerEngine @Inject constructor(
     }
 
     /**
+     * Self-contained guest-limit page: a new device opening a pinless host
+     * whose concurrency cap is full sees why it cannot connect, mirroring the
+     * blocked-device notice. No scripts, no assets — stands on its own.
+     */
+    private fun sendGuestLimitPage(outputStream: OutputStream, acceptEncoding: String?) {
+        val html = """
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+            <meta charset="UTF-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <title>AirSlice — Guest limit reached</title>
+            <style>
+                :root { color-scheme: dark; }
+                body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+                       background: #000; color: #f5f5f7; font-family: -apple-system, 'Segoe UI', Roboto, sans-serif; }
+                .card { max-width: 420px; margin: 24px; padding: 36px 32px; border-radius: 24px;
+                        background: #101012; border: 1px solid #232326; text-align: center; }
+                .glyph { width: 52px; height: 52px; margin: 0 auto 18px; border-radius: 16px;
+                         background: rgba(255,159,10,.14); display: flex; align-items: center; justify-content: center; }
+                h1 { font-size: 20px; margin: 0 0 8px; font-weight: 700; }
+                p { font-size: 14px; line-height: 1.55; margin: 0; color: #a1a1a6; }
+            </style>
+            </head>
+            <body>
+            <div class="card">
+                <div class="glyph">
+                    <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="#ff9f0a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
+                        <circle cx="9" cy="7" r="4"/>
+                        <path d="M23 21v-2a4 4 0 0 0-3-3.87"/>
+                        <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+                    </svg>
+                </div>
+                <h1>Guest limit reached</h1>
+                <p>The host's limit for connected devices is full right now. Ask the host to disconnect a device, then try again.</p>
+            </div>
+            </body>
+            </html>
+        """.trimIndent()
+        val bodyBytes = html.toByteArray(Charsets.UTF_8)
+        val sb = StringBuilder()
+        sb.append("HTTP/1.1 403 Forbidden\r\n")
+        sb.append("Content-Type: text/html; charset=UTF-8\r\n")
+        sb.append("Content-Length: ").append(bodyBytes.size).append("\r\n")
+        sb.append("Cache-Control: no-cache, no-store, must-revalidate, max-age=0\r\n")
+        sb.append("Connection: close\r\n\r\n")
+        try {
+            outputStream.write(sb.toString().toByteArray(Charsets.ISO_8859_1))
+            outputStream.write(bodyBytes)
+            outputStream.flush()
+        } catch (_: Exception) {
+            // Client already gone — nothing to recover
+        }
+    }
+
+    /**
      * Self-contained blocked-device page: a blocked guest opening the host URL
      * sees a clear, styled explanation instead of raw JSON or — worse — the
      * guest interface. No scripts, no assets: the blocklist gate runs before
@@ -205,6 +262,14 @@ class LocalServerEngine @Inject constructor(
         }
 
         _serverStatus.value = ServerStatus.STARTING
+
+        // Load the concurrency cap at bind time so the enforced limit always
+        // matches what the Settings screen shows when the share went live.
+        scope.launch {
+            val limit = runCatching { settingsRepository.getMaxConcurrentGuests().first() }
+                .getOrDefault(2)
+            connectedSessionManager.setMaxConcurrentGuests(limit)
+        }
         return try {
             // Bind ServerSocket to 0.0.0.0 (wildcard) with 1 MB Receive Buffer
             val socket = ServerSocket()
@@ -577,6 +642,17 @@ class LocalServerEngine @Inject constructor(
 
                 // 1-Tap Connection Poll Status Check
                 "/auth/check-approval" -> {
+                    // The concurrency cap applies to approvals too: a guest the
+                    // host approves while the limit is full gets a structured
+                    // DEVICE_LIMIT answer instead of a session.
+                    if (!connectedSessionManager.canAcceptNewGuest(clientIp)) {
+                        sendJsonResponse(
+                            outputStream,
+                            "{\"status\":\"DENIED\",\"code\":\"DEVICE_LIMIT\",\"error\":\"The host's guest limit is reached\"}",
+                            403, "Forbidden", acceptEncoding
+                        )
+                        return true
+                    }
                     if (!securityManager.requirePinAuth) {
                         connectedSessionManager.registerSession(securityManager.sessionToken, clientIp, userAgent)
                         sendJsonResponseWithCookie(outputStream, "{\"status\":\"APPROVED\",\"requirePin\":false}", securityManager.sessionToken, acceptEncoding)
@@ -641,6 +717,17 @@ class LocalServerEngine @Inject constructor(
                             return true
                         }
 
+                        // Server-enforced concurrency cap: a NEW device cannot
+                        // pair while the configured guest limit is already full.
+                        if (!connectedSessionManager.canAcceptNewGuest(clientIp)) {
+                            sendJsonResponse(
+                                outputStream,
+                                "{\"success\":false,\"code\":\"DEVICE_LIMIT\",\"error\":\"The host's guest limit is reached — disconnect a device and try again\"}",
+                                403, "Forbidden", acceptEncoding
+                            )
+                            return true
+                        }
+
                         loginRateLimiter.clear(clientIp)
                         connectedSessionManager.registerSession(securityManager.sessionToken, clientIp, userAgent)
                         val jsonSuccess = "{\"success\":true,\"message\":\"Pairing successful\"}"
@@ -679,6 +766,15 @@ class LocalServerEngine @Inject constructor(
             }
 
             if (rawPath == "/" || rawPath == "/index.html") {
+                // Pinless shares connect by opening the page itself, so the
+                // concurrency cap applies here: a NEW device opening the host
+                // address while the limit is full gets a clear notice instead
+                // of the guest interface. Devices with an existing session are
+                // never gated (refreshes and reconnects keep working).
+                if (!isAuthenticated && !connectedSessionManager.canAcceptNewGuest(clientIp)) {
+                    sendGuestLimitPage(outputStream, acceptEncoding)
+                    return true
+                }
                 val htmlBytes = readAssetFile("web/index.html")
                 if (htmlBytes != null) {
                     sendCompressibleBytesResponse(outputStream, htmlBytes, "text/html; charset=UTF-8", acceptEncoding, cacheControl = "no-cache, no-store, must-revalidate, max-age=0")

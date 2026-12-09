@@ -33,6 +33,30 @@ class ConnectedSessionManager @Inject constructor() {
 
     private companion object {
         const val MAX_ACTIVITY_LOG_ENTRIES = 24
+        /** A guest counts toward the concurrency limit while it made a request
+         *  inside this window; silence past it frees the slot naturally. */
+        const val GUEST_ACTIVE_WINDOW_MS = 30_000L
+    }
+
+    /** Server-enforced concurrent-guest cap (Settings, clamped 1..4, default 2). */
+    @Volatile
+    private var maxConcurrentGuests: Int = 2
+
+    fun setMaxConcurrentGuests(limit: Int) {
+        maxConcurrentGuests = limit.coerceIn(1, 4)
+    }
+
+    /** Distinct devices with session activity inside the recency window. */
+    fun activeGuestCount(): Int {
+        val now = System.currentTimeMillis()
+        return sessionsMap.values.count { now - it.lastActiveMillis <= GUEST_ACTIVE_WINDOW_MS }
+    }
+
+    /** Can [clientIp] open a guest session? A device whose own session is
+     *  already registered never blocks itself — only NEW devices are gated. */
+    fun canAcceptNewGuest(clientIp: String): Boolean {
+        if (sessionsMap.containsKey(normalizeIp(clientIp))) return true
+        return activeGuestCount() < maxConcurrentGuests
     }
 
     private val _connectedClients = MutableStateFlow<List<ConnectedClient>>(emptyList())

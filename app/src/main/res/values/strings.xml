@@ -115,6 +115,8 @@
     <string name="disable_animations_desc">Turn off nonessential motion</string>
     <string name="disable_vibrations_title">Disable Vibrations</string>
     <string name="disable_vibrations_desc">Turn off interaction haptics</string>
+    <string name="max_guests_title">Connected Device Limit</string>
+    <string name="max_guests_state_format">%1$d guests at once</string>
 
     <string name="github_title">GitHub Repository</string>
     <string name="github_url_display" translatable="false">github.com/Abasing/AirSlice</string>

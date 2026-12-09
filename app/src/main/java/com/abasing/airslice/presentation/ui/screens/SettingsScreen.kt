@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.HowToReg
+import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material3.AlertDialog
@@ -725,6 +726,54 @@ fun SettingsScreen(
                                 onSelectIndex = { index -> viewModel.setAutoOffIdleMinutes(listOf(0, 5, 10, 30, 60)[index]) }
                             )
                         }
+                    }
+
+                    SettingsGroupDivider()
+
+                    // Concurrent-guest cap, enforced by the server at pair and
+                    // approval time (1..4, default 2 — protects battery/heat).
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        SettingsRowIcon {
+                            Icon(
+                                imageVector = Icons.Filled.Smartphone,
+                                contentDescription = "Guest limit",
+                                modifier = Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(id = R.string.max_guests_title),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.5.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = stringResource(
+                                    id = R.string.max_guests_state_format,
+                                    uiState.maxConcurrentGuests
+                                ),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                lineHeight = 16.sp
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        SlidingChipRow(
+                            labels = listOf(1, 2, 3, 4).map { it.toString() },
+                            selectedIndex = listOf(1, 2, 3, 4).indexOf(uiState.maxConcurrentGuests)
+                                .let { if (it < 0) 1 else it },
+                            onSelectIndex = { index -> viewModel.setMaxConcurrentGuests(listOf(1, 2, 3, 4)[index]) }
+                        )
                     }
                 }
 

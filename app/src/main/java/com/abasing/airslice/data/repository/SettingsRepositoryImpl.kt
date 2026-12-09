@@ -37,6 +37,7 @@ class SettingsRepositoryImpl @Inject constructor(
     private val _privateStream = MutableStateFlow(prefs.getBoolean(KEY_PRIVATE_STREAM, false))
     private val _disableAnimations = MutableStateFlow(prefs.getBoolean(KEY_DISABLE_ANIMATIONS, false))
     private val _disableVibrations = MutableStateFlow(prefs.getBoolean(KEY_DISABLE_VIBRATIONS, false))
+    private val _maxConcurrentGuests = MutableStateFlow(prefs.getInt(KEY_MAX_CONCURRENT_GUESTS, 2))
     private val _connectionApprovalRequired = MutableStateFlow(
         prefs.getBoolean(KEY_CONNECTION_APPROVAL, false)
     )
@@ -103,6 +104,14 @@ class SettingsRepositoryImpl @Inject constructor(
     override suspend fun setDisableVibrations(disable: Boolean) {
         prefs.edit { putBoolean(KEY_DISABLE_VIBRATIONS, disable) }
         _disableVibrations.value = disable
+    }
+
+    override fun getMaxConcurrentGuests(): Flow<Int> = _maxConcurrentGuests.asStateFlow()
+
+    override suspend fun setMaxConcurrentGuests(limit: Int) {
+        val clamped = limit.coerceIn(1, 4)
+        prefs.edit { putInt(KEY_MAX_CONCURRENT_GUESTS, clamped) }
+        _maxConcurrentGuests.value = clamped
     }
 
     override fun getSharedFolders(): Flow<Set<String>> = _sharedFolders.asStateFlow()
@@ -214,5 +223,6 @@ class SettingsRepositoryImpl @Inject constructor(
         private const val KEY_DEVICE_NAME = "key_device_name"
         private const val KEY_DISABLE_ANIMATIONS = "key_disable_animations"
         private const val KEY_DISABLE_VIBRATIONS = "key_disable_vibrations"
+        private const val KEY_MAX_CONCURRENT_GUESTS = "key_max_concurrent_guests"
     }
 }

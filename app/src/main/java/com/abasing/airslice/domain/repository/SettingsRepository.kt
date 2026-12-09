@@ -73,4 +73,8 @@ interface SettingsRepository {
 
     fun getDisableVibrations(): Flow<Boolean>
     suspend fun setDisableVibrations(disable: Boolean)
+
+    /** Server-enforced concurrent-guest cap. 1..4, default 2. */
+    fun getMaxConcurrentGuests(): Flow<Int>
+    suspend fun setMaxConcurrentGuests(limit: Int)
 }

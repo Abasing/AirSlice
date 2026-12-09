@@ -41,6 +41,8 @@ data class SettingsUiState(
     val disableAnimations: Boolean = false,
     /** Haptics preference: turn interaction vibrations off. */
     val disableVibrations: Boolean = false,
+    /** Server-enforced concurrent-guest cap (1..4). */
+    val maxConcurrentGuests: Int = 2,
     /** Top-level storage folders offered in the share picker. */
     val topLevelFolders: List<String> = emptyList(),
 )
@@ -113,6 +115,10 @@ class SettingsViewModel @Inject constructor(
 
         settingsRepository.getDisableVibrations().onEach { disable ->
             _uiState.value = _uiState.value.copy(disableVibrations = disable)
+        }.launchIn(viewModelScope)
+
+        settingsRepository.getMaxConcurrentGuests().onEach { limit ->
+            _uiState.value = _uiState.value.copy(maxConcurrentGuests = limit)
         }.launchIn(viewModelScope)
 
         viewModelScope.launch(Dispatchers.IO) {
@@ -204,6 +210,12 @@ class SettingsViewModel @Inject constructor(
     fun setDisableVibrations(disable: Boolean) {
         viewModelScope.launch {
             settingsRepository.setDisableVibrations(disable)
+        }
+    }
+
+    fun setMaxConcurrentGuests(limit: Int) {
+        viewModelScope.launch {
+            settingsRepository.setMaxConcurrentGuests(limit)
         }
     }
 

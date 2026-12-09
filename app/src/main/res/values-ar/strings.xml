@@ -114,6 +114,8 @@
     <string name="disable_animations_desc">إيقاف الحركات غير الضرورية</string>
     <string name="disable_vibrations_title">تعطيل الاهتزازات</string>
     <string name="disable_vibrations_desc">إيقاف ردود الاهتزاز عند اللمس</string>
+    <string name="max_guests_title">حد الأجهزة المتصلة</string>
+    <string name="max_guests_state_format">%1$d ضيوف في الوقت نفسه</string>
     <string name="keep_screen_on_desc">تبقى الشاشة مشتعلة أثناء المشاركة</string>
 
     <string name="github_title">المستودع الرسمي (GitHub)</string>
