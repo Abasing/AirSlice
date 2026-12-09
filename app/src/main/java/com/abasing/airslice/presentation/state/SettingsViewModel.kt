@@ -46,6 +46,8 @@ data class SettingsUiState(
     val allowedClientTypes: Set<String> = setOf("android", "web", "desktop"),
     /** Top-level storage folders offered in the share picker. */
     val topLevelFolders: List<String> = emptyList(),
+    /** Individually shared file paths (Task 4.3). */
+    val sharedFiles: Set<String> = emptySet(),
 )
 
 @HiltViewModel
@@ -124,6 +126,10 @@ class SettingsViewModel @Inject constructor(
 
         settingsRepository.getAllowedClientTypes().onEach { types ->
             _uiState.value = _uiState.value.copy(allowedClientTypes = types)
+        }.launchIn(viewModelScope)
+
+        settingsRepository.getSharedFiles().onEach { files ->
+            _uiState.value = _uiState.value.copy(sharedFiles = files)
         }.launchIn(viewModelScope)
 
         viewModelScope.launch(Dispatchers.IO) {
@@ -254,5 +260,28 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             settingsRepository.setSharedFolders(emptySet())
         }
+    }
+
+    /** Adds or removes one individually shared file (Task 4.3). */
+    fun toggleSharedFile(path: String) {
+        viewModelScope.launch {
+            val current = _uiState.value.sharedFiles
+            settingsRepository.setSharedFiles(
+                if (path in current) current - path else current + path
+            )
+        }
+    }
+
+    /** Removes every individual file from the share scope. */
+    fun clearSharedFiles() {
+        viewModelScope.launch {
+            settingsRepository.setSharedFiles(emptySet())
+        }
+    }
+
+    /** Folder contents for the share picker's file browser: folders first for
+     *  drill-down, then files — the checkbox targets. */
+    suspend fun listPickerEntries(path: String): List<File> = withContext(Dispatchers.IO) {
+        fileManager.listFolderEntries(path)
     }
 }

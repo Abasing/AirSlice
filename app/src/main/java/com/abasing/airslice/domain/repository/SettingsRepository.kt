@@ -27,6 +27,11 @@ interface SettingsRepository {
     fun getSharedFolders(): Flow<Set<String>>
     suspend fun setSharedFolders(folders: Set<String>)
 
+    /** Absolute paths of individually shared files (Task 4.3) — a photo or
+     *  document can be exposed without opening its whole folder. */
+    fun getSharedFiles(): Flow<Set<String>>
+    suspend fun setSharedFiles(files: Set<String>)
+
     /** Whether guests may send files to the phone at all (default: no). */
     fun getAcceptIncomingFiles(): Flow<Boolean>
     suspend fun setAcceptIncomingFiles(accept: Boolean)

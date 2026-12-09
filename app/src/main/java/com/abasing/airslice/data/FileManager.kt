@@ -52,6 +52,10 @@ class FileManager @Inject constructor(
     @Volatile
     private var sharedFolders: Set<String> = emptySet()
 
+    /** Individually shared file paths (Task 4.3) — canonical at use time. */
+    @Volatile
+    private var sharedFiles: Set<String> = emptySet()
+
     /** Public top-level directories every Android device defines, used as the
      *  guaranteed root fallback when scoped storage blocks raw directory scans. */
     private val STANDARD_PUBLIC_ROOT_DIRS = arrayOf(
@@ -68,10 +72,13 @@ class FileManager @Inject constructor(
         settingsRepository.getSharedFolders().onEach { folders ->
             sharedFolders = folders
         }.launchIn(CoroutineScope(Dispatchers.IO + SupervisorJob() + CoroutineExceptionHandler { _, t -> Log.w("FileManager", "Settings collector failed: ${t.message}") }))
+        settingsRepository.getSharedFiles().onEach { files ->
+            sharedFiles = files
+        }.launchIn(CoroutineScope(Dispatchers.IO + SupervisorJob() + CoroutineExceptionHandler { _, t -> Log.w("FileManager", "Settings collector failed: ${t.message}") }))
     }
 
-    /** True when the host restricted sharing to a folder selection. */
-    fun isShareScopeActive(): Boolean = sharedFolders.isNotEmpty()
+    /** True when the host restricted sharing to a folder or file selection. */
+    fun isShareScopeActive(): Boolean = sharedFolders.isNotEmpty() || sharedFiles.isNotEmpty()
 
     /**
      * Best-effort resolvability probe for a configured shared folder. Several
@@ -107,11 +114,13 @@ class FileManager @Inject constructor(
         }.joinToString(",", "[", "]")
     }
 
-    /** True when [file] sits inside one of the shared folders (or is one itself). */
+    /** True when [file] sits inside one of the shared folders (or is one
+     *  itself), or is an individually shared file (Task 4.3). */
     fun isFileWithinSharedScope(file: File): Boolean {
         if (!isShareScopeActive()) return true
         return try {
             val target = file.canonicalFile
+            if (target.path in sharedFiles) return true
             sharedFolders.any { sharedPath ->
                 val sharedDir = File(sharedPath).canonicalFile
                 target.path == sharedDir.path ||
@@ -119,6 +128,20 @@ class FileManager @Inject constructor(
             }
         } catch (_: Exception) {
             false
+        }
+    }
+
+    /** True when an individually shared file is NOT already reachable through
+     *  one of the shared folders — it needs its own root-listing entry. */
+    private fun needsOwnRootEntry(canonicalPath: String): Boolean {
+        return sharedFolders.none { sharedPath ->
+            try {
+                FileAccessBoundary.isWithinRoot(
+                    File(sharedPath).canonicalFile.path, canonicalPath
+                )
+            } catch (_: Exception) {
+                false
+            }
         }
     }
 
@@ -141,6 +164,25 @@ class FileManager @Inject constructor(
             (dir.listFiles() ?: emptyArray())
                 .filter { it.isDirectory && !it.name.startsWith(".") }
                 .sortedBy { it.name.lowercase(Locale.ROOT) }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    /**
+     * Folder contents for the share picker's individual-file browser
+     * (Task 4.3): directories first for drill-down, then files. Hidden
+     * entries stay hidden regardless of the showHiddenFiles preference —
+     * the picker selects what guests may see, not what the host browses.
+     */
+    fun listFolderEntries(path: String): List<File> {
+        return try {
+            val dir = File(path)
+            val entries = (dir.listFiles() ?: emptyArray())
+                .filter { !it.name.startsWith(".") }
+            entries.sortedWith(
+                compareBy({ !it.isDirectory }, { it.name.lowercase(Locale.ROOT) })
+            )
         } catch (_: Exception) {
             emptyList()
         }
@@ -261,6 +303,21 @@ class FileManager @Inject constructor(
                 for (path in sharedFolders) {
                     val dir = try { File(path) } catch (_: Exception) { continue }
                     if (listViaMediaStore(dir).isNotEmpty()) scopedItems.add(buildFileMetadata(dir))
+                }
+            }
+            // Individually shared files (Task 4.3): files exposed without their
+            // folder appear directly in the root listing so guests can reach
+            // them. Files already inside a shared folder are skipped — the
+            // folder itself is the way in, duplicating them here would show
+            // the same content twice.
+            for (path in sharedFiles) {
+                val file = try { File(path).canonicalFile } catch (_: Exception) { continue }
+                try {
+                    if (file.exists() && file.isFile && needsOwnRootEntry(file.path)) {
+                        scopedItems.add(buildFileMetadata(file))
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Shared file metadata failed for '$path': ${e.message}")
                 }
             }
             itemsList.clear()

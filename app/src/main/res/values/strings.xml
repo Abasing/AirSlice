@@ -107,6 +107,11 @@
     <string name="shared_folders_hide">Hide</string>
     <string name="shared_folders_none_found">No storage folders found</string>
     <string name="shared_folders_share_all">Share everything again</string>
+    <string name="shared_files_browse">Browse files to share individually</string>
+    <string name="shared_files_count_format">%1$d files shared</string>
+    <string name="shared_files_title">Share individual files</string>
+    <string name="shared_files_clear">Unshare all files</string>
+    <string name="shared_files_loading">Loading…</string>
     <string name="server_port_title">Server Port</string>
     <string name="server_port_desc_format">Port %1$s</string>
     <string name="keep_screen_on_title">Keep Screen On</string>

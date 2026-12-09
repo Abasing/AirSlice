@@ -107,6 +107,11 @@
     <string name="shared_folders_hide">إخفاء</string>
     <string name="shared_folders_none_found">لم يتم العثور على مجلدات</string>
     <string name="shared_folders_share_all">مشاركة كل شيء</string>
+    <string name="shared_files_browse">تصفح الملفات للمشاركة الفردية</string>
+    <string name="shared_files_count_format">تمت مشاركة %1$d ملفًا</string>
+    <string name="shared_files_title">مشاركة ملفات فردية</string>
+    <string name="shared_files_clear">إلغاء مشاركة جميع الملفات</string>
+    <string name="shared_files_loading">جارٍ التحميل…</string>
     <string name="server_port_title">منفذ الخادم</string>
     <string name="server_port_desc_format">المنفذ %1$s</string>
     <string name="keep_screen_on_title">إبقاء الشاشة قيد التشغيل</string>

@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Animation
 import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.HowToReg
@@ -42,6 +43,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,6 +61,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,10 +82,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.io.File
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.abasing.airslice.BuildConfig
 import com.abasing.airslice.R
@@ -110,6 +115,8 @@ fun SettingsScreen(
     var showPortDialog by remember { mutableStateOf(false) }
     var showNameDialog by remember { mutableStateOf(false) }
     var expandedSharedFolders by remember { mutableStateOf(false) }
+    // Individual-file browser (Task 4.3): the folder whose files are shown.
+    var filePickerFolder by remember { mutableStateOf<String?>(null) }
     // Blocklist manager row expansion inside the Connection group card.
     var expandedBlocked by remember { mutableStateOf(false) }
 
@@ -214,15 +221,20 @@ fun SettingsScreen(
                                 )
                             },
                             supportingContent = {
+                                val scopeText = if (uiState.sharedFolders.isEmpty()) {
+                                    stringResource(id = R.string.shared_folders_summary_all)
+                                } else {
+                                    stringResource(
+                                        id = R.string.shared_folders_summary_count,
+                                        uiState.sharedFolders.size
+                                    )
+                                }
                                 Text(
-                                    text = if (uiState.sharedFolders.isEmpty()) {
-                                        stringResource(id = R.string.shared_folders_summary_all)
-                                    } else {
-                                        stringResource(
-                                            id = R.string.shared_folders_summary_count,
-                                            uiState.sharedFolders.size
-                                        )
-                                    },
+                                    text = if (uiState.sharedFiles.isEmpty()) scopeText
+                                    else scopeText + " • " + stringResource(
+                                        id = R.string.shared_files_count_format,
+                                        uiState.sharedFiles.size
+                                    ),
                                     fontSize = 12.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -267,22 +279,31 @@ fun SettingsScreen(
                                 uiState.topLevelFolders.forEach { folderPath ->
                                     val folderName = folderPath.substringAfterLast('/')
                                     val checked = folderPath in uiState.sharedFolders
+                                    // Row tap = browse the folder's individual
+                                    // files; the checkbox shares the whole folder.
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clickable { viewModel.toggleSharedFolder(folderPath) }
+                                            .clickable { filePickerFolder = folderPath }
                                             .padding(horizontal = 8.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(
-                                            text = folderName,
-                                            fontSize = 14.sp,
-                                            fontWeight = if (checked) FontWeight.Bold else FontWeight.Normal,
-                                            color = if (checked) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.onSurface,
-                                            modifier = Modifier.weight(1f)
-                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = folderName,
+                                                fontSize = 14.sp,
+                                                fontWeight = if (checked) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (checked) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = stringResource(id = R.string.shared_files_browse),
+                                                fontSize = 11.sp,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
                                         Checkbox(
                                             checked = checked,
                                             onCheckedChange = { viewModel.toggleSharedFolder(folderPath) }
@@ -300,6 +321,19 @@ fun SettingsScreen(
                             }
                         }
                     }
+                }
+
+                // Individual-file browser (Task 4.3): pick specific photos,
+                // videos or documents without opening their whole folder.
+                filePickerFolder?.let { root ->
+                    SharedFilePickerSheet(
+                        rootFolder = root,
+                        sharedFiles = uiState.sharedFiles,
+                        listEntries = { path -> viewModel.listPickerEntries(path) },
+                        onToggleFile = { viewModel.toggleSharedFile(it) },
+                        onClearFiles = { viewModel.clearSharedFiles() },
+                        onDismiss = { filePickerFolder = null }
+                    )
                 }
 
                 // The grouped access panel: every guest-gate control on one
@@ -1117,6 +1151,150 @@ private fun formatAutoOffMinutes(minutes: Int): String {
  * chip follows the finger), so switching values is a slide, not a hunt for
  * the right tap target. Tapping a chip still selects it directly.
  */
+@Composable
+private fun SharedFilePickerSheet(
+    rootFolder: String,
+    sharedFiles: Set<String>,
+    listEntries: suspend (String) -> List<File>,
+    onToggleFile: (String) -> Unit,
+    onClearFiles: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var currentPath by remember { mutableStateOf(rootFolder) }
+    var entries by remember { mutableStateOf<List<File>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+
+    LaunchedEffect(currentPath) {
+        loading = true
+        entries = listEntries(currentPath)
+        loading = false
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(modifier = Modifier.fillMaxWidth().padding(bottom = 20.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(id = R.string.shared_files_title),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp
+                    )
+                    Text(
+                        text = currentPath.substringAfterLast('/'),
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (sharedFiles.isNotEmpty()) {
+                    TextButton(onClick = onClearFiles) {
+                        Text(text = stringResource(id = R.string.shared_files_clear), fontSize = 12.sp)
+                    }
+                }
+            }
+
+            if (currentPath != rootFolder) {
+                TextButton(
+                    onClick = {
+                        currentPath = File(currentPath).parent ?: rootFolder
+                    },
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                ) {
+                    Text(text = stringResource(id = R.string.folder_up_one_level), fontSize = 13.sp)
+                }
+            }
+
+            if (loading) {
+                Text(
+                    text = stringResource(id = R.string.shared_files_loading),
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                )
+            } else {
+                val visible = entries.filter { it.isDirectory || it.isFile }
+                if (visible.isEmpty()) {
+                    Text(
+                        text = stringResource(id = R.string.folder_no_subfolders),
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                    )
+                }
+                visible.forEach { entry ->
+                    if (entry.isDirectory) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { currentPath = entry.absolutePath }
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Folder,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = entry.name,
+                                fontSize = 14.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "\u203A",
+                                fontSize = 16.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else {
+                        val checked = entry.absolutePath in sharedFiles
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onToggleFile(entry.absolutePath) }
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = { onToggleFile(entry.absolutePath) }
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = entry.name,
+                                    fontSize = 14.sp,
+                                    fontWeight = if (checked) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (checked) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = android.text.format.Formatter.formatShortFileSize(
+                                        LocalContext.current, entry.length()
+                                    ),
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun AllowedClientChips(
     allowed: Set<String>,

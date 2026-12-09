@@ -28,6 +28,9 @@ class SettingsRepositoryImpl @Inject constructor(
     private val _sharedFolders = MutableStateFlow(
         prefs.getStringSet(KEY_SHARED_FOLDERS, null)?.toSet() ?: emptySet()
     )
+    private val _sharedFiles = MutableStateFlow(
+        prefs.getStringSet(KEY_SHARED_FILES, null)?.toSet() ?: emptySet()
+    )
     private val _acceptIncomingFiles = MutableStateFlow(
         prefs.getBoolean(KEY_ACCEPT_INCOMING_FILES, false)
     )
@@ -125,6 +128,13 @@ class SettingsRepositoryImpl @Inject constructor(
     override suspend fun setSharedFolders(folders: Set<String>) {
         prefs.edit { putStringSet(KEY_SHARED_FOLDERS, folders) }
         _sharedFolders.value = folders
+    }
+
+    override fun getSharedFiles(): Flow<Set<String>> = _sharedFiles.asStateFlow()
+
+    override suspend fun setSharedFiles(files: Set<String>) {
+        prefs.edit { putStringSet(KEY_SHARED_FILES, files) }
+        _sharedFiles.value = files
     }
 
     override fun getAcceptIncomingFiles(): Flow<Boolean> = _acceptIncomingFiles.asStateFlow()
@@ -237,6 +247,7 @@ class SettingsRepositoryImpl @Inject constructor(
         private const val KEY_SERVER_PORT = "key_server_port"
         private const val KEY_KEEP_SCREEN_ON = "key_keep_screen_on"
         private const val KEY_SHARED_FOLDERS = "key_shared_folders"
+        private const val KEY_SHARED_FILES = "key_shared_files"
         private const val KEY_ACCEPT_INCOMING_FILES = "key_accept_incoming_files"
         private const val KEY_ALLOWED_SENDER_IPS = "key_allowed_sender_ips"
         private const val KEY_PRIVATE_STREAM = "key_private_stream"
