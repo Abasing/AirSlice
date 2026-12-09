@@ -71,6 +71,18 @@ class HostUrlChangeTest {
         override fun getKeepScreenOn(): Flow<Boolean> = emptyFlow()
         override suspend fun setKeepScreenOn(keepScreenOn: Boolean) {}
         override fun getSharedFolders(): Flow<Set<String>> = emptyFlow()
+
+        override fun getSharedFiles(): Flow<Set<String>> = emptyFlow()
+        override suspend fun setSharedFiles(files: Set<String>) = Unit
+
+        override fun getRememberedDeviceHashes(): Flow<Set<String>> = emptyFlow()
+        override suspend fun setRememberedDeviceHashes(entries: Set<String>) = Unit
+
+        override fun getAllowedClientTypes(): Flow<Set<String>> = emptyFlow()
+        override suspend fun setAllowedClientTypes(types: Set<String>) = Unit
+
+        override fun getOnboardingComplete(): Flow<Boolean> = emptyFlow()
+        override suspend fun setOnboardingComplete(complete: Boolean) = Unit
         override suspend fun setSharedFolders(folders: Set<String>) {}
         override fun getAcceptIncomingFiles(): Flow<Boolean> = emptyFlow()
         override suspend fun setAcceptIncomingFiles(accept: Boolean) {}
