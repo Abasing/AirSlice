@@ -1207,6 +1207,7 @@ private fun formatAutoOffMinutes(minutes: Int): String {
  * chip follows the finger), so switching values is a slide, not a hunt for
  * the right tap target. Tapping a chip still selects it directly.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SharedFilePickerSheet(
     rootFolder: String,

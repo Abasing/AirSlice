@@ -403,8 +403,8 @@ private fun viewModelScopeApply(
  */
 @Composable
 fun AppLockGate(
-    content: @Composable () -> Unit,
-    viewModel: SettingsViewModel = hiltViewModel()
+    viewModel: SettingsViewModel = hiltViewModel(),
+    content: @Composable () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
     if (!uiState.appLockEnabled) {
