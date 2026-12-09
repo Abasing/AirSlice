@@ -117,6 +117,11 @@
     <string name="disable_vibrations_desc">Turn off interaction haptics</string>
     <string name="max_guests_title">Connected Device Limit</string>
     <string name="max_guests_state_format">%1$d guests at once</string>
+    <string name="allowed_clients_title">Allowed Client Types</string>
+    <string name="allowed_clients_summary">Choose which kinds of devices may pair with this share</string>
+    <string name="client_type_android">Android app</string>
+    <string name="client_type_web">Web guest</string>
+    <string name="client_type_desktop">Desktop</string>
     <string name="past_devices_title">Past Devices</string>
     <string name="past_device_seen_format">Last seen %1$s</string>
     <string name="audit_log_action">Audit Log</string>

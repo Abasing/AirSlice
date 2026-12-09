@@ -777,6 +777,52 @@ fun SettingsScreen(
                     }
                 }
 
+                // Allowed client types (Task 6.6): which guest kinds may pair.
+                SettingsGroupCard {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(11.dp)
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SettingsRowIcon {
+                                Icon(
+                                    imageVector = Icons.Filled.Devices,
+                                    contentDescription = "Allowed clients",
+                                    modifier = Modifier.size(20.dp),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(id = R.string.allowed_clients_title),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = stringResource(id = R.string.allowed_clients_summary),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    lineHeight = 16.sp
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            AllowedClientChips(
+                                allowed = uiState.allowedClientTypes,
+                                onToggle = { viewModel.toggleClientType(it) }
+                            )
+                        }
+                    }
+                }
+
                 // Language keeps its selection dialog behind a value row.
                 SettingsGroupCard {
                     SettingsRow(
@@ -1071,6 +1117,47 @@ private fun formatAutoOffMinutes(minutes: Int): String {
  * chip follows the finger), so switching values is a slide, not a hunt for
  * the right tap target. Tapping a chip still selects it directly.
  */
+@Composable
+private fun AllowedClientChips(
+    allowed: Set<String>,
+    onToggle: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val types = listOf(
+        "android" to R.string.client_type_android,
+        "web" to R.string.client_type_web,
+        "desktop" to R.string.client_type_desktop
+    )
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        types.forEach { (type, labelRes) ->
+            val selected = type in allowed
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (selected) MaterialTheme.colorScheme.primary
+                else AppColors.Surface2,
+                onClick = { onToggle(type) },
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = stringResource(id = labelRes),
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    color = if (selected) MaterialTheme.colorScheme.onPrimary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 10.dp)
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun SlidingChipRow(
     labels: List<String>,

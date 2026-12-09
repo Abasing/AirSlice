@@ -36,6 +36,7 @@ import java.util.zip.GZIPOutputStream
 import javax.inject.Inject
 import javax.inject.Singleton
 import com.abasing.airslice.domain.model.AppLanguage
+import com.abasing.airslice.data.repository.SettingsRepositoryImpl
 import com.abasing.airslice.domain.repository.SettingsRepository
 import kotlinx.coroutines.flow.first
 
@@ -519,12 +520,22 @@ class LocalServerEngine @Inject constructor(
             val urlPin = queryParams["pin"]
 
             if (!urlToken.isNullOrBlank() && securityManager.validateToken(urlToken)) {
+                if (isClientTypeBlocked(null, userAgent)) {
+                    sendClientTypeBlocked(outputStream, acceptEncoding)
+                    return true
+                }
                 connectedSessionManager.registerSession(securityManager.sessionToken, clientIp, userAgent)
-                sendRedirectWithCookie(outputStream, "/", securityManager.sessionToken)
+                val rememberToken = securityManager.issueRememberedDevice(clientIp)
+                sendRedirectWithCookie(outputStream, "/", securityManager.sessionToken, rememberToken)
                 return true
             } else if (!urlPin.isNullOrBlank() && securityManager.validatePin(urlPin)) {
+                if (isClientTypeBlocked(null, userAgent)) {
+                    sendClientTypeBlocked(outputStream, acceptEncoding)
+                    return true
+                }
                 connectedSessionManager.registerSession(securityManager.sessionToken, clientIp, userAgent)
-                sendRedirectWithCookie(outputStream, "/", securityManager.sessionToken)
+                val rememberToken = securityManager.issueRememberedDevice(clientIp)
+                sendRedirectWithCookie(outputStream, "/", securityManager.sessionToken, rememberToken)
                 return true
             }
 
@@ -634,6 +645,10 @@ class LocalServerEngine @Inject constructor(
 
                 // 1-Tap Connection Request Approval Endpoint
                 "/auth/request-approval" -> {
+                    if (isClientTypeBlocked(null, userAgent)) {
+                        sendClientTypeBlocked(outputStream, acceptEncoding)
+                        return true
+                    }
                     val req = connectionApprovalManager.createApprovalRequest(clientIp, userAgent)
                     val json = "{\"success\":true,\"requestId\":\"${req.requestId}\"}"
                     sendJsonResponse(outputStream, json, acceptEncoding = acceptEncoding)
@@ -655,7 +670,11 @@ class LocalServerEngine @Inject constructor(
                     }
                     if (!securityManager.requirePinAuth) {
                         connectedSessionManager.registerSession(securityManager.sessionToken, clientIp, userAgent)
-                        sendJsonResponseWithCookie(outputStream, "{\"status\":\"APPROVED\",\"requirePin\":false}", securityManager.sessionToken, acceptEncoding)
+                        val rememberToken = securityManager.issueRememberedDevice(clientIp)
+                        sendJsonResponseWithCookie(
+                            outputStream, "{\"status\":\"APPROVED\",\"requirePin\":false}",
+                            securityManager.sessionToken, acceptEncoding, rememberToken
+                        )
                     } else {
                         val requestId = queryParams["requestId"]
                         if (requestId.isNullOrBlank()) {
@@ -664,7 +683,11 @@ class LocalServerEngine @Inject constructor(
                             val status = connectionApprovalManager.checkApprovalStatus(requestId)
                             if (status == ApprovalStatus.APPROVED) {
                                 connectedSessionManager.registerSession(securityManager.sessionToken, clientIp, userAgent)
-                                sendJsonResponseWithCookie(outputStream, "{\"status\":\"APPROVED\"}", securityManager.sessionToken, acceptEncoding)
+                                val rememberToken = securityManager.issueRememberedDevice(clientIp)
+                                sendJsonResponseWithCookie(
+                                    outputStream, "{\"status\":\"APPROVED\"}",
+                                    securityManager.sessionToken, acceptEncoding, rememberToken
+                                )
                             } else {
                                 sendJsonResponse(outputStream, "{\"status\":\"${status.name}\"}", acceptEncoding = acceptEncoding)
                             }
@@ -683,6 +706,14 @@ class LocalServerEngine @Inject constructor(
                         val bodyText = String(bodyBytes, Charsets.UTF_8)
                         val bodyParams = parseQueryParams(bodyText)
                         val inputPin = bodyParams["pin"] ?: extractJsonField(bodyText, "pin")
+                        val declaredClient = bodyParams["client"] ?: extractJsonField(bodyText, "client")
+
+                        // Client-type gate: a host may restrict pairing to the
+                        // AirSlice app, desktop clients and/or the web guest.
+                        if (isClientTypeBlocked(declaredClient, userAgent)) {
+                            sendClientTypeBlocked(outputStream, acceptEncoding)
+                            return true
+                        }
 
                         // Loopback = this phone's own guest preview. The host trusts
                         // itself, so joining our own share never asks for the PIN.
@@ -730,8 +761,54 @@ class LocalServerEngine @Inject constructor(
 
                         loginRateLimiter.clear(clientIp)
                         connectedSessionManager.registerSession(securityManager.sessionToken, clientIp, userAgent)
+                        // Task 5.3: every completed pairing issues a remembered-device
+                        // credential so the NEXT connection skips the code entry. The
+                        // host keeps only the digest; revocation paths cover the rest.
+                        // The phone's own preview (loopback) never pairs, so it never
+                        // consumes one of the eight slots.
+                        val rememberToken = if (isLoopback) null else securityManager.issueRememberedDevice(clientIp)
                         val jsonSuccess = "{\"success\":true,\"message\":\"Pairing successful\"}"
-                        sendJsonResponseWithCookie(outputStream, jsonSuccess, securityManager.sessionToken, acceptEncoding)
+                        sendJsonResponseWithCookie(outputStream, jsonSuccess, securityManager.sessionToken, acceptEncoding, rememberToken)
+                    }
+                    return true
+                }
+
+                // Remembered-device resume (Task 5.3): a guest that paired once
+                // presents its long-lived device token and re-enters the share
+                // without the pairing code. Still a pre-auth endpoint — it IS
+                // the authentication — but gated by blocklist (earlier), client
+                // type and the concurrency cap, exactly like a fresh pairing.
+                "/auth/resume" -> {
+                    val rememberToken = extractRememberedTokenFromCookie(cookieHeader)
+                    if (!rememberToken.isNullOrBlank() &&
+                        securityManager.validateRememberedDevice(clientIp, rememberToken)
+                    ) {
+                        if (isClientTypeBlocked(null, userAgent)) {
+                            sendClientTypeBlocked(outputStream, acceptEncoding)
+                            return true
+                        }
+                        if (!connectedSessionManager.canAcceptNewGuest(clientIp)) {
+                            sendJsonResponse(
+                                outputStream,
+                                "{\"success\":false,\"code\":\"DEVICE_LIMIT\",\"error\":\"The host's guest limit is reached — disconnect a device and try again\"}",
+                                403, "Forbidden", acceptEncoding
+                            )
+                            return true
+                        }
+                        connectedSessionManager.registerSession(securityManager.sessionToken, clientIp, userAgent)
+                        sendJsonResponseWithCookie(
+                            outputStream,
+                            "{\"success\":true,\"resumed\":true}",
+                            securityManager.sessionToken, acceptEncoding
+                        )
+                    } else {
+                        // Identical answer for unknown/expired credentials: no
+                        // oracle for which IPs hold remembered devices.
+                        sendJsonResponse(
+                            outputStream,
+                            "{\"success\":false,\"error\":\"No remembered session for this device — pair again\"}",
+                            401, "Unauthorized", acceptEncoding
+                        )
                     }
                     return true
                 }
@@ -1824,7 +1901,8 @@ class LocalServerEngine @Inject constructor(
         statusCode: Int = 200,
         statusText: String = "OK",
         cookieToken: String? = null,
-        cacheControl: String = "no-cache, no-store, must-revalidate, max-age=0"
+        cacheControl: String = "no-cache, no-store, must-revalidate, max-age=0",
+        extraCookieAttribute: String? = null
     ) {
         try {
             val baos = ByteArrayOutputStream()
@@ -1842,7 +1920,10 @@ class LocalServerEngine @Inject constructor(
             if (cookieToken != null) {
                 sb.append("Set-Cookie: ").append(SecurityManager.COOKIE_NAME).append("=").append(cookieToken).append("; Path=/; SameSite=Lax; HttpOnly\r\n")
             }
-                        sb.append("Cache-Control: ").append(cacheControl).append("\r\n")
+            if (extraCookieAttribute != null) {
+                sb.append("Set-Cookie: ").append(extraCookieAttribute).append("\r\n")
+            }
+            sb.append("Cache-Control: ").append(cacheControl).append("\r\n")
             sb.append("Pragma: no-cache\r\n")
             sb.append("Expires: 0\r\n")
             sb.append("Connection: close\r\n\r\n")
@@ -1875,11 +1956,19 @@ class LocalServerEngine @Inject constructor(
         outputStream.flush()
     }
 
-    private fun sendRedirectWithCookie(outputStream: OutputStream, redirectUrl: String, sessionToken: String) {
+    private fun sendRedirectWithCookie(
+        outputStream: OutputStream,
+        redirectUrl: String,
+        sessionToken: String,
+        rememberedToken: String? = null
+    ) {
         val sb = StringBuilder()
         sb.append("HTTP/1.1 302 Found\r\n")
         sb.append("Location: ").append(redirectUrl).append("\r\n")
         sb.append("Set-Cookie: ").append(SecurityManager.COOKIE_NAME).append("=").append(sessionToken).append("; Path=/; SameSite=Lax; HttpOnly\r\n")
+        if (rememberedToken != null) {
+            sb.append("Set-Cookie: ").append(rememberedCookieAttribute(rememberedToken)).append("\r\n")
+        }
         sb.append("Content-Length: 0\r\n")
         sb.append("Connection: close\r\n\r\n")
 
@@ -1891,18 +1980,26 @@ class LocalServerEngine @Inject constructor(
         outputStream: OutputStream,
         json: String,
         sessionToken: String,
-        acceptEncoding: String? = null
+        acceptEncoding: String? = null,
+        rememberedToken: String? = null
     ) {
+        val extraCookie = rememberedToken?.let { rememberedCookieAttribute(it) }
         val bytes = json.toByteArray(Charsets.UTF_8)
         if (acceptEncoding?.contains("gzip", ignoreCase = true) == true && bytes.size > 256) {
-            sendGzipBytesResponse(outputStream, bytes, "application/json; charset=UTF-8", 200, "OK", sessionToken)
+            sendGzipBytesResponse(
+                outputStream, bytes, "application/json; charset=UTF-8", 200, "OK",
+                sessionToken, extraCookieAttribute = extraCookie
+            )
         } else {
             val sb = StringBuilder()
             sb.append("HTTP/1.1 200 OK\r\n")
             sb.append("Content-Type: application/json; charset=UTF-8\r\n")
             sb.append("Set-Cookie: ").append(SecurityManager.COOKIE_NAME).append("=").append(sessionToken).append("; Path=/; SameSite=Lax; HttpOnly\r\n")
+            if (extraCookie != null) {
+                sb.append("Set-Cookie: ").append(extraCookie).append("\r\n")
+            }
             sb.append("Content-Length: ").append(bytes.size).append("\r\n")
-                        sb.append("Cache-Control: no-cache, no-store, must-revalidate, max-age=0\r\n")
+            sb.append("Cache-Control: no-cache, no-store, must-revalidate, max-age=0\r\n")
             sb.append("Pragma: no-cache\r\n")
             sb.append("Expires: 0\r\n")
             sb.append("Connection: close\r\n\r\n")
@@ -2156,6 +2253,68 @@ class LocalServerEngine @Inject constructor(
     }
 
     /**
+     * Client-type restriction (Task 6.6): the host may allow only certain
+     * guest kinds. Classification anchors on the User-Agent when it is
+     * unambiguous — AirSlice clients identify themselves explicitly and
+     * browsers are recognizable — and falls back to the declared type from
+     * the request body for unknown agents. The declared label alone is never
+     * treated as proof: a plain HttpURLConnection claiming "android" without
+     * the AirSlice UA marker is classified as a generic web client. This is
+     * a convenience fence, not cryptographic attestation; the enforcement
+     * point (host server) is what the task requires.
+     */
+    private suspend fun isClientTypeBlocked(declaredClient: String?, userAgent: String): Boolean {
+        val lowerUa = userAgent.lowercase()
+        val resolvedType = when {
+            lowerUa.contains("airslice-android") -> "android"
+            lowerUa.contains("airslice-desktop") -> "desktop"
+            lowerUa.contains("mozilla") ||
+                lowerUa.contains("chrome") ||
+                lowerUa.contains("safari") ||
+                lowerUa.contains("firefox") ||
+                lowerUa.contains("edg") ||
+                lowerUa.contains("opr/") -> "web"
+            declaredClient == "android" || declaredClient == "web" || declaredClient == "desktop" -> declaredClient
+            else -> "web"
+        }
+        val allowed = runCatching {
+            settingsRepository.getAllowedClientTypes().first()
+        }.getOrDefault(SettingsRepositoryImpl.DEFAULT_CLIENT_TYPES)
+        return resolvedType !in allowed
+    }
+
+    private suspend fun sendClientTypeBlocked(
+        outputStream: OutputStream,
+        acceptEncoding: String?
+    ) {
+        sendJsonResponse(
+            outputStream,
+            "{\"success\":false,\"code\":\"CLIENT_TYPE_BLOCKED\",\"error\":\"This client type is not allowed by the host\"}",
+            403, "Forbidden", acceptEncoding
+        )
+    }
+
+    /** Remembered-device cookie reader for the resume endpoint. */
+    private fun extractRememberedTokenFromCookie(cookieHeader: String?): String? {
+        if (cookieHeader.isNullOrBlank()) return null
+        for (cookie in cookieHeader.split(";")) {
+            val parts = cookie.trim().split("=", limit = 2)
+            if (parts.size == 2 && parts[0].trim() == REMEMBERED_COOKIE_NAME) {
+                return parts[1].trim()
+            }
+        }
+        return null
+    }
+
+    /** Cookie attributes for the long-lived remembered-device credential. */
+    private fun rememberedCookieAttribute(token: String): String {
+        // One year: the credential outlives browser restarts on purpose; the
+        // host's revoke paths (block, forget, PIN regeneration) are the
+        // security boundary, not the cookie lifetime.
+        return "$REMEMBERED_COOKIE_NAME=$token; Path=/; SameSite=Lax; HttpOnly; Max-Age=31536000"
+    }
+
+    /**
      * One-tap sign-in gate: when the host requires connection approval, every
      * newly authenticated guest waits for an explicit host tap — unless the
      * device was trusted once, which permanently skips the prompt.
@@ -2229,5 +2388,9 @@ class LocalServerEngine @Inject constructor(
 
         /** /api/login bodies carry a pairing code — anything larger is hostile. */
         private const val MAX_LOGIN_BODY_BYTES = 8 * 1024L
+
+        /** Long-lived remembered-device credential cookie (Task 5.3). The
+         *  Android guest and the engine share this literal by contract. */
+        const val REMEMBERED_COOKIE_NAME = "airslice_device"
     }
 }

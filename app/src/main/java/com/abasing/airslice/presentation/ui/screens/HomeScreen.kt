@@ -707,7 +707,8 @@ fun HomeScreen(
                         onToggleSendPermission = { viewModel.toggleDeviceSendPermission(it) },
                         onRevokeSession = { viewModel.revokeClientSession(it) },
                         onBlockClient = { viewModel.blockClient(it) },
-                        onUnblockClient = { viewModel.unblockClient(it) }
+                        onUnblockClient = { viewModel.unblockClient(it) },
+                        onRenameDevice = { renameDeviceIp = it }
                     )
                 }
 
@@ -1605,7 +1606,8 @@ private fun ConnectedDevicesSection(
     onToggleSendPermission: (String) -> Unit,
     onRevokeSession: (String) -> Unit,
     onBlockClient: (String) -> Unit,
-    onUnblockClient: (String) -> Unit
+    onUnblockClient: (String) -> Unit,
+    onRenameDevice: (String) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
@@ -1661,7 +1663,7 @@ private fun ConnectedDevicesSection(
                             onRevoke = { onRevokeSession(client.sessionId) },
                             onBlock = { onBlockClient(client.ipAddress.trim().removePrefix("::ffff:")) },
                             onUnblock = { onUnblockClient(client.ipAddress.trim().removePrefix("::ffff:")) },
-                            onRename = { renameDeviceIp = client.ipAddress.trim().removePrefix("::ffff:") }
+                            onRename = { onRenameDevice(client.ipAddress.trim().removePrefix("::ffff:")) }
                         )
                         if (index < uiState.connectedClients.lastIndex) {
                             Box(

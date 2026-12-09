@@ -119,8 +119,11 @@ pub struct AirSliceClient {
 
 impl AirSliceClient {
     pub fn new(base_url: &str) -> Self {
+        // Explicit client identification: AirSlice hosts classify guests by
+        // this UA marker in their client-type gate (Task 6.6).
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(6))
+            .user_agent("AirSlice-Desktop/1.4")
             .build();
         Self {
             base_url: base_url.trim_end_matches('/').to_string(),
@@ -174,7 +177,7 @@ impl AirSliceClient {
             .post(&format!("{}/api/login", self.base_url))
             .set("Content-Type", "application/x-www-form-urlencoded")
             .timeout(Duration::from_secs(15))
-            .send_string(&format!("pin={}", urlencoding_escape(pin)))
+            .send_string(&format!("pin={}&client=desktop", urlencoding_escape(pin)))
             .map_err(|err| match err {
                 ureq::Error::Status(401, _) => {
                     "Wrong PIN. Check the 4-digit code shown in the phone app.".to_string()

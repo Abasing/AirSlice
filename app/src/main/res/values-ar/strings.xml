@@ -116,6 +116,11 @@
     <string name="disable_vibrations_desc">إيقاف ردود الاهتزاز عند اللمس</string>
     <string name="max_guests_title">حد الأجهزة المتصلة</string>
     <string name="max_guests_state_format">%1$d ضيوف في الوقت نفسه</string>
+    <string name="allowed_clients_title">أنواع العملاء المسموح بها</string>
+    <string name="allowed_clients_summary">اختر أنواع الأجهزة التي يُسمح لها بالاقتران مع هذا المشاركة</string>
+    <string name="client_type_android">تطبيق أندرويد</string>
+    <string name="client_type_web">ضيف الويب</string>
+    <string name="client_type_desktop">الحاسوب</string>
     <string name="past_devices_title">الأجهزة السابقة</string>
     <string name="past_device_seen_format">آخر ظهور %1$s</string>
     <string name="audit_log_action">سجل التدقيق</string>

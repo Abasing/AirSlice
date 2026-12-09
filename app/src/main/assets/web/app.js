@@ -112,6 +112,7 @@
             submitPin: 'Submit PIN',
             enter4DigitPin: 'Please enter a 4-digit PIN code.',
             invalidPin: 'Invalid 4-digit PIN code.',
+            deviceBlocked: 'This device has been blocked by the host. Ask them to unblock it, then refresh this page.',
             authenticating: 'Authenticating…',
             connectionError: (msg) => msg ? `Connection error: ${msg}` : 'Connection error',
             openTab: 'Open Tab',
@@ -270,6 +271,7 @@
             submitPin: 'تأكيد الرمز',
             enter4DigitPin: 'يرجى إدخال رمز PIN المكون من 4 أرقام.',
             invalidPin: 'رمز PIN غير صحيح.',
+            deviceBlocked: 'تم حظر هذا الجهاز من قبل المضيف. اطلب إلغاء الحظر ثم أعد تحديث الصفحة.',
             authenticating: 'جارٍ التحقق…',
             connectionError: (msg) => msg ? `خطأ في الاتصال: ${msg}` : 'خطأ في الاتصال',
             openTab: 'فتح في نافذة',
@@ -2299,9 +2301,32 @@
         }
     }
 
+    /**
+     * Remembered-device resume (Task 5.3): a browser that paired before
+     * carries the long-lived airslice_device cookie the host issued at the
+     * last successful pairing. One POST re-opens the session without the
+     * pairing sheet; 401 simply means "pair again".
+     */
+    async function tryResumeRememberedSession() {
+        try {
+            const res = await fetch('/auth/resume', { method: 'POST', cache: 'no-store' });
+            if (res.ok) {
+                const data = await res.json();
+                if (data && data.success && data.resumed) {
+                    hasEverAuthenticated = true;
+                    return true;
+                }
+            }
+        } catch (err) { /* the pairing sheet covers this path */ }
+        return false;
+    }
+
     async function loadInitialData() {
         await loadServerInfo();
         await ensureGuestSession();
+        // A remembered device silently re-enters; a fresh one still sees the
+        // pairing sheet the first time only.
+        await tryResumeRememberedSession();
         await loadStorageStats();
         // Check if browser was loaded or refreshed with a specific ?dir= URL
         const urlParams = new URLSearchParams(window.location.search);
@@ -2554,10 +2579,19 @@
                 // Surface the server's actual error text — a boundary rejection or
                 // internal failure must never masquerade as an empty folder.
                 let detail = '';
+                let errorCode = '';
                 try {
                     const body = await res.json();
                     detail = body && body.error ? body.error : '';
+                    errorCode = body && body.code ? body.code : '';
                 } catch (_) { /* body was not JSON */ }
+                if (errorCode === 'DEVICE_BLOCKED') {
+                    // Blocked mid-session: the interface stops pretending to
+                    // browse and shows the dedicated blocked state instead.
+                    if (grid) grid.innerHTML = blockedDeviceCardHtml();
+                    if (itemCount) itemCount.innerText = t.itemsBadge(0);
+                    return;
+                }
                 if (grid) {
                     grid.innerHTML = folderProblemCardHtml(res.status, detail);
                     wireRetryButton(targetPath, pushHistory);
@@ -2674,6 +2708,19 @@
     }
 
     /** Honest problem card: the phone answered with an error for this folder. */
+    /** Full-width card for a device blocked mid-session (Task 6.4): no retry
+     *  button — unblocking happens on the phone, then the guest refreshes. */
+    function blockedDeviceCardHtml() {
+        return `<div class="perm-warning-card perm-warning-solo" role="alert" style="border-color: rgba(255,69,58,.45);">
+            <div class="perm-warning-icon" style="color:#ff453a;">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>
+            </div>
+            <div class="perm-warning-text">
+                <div class="perm-warning-title" style="color:#ff453a;">${escapeHtml(t.deviceBlocked)}</div>
+            </div>
+        </div>`;
+    }
+
     function folderProblemCardHtml(status, detail) {
         const safeDetail = detail ? escapeHtml(String(detail)) : '';
         return `<div class="perm-warning-card perm-warning-solo">
@@ -3860,7 +3907,9 @@
             const res = await fetch('/api/login', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body: `pin=${encodeURIComponent(pin)}`
+                // client=web: the host's client-type gate reads the browser's
+                // User-Agent first; the field only covers exotic agents.
+                body: `pin=${encodeURIComponent(pin)}&client=web`
             });
 
             const data = await res.json();

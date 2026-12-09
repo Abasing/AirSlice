@@ -77,4 +77,15 @@ interface SettingsRepository {
     /** Server-enforced concurrent-guest cap. 1..4, default 2. */
     fun getMaxConcurrentGuests(): Flow<Int>
     suspend fun setMaxConcurrentGuests(limit: Int)
+
+    /** Remembered-device credentials as "ip sha256" entries — guests that
+     *  paired once reconnect without re-entering the pairing code. Only
+     *  digests are persisted; the plaintext token lives in the guest only. */
+    fun getRememberedDeviceHashes(): Flow<Set<String>>
+    suspend fun setRememberedDeviceHashes(entries: Set<String>)
+
+    /** Client types allowed to pair (subset of "android", "web", "desktop").
+     *  Enforced by the host server on login, resume and approval requests. */
+    fun getAllowedClientTypes(): Flow<Set<String>>
+    suspend fun setAllowedClientTypes(types: Set<String>)
 }

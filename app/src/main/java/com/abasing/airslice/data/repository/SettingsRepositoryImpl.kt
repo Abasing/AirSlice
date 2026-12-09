@@ -47,6 +47,12 @@ class SettingsRepositoryImpl @Inject constructor(
     private val _blockedClientIps = MutableStateFlow(
         prefs.getStringSet(KEY_BLOCKED_CLIENT_IPS, null)?.toSet() ?: emptySet()
     )
+    private val _rememberedDeviceHashes = MutableStateFlow(
+        prefs.getStringSet(KEY_REMEMBERED_DEVICES, null)?.toSet() ?: emptySet()
+    )
+    private val _allowedClientTypes = MutableStateFlow(
+        prefs.getStringSet(KEY_ALLOWED_CLIENT_TYPES, null)?.toSet() ?: DEFAULT_CLIENT_TYPES
+    )
     private val _autoOffIdleMinutes = MutableStateFlow(prefs.getInt(KEY_AUTO_OFF_IDLE_MINUTES, 0))
     private val _deviceName = MutableStateFlow(prefs.getString(KEY_DEVICE_NAME, "").orEmpty())
 
@@ -166,6 +172,24 @@ class SettingsRepositoryImpl @Inject constructor(
         _blockedClientIps.value = _blockedClientIps.value - normalized
     }
 
+    override fun getRememberedDeviceHashes(): Flow<Set<String>> = _rememberedDeviceHashes.asStateFlow()
+
+    override suspend fun setRememberedDeviceHashes(entries: Set<String>) {
+        prefs.edit { putStringSet(KEY_REMEMBERED_DEVICES, entries) }
+        _rememberedDeviceHashes.value = entries
+    }
+
+    override fun getAllowedClientTypes(): Flow<Set<String>> = _allowedClientTypes.asStateFlow()
+
+    override suspend fun setAllowedClientTypes(types: Set<String>) {
+        // A host must never lock itself out of every client type: an empty or
+        // unknown selection falls back to the permissive default.
+        val sanitized = types.filter { it in DEFAULT_CLIENT_TYPES }.toSet()
+            .ifEmpty { DEFAULT_CLIENT_TYPES }
+        prefs.edit { putStringSet(KEY_ALLOWED_CLIENT_TYPES, sanitized) }
+        _allowedClientTypes.value = sanitized
+    }
+
     override fun getAutoOffIdleMinutes(): Flow<Int> = _autoOffIdleMinutes.asStateFlow()
 
     override suspend fun setAutoOffIdleMinutes(minutes: Int) {
@@ -224,5 +248,9 @@ class SettingsRepositoryImpl @Inject constructor(
         private const val KEY_DISABLE_ANIMATIONS = "key_disable_animations"
         private const val KEY_DISABLE_VIBRATIONS = "key_disable_vibrations"
         private const val KEY_MAX_CONCURRENT_GUESTS = "key_max_concurrent_guests"
+        private const val KEY_REMEMBERED_DEVICES = "key_remembered_devices"
+        private const val KEY_ALLOWED_CLIENT_TYPES = "key_allowed_client_types"
+
+        val DEFAULT_CLIENT_TYPES = setOf("android", "web", "desktop")
     }
 }

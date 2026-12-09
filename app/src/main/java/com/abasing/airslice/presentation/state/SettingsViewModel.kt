@@ -43,6 +43,7 @@ data class SettingsUiState(
     val disableVibrations: Boolean = false,
     /** Server-enforced concurrent-guest cap (1..4). */
     val maxConcurrentGuests: Int = 2,
+    val allowedClientTypes: Set<String> = setOf("android", "web", "desktop"),
     /** Top-level storage folders offered in the share picker. */
     val topLevelFolders: List<String> = emptyList(),
 )
@@ -121,6 +122,10 @@ class SettingsViewModel @Inject constructor(
             _uiState.value = _uiState.value.copy(maxConcurrentGuests = limit)
         }.launchIn(viewModelScope)
 
+        settingsRepository.getAllowedClientTypes().onEach { types ->
+            _uiState.value = _uiState.value.copy(allowedClientTypes = types)
+        }.launchIn(viewModelScope)
+
         viewModelScope.launch(Dispatchers.IO) {
             val folders = fileManager.listTopLevelFolders().map { it.absolutePath }
             _uiState.value = _uiState.value.copy(topLevelFolders = folders)
@@ -137,6 +142,21 @@ class SettingsViewModel @Inject constructor(
     fun unblockClientIp(ip: String) {
         viewModelScope.launch {
             settingsRepository.unblockClientIp(ip)
+        }
+    }
+
+    /** Toggle one allowed client type; the last enabled type cannot be
+     *  switched off (a host reachable by no client is a trap). */
+    fun toggleClientType(type: String) {
+        val current = _uiState.value.allowedClientTypes
+        val updated = if (type in current) {
+            if (current.size <= 1) return
+            current - type
+        } else {
+            current + type
+        }
+        viewModelScope.launch {
+            settingsRepository.setAllowedClientTypes(updated)
         }
     }
 

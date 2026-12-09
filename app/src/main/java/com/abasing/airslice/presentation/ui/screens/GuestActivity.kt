@@ -36,6 +36,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -199,6 +200,7 @@ import com.abasing.airslice.BuildConfig
 import com.abasing.airslice.R
 import com.abasing.airslice.data.ActiveServerPort
 import com.abasing.airslice.data.LanDiscoveryScanner
+import com.abasing.airslice.data.LocalServerEngine
 import com.abasing.airslice.data.WatchResumeStore
 import com.abasing.airslice.presentation.ui.theme.AirSliceTheme
 import com.abasing.airslice.presentation.ui.theme.AppColors
@@ -457,12 +459,22 @@ private class GuestHttpClient {
         // slow link into "connection lost" instead of a slower answer.
         private const val CONNECT_TIMEOUT_MS = 10_000
         private const val READ_TIMEOUT_MS = 30_000
+
+        /** Explicit client identification for the host's client-type gate;
+         *  must match the marker the engine scans for. */
+        private const val USER_AGENT = "AirSlice-Android/1.4"
     }
 
     private var host: String = ""
 
     /** Cookie pair ("airslice_session=...") captured from a successful /api/login. */
     var sessionCookie: String? = null
+        private set
+
+    /** Long-lived remembered-device credential captured at pairing time
+     *  (Task 5.3). The host keeps only its digest; the guest persists the
+     *  plaintext per host so the NEXT connection skips the pairing code. */
+    var rememberToken: String? = null
         private set
 
     fun setHost(rawHost: String) {
@@ -510,7 +522,33 @@ private class GuestHttpClient {
             if (cookie != null) {
                 sessionCookie = cookie
             }
+            extractRememberedToken(connection)?.let { rememberToken = it }
             code in 200..399
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /**
+     * Remembered-device resume (Task 5.3): presents the token issued at the
+     * previous pairing so the host opens a session WITHOUT the pairing code.
+     * Returns false for unknown/expired credentials — the caller falls back
+     * to the normal PIN phase. Runs on the caller's IO dispatcher.
+     */
+    fun resumeSession(token: String): Boolean {
+        val connection = openConnection("/auth/resume", method = "POST")
+        return try {
+            connection.setRequestProperty("Cookie", rememberCookieHeader(token))
+            val code = connection.responseCode
+            if (code == HttpURLConnection.HTTP_OK) {
+                val cookie = extractSessionCookie(connection)
+                if (cookie != null) sessionCookie = cookie
+                true
+            } else {
+                false
+            }
+        } catch (_: Exception) {
+            false
         } finally {
             connection.disconnect()
         }
@@ -558,12 +596,13 @@ private class GuestHttpClient {
             // fields, so JSON logins to a PC host used to always bounce 401.
             connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
             connection.doOutput = true
-            val payload = "pin=" + URLEncoder.encode(pin, "UTF-8")
+            val payload = "pin=" + URLEncoder.encode(pin, "UTF-8") + "&client=android"
             connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
 
             val code = connection.responseCode
             if (code == HttpURLConnection.HTTP_OK) {
                 sessionCookie = extractSessionCookie(connection)
+                rememberToken = extractRememberedToken(connection)
                 LoginResult(success = true, error = null)
             } else {
                 // 202 (approval pending) and 2xx bodies ride inputStream; 4xx
@@ -623,6 +662,7 @@ private class GuestHttpClient {
             when (status) {
                 "APPROVED" -> {
                     extractSessionCookie(connection)?.let { sessionCookie = it }
+                    extractRememberedToken(connection)?.let { rememberToken = it }
                     ApprovalPoll(approved = true, denied = false)
                 }
                 "DENIED" -> ApprovalPoll(approved = false, denied = true)
@@ -715,6 +755,10 @@ private class GuestHttpClient {
         connection.requestMethod = method
         connection.connectTimeout = CONNECT_TIMEOUT_MS
         connection.readTimeout = READ_TIMEOUT_MS
+        // Client-type identification (Task 6.6): AirSlice hosts classify this
+        // app by its explicit UA marker, so a host restricting guest kinds
+        // keeps letting the AirSlice app in.
+        connection.setRequestProperty("User-Agent", USER_AGENT)
         sessionCookie?.let { connection.setRequestProperty("Cookie", it) }
         return connection
     }
@@ -738,6 +782,25 @@ private class GuestHttpClient {
     fun openConnectionForFullView(path: String): HttpURLConnection {
         return openConnection("/api/view?path=" + URLEncoder.encode(path, "UTF-8"))
     }
+
+    /** Reads the host's long-lived remembered-device cookie from a pairing
+     *  response; the session cookie is handled by [extractSessionCookie]. */
+    private fun extractRememberedToken(connection: HttpURLConnection): String? {
+        val headers = connection.headerFields ?: return null
+        for ((key, values) in headers) {
+            if (key == null || !key.equals("set-cookie", ignoreCase = true)) continue
+            for (value in values) {
+                if (value.startsWith(LocalServerEngine.REMEMBERED_COOKIE_NAME)) {
+                    return value.substringBefore(";").trim()
+                }
+            }
+        }
+        return null
+    }
+
+    /** Cookie header line for the remembered-credential resume call. */
+    private fun rememberCookieHeader(token: String): String =
+        "${LocalServerEngine.REMEMBERED_COOKIE_NAME}=$token"
 
     private fun extractSessionCookie(connection: HttpURLConnection): String? {
         val headers = connection.headerFields ?: return null
@@ -918,6 +981,36 @@ private fun rememberGuestThumbnail(client: GuestHttpClient, entry: GuestEntry): 
 }
 
 @Composable
+/** Per-host remembered-device credentials (Task 5.3). The guest keeps the
+ *  plaintext token it was issued; the host stores only the SHA-256 digest, so
+ *  these preferences alone never grant anything. */
+private const val GUEST_REMEMBERED_PREFS = "airslice_guest_remembered"
+
+private fun rememberedTokenFor(context: Context, host: String): String? {
+    return try {
+        context.getSharedPreferences(GUEST_REMEMBERED_PREFS, Context.MODE_PRIVATE)
+            .getString(host.trim(), null)
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun saveRememberedToken(context: Context, host: String, token: String?) {
+    try {
+        val prefs = context.getSharedPreferences(GUEST_REMEMBERED_PREFS, Context.MODE_PRIVATE)
+        if (token.isNullOrBlank()) {
+            prefs.edit { remove(host.trim()) }
+        } else {
+            prefs.edit { putString(host.trim(), token) }
+        }
+    } catch (_: Exception) {
+    }
+}
+
+private fun clearRememberedToken(context: Context, host: String) {
+    saveRememberedToken(context, host, null)
+}
+
 private fun GuestScreen(
     initialConnectHost: String?,
     initialResumePath: String?,
@@ -1114,7 +1207,29 @@ private fun GuestScreen(
                 val loopHost = targetHost.substringBefore(":").trim()
                 val isSelfHost = loopHost == "127.0.0.1" || loopHost == "::1"
 
-                if (info.requirePin && targetPin.isBlank() && !isSelfHost) {
+                // Remembered-device resume (Task 5.3): a host this device
+                // paired with before admits it again without the pairing code.
+                // A rejected credential (PIN regenerated, device forgotten) is
+                // dropped and the normal PIN phase runs instead.
+                var resumedFromMemory = false
+                if (info.requirePin && targetToken == null && !isSelfHost) {
+                    val savedToken = rememberedTokenFor(context, targetHost)
+                    if (savedToken != null) {
+                        val resumed = withContext(Dispatchers.IO) { client.resumeSession(savedToken) }
+                        if (resumed) {
+                            // The validated token stays valid; the host does not
+                            // rotate it on resume. (client.rememberToken may hold
+                            // a credential captured from a DIFFERENT host earlier
+                            // in this session — never store it here.)
+                            saveRememberedToken(context, targetHost, savedToken)
+                            resumedFromMemory = true
+                        } else {
+                            clearRememberedToken(context, targetHost)
+                        }
+                    }
+                }
+
+                if (!resumedFromMemory && info.requirePin && targetPin.isBlank() && !isSelfHost) {
                     // Phase 1: show the numbering pad for this host
                     host = targetHost
                     pin = ""
@@ -1125,7 +1240,7 @@ private fun GuestScreen(
                     return@launch
                 }
 
-                if (info.requirePin && !isSelfHost) {
+                if (!resumedFromMemory && info.requirePin && !isSelfHost) {
                     val login = withContext(Dispatchers.IO) { client.login(targetPin) }
                     when {
                         login.pendingApproval && login.requestId != null -> {
@@ -1173,6 +1288,9 @@ private fun GuestScreen(
                             return@launch
                         }
                     }
+                    // Fresh pairing succeeded: keep the host's remembered-
+                    // device credential so the next connect skips the pad.
+                    client.rememberToken?.let { saveRememberedToken(context, targetHost, it) }
                 }
 
                 host = targetHost

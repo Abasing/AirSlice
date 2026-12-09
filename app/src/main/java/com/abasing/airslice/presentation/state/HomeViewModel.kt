@@ -21,6 +21,7 @@ import com.abasing.airslice.data.FileManager
 import com.abasing.airslice.data.LockManager
 import com.abasing.airslice.data.QrCodeGenerator
 import com.abasing.airslice.data.qr.QrLogoPixels
+import com.abasing.airslice.data.SecurityManager
 import com.abasing.airslice.data.ThumbnailGenerator
 import com.abasing.airslice.data.UploadApprovalManager
 import com.abasing.airslice.data.WatchResumeStore
@@ -120,6 +121,7 @@ class HomeViewModel @Inject constructor(
     private val networkRepository: NetworkRepository,
     private val sessionRepository: SessionRepository,
     private val settingsRepository: SettingsRepository,
+    private val securityManager: SecurityManager,
     private val lockManager: LockManager,
     private val qrCodeGenerator: QrCodeGenerator,
     private val thumbnailGenerator: ThumbnailGenerator,
@@ -563,13 +565,16 @@ class HomeViewModel @Inject constructor(
     }
 
     /** Blocklist: drop the guest's live session AND refuse them at the gate
-     *  forever — a blocked IP answers 403 before the login page even loads. */
+     *  forever — a blocked IP answers 403 before the login page even loads.
+     *  Task 5.3: the block also revokes the remembered-device credential, so
+     *  blocking a guest really closes every door it had open. */
     fun blockClient(ip: String) {
         val normalized = ip.trim().removePrefix("::ffff:")
         viewModelScope.launch {
             settingsRepository.blockClientIp(normalized)
             sessionRepository.revokeClientIp(normalized)
             deviceFolderAccessManager.clearFor(normalized)
+            securityManager.revokeRememberedDevice(normalized)
         }
     }
 
@@ -592,10 +597,13 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    /** Forget one past device: drops its directory entry and audit trail. */
+    /** Forget one past device: drops its directory entry, audit trail AND its
+     *  remembered-device credential (Task 5.3 revocation surface). */
     fun forgetDevice(ip: String) {
         viewModelScope.launch {
-            sessionRepository.forgetDevice(ip.trim().removePrefix("::ffff:"))
+            val normalized = ip.trim().removePrefix("::ffff:")
+            sessionRepository.forgetDevice(normalized)
+            securityManager.revokeRememberedDevice(normalized)
         }
     }
 
