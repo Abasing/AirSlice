@@ -26,12 +26,16 @@ class ConnectedSessionManagerTest {
     fun `default limit of two admits two new devices then rejects the third`() {
         register("10.0.0.2")
         register("10.0.0.3")
-        assertTrue(manager.canAcceptNewGuest("10.0.0.9"))
-        // Registering the third is exactly what the server refuses, so the
-        // gate itself must report the slot is full.
-        register("10.0.0.9")
-        assertEquals(3, manager.connectedClients.value.size)
-        assertTrue(manager.activeGuestCount() >= 3)
+        // The gate is the server's refusal point: with two active guests and
+        // the default cap of two, a NEW device is refused before any session
+        // is registered (the engine checks canAcceptNewGuest first).
+        assertFalse(manager.canAcceptNewGuest("10.0.0.9"))
+        // The refusal must have left the roster untouched — the third device
+        // never reaches registerSession in production.
+        assertEquals(2, manager.connectedClients.value.size)
+        // The two registered guests keep their own slots usable.
+        assertTrue(manager.canAcceptNewGuest("10.0.0.2"))
+        assertTrue(manager.canAcceptNewGuest("10.0.0.3"))
     }
 
     @Test
