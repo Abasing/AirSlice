@@ -1660,7 +1660,8 @@ private fun ConnectedDevicesSection(
                             },
                             onRevoke = { onRevokeSession(client.sessionId) },
                             onBlock = { onBlockClient(client.ipAddress.trim().removePrefix("::ffff:")) },
-                            onUnblock = { onUnblockClient(client.ipAddress.trim().removePrefix("::ffff:")) }
+                            onUnblock = { onUnblockClient(client.ipAddress.trim().removePrefix("::ffff:")) },
+                            onRename = { renameDeviceIp = client.ipAddress.trim().removePrefix("::ffff:") }
                         )
                         if (index < uiState.connectedClients.lastIndex) {
                             Box(
@@ -1687,7 +1688,8 @@ private fun DeviceRow(
     onToggleSend: () -> Unit,
     onRevoke: () -> Unit,
     onBlock: () -> Unit,
-    onUnblock: () -> Unit
+    onUnblock: () -> Unit,
+    onRename: () -> Unit
 ) {
     val (activityType, targetFileName) = client.currentActivity
 
@@ -1801,7 +1803,7 @@ private fun DeviceRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.combinedClickable(
                         onClick = {},
-                        onLongClick = { renameDeviceIp = client.ipAddress.trim().removePrefix("::ffff:") }
+                        onLongClick = onRename
                     )
                 )
                 Text(
@@ -2636,7 +2638,6 @@ private fun DeviceFolderAccessSheet(
 
 /** Inline Recent Activity feed below the Connected devices card, with Clear. */
 @Composable
-@Composable
 private fun PastDevicesSection(
     pastDevices: List<KnownDevice>,
     onAudit: (KnownDevice) -> Unit,
@@ -2715,6 +2716,17 @@ private fun PastDevicesSection(
                         ) {
                             Text(
                                 text = stringResource(id = R.string.block_action),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        TextButton(
+                            onClick = { onForget(device.ipAddress) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            colors = ButtonDefaults.textButtonColors(contentColor = AppColors.TextTertiary)
+                        ) {
+                            Text(
+                                text = stringResource(id = R.string.forget_action),
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -2831,6 +2843,7 @@ private fun DeviceAuditSheet(
     }
 }
 
+@Composable
 private fun auditKindColor(kind: String): Color = when (kind) {
     "CONNECTED" -> AppColors.IosGreen
     "DISCONNECTED" -> AppColors.TextTertiary
@@ -2868,12 +2881,13 @@ private fun formatAuditTime(millis: Long): String {
     } else {
         String.format(
             java.util.Locale.getDefault(),
-            "%1$tm/%1$te %1$tk:%1$tM",
+            "%1\$tm/%1\$te %1\$tk:%1\$tM",
             cal
         )
     }
 }
 
+@Composable
 private fun RecentActivitySection(
     activityLog: List<ActivityLogEntry>,
     onClear: () -> Unit

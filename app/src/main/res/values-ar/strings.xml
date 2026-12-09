@@ -320,6 +320,7 @@
     <!-- Blocklist -->
     <string name="block_action">حظر</string>
     <string name="unblock_action">إلغاء الحظر</string>
+    <string name="forget_action">نسيان</string>
     <string name="blocked_devices_title">الأجهزة المحظورة</string>
     <string name="blocked_devices_summary_zero">لا توجد أجهزة محظورة</string>
     <string name="blocked_devices_summary_format">%1$s محظور</string>

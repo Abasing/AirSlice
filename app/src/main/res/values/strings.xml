@@ -325,6 +325,7 @@
     <!-- Blocklist -->
     <string name="block_action">Block</string>
     <string name="unblock_action">Unblock</string>
+    <string name="forget_action">Forget</string>
     <string name="blocked_devices_title">Blocked devices</string>
     <string name="blocked_devices_summary_zero">No devices are blocked</string>
     <string name="blocked_devices_summary_format">%1$s blocked</string>
