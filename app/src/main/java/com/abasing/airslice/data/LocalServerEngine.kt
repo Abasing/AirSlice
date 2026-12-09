@@ -496,6 +496,38 @@ class LocalServerEngine @Inject constructor(
                     return true
                 }
 
+                // Brand assets for the web guest identity (favicon, touch icon,
+                // header logo) generated from the launcher's master artwork.
+                "/favicon.png" -> {
+                    val iconBytes = readAssetFile("web/favicon.png")
+                    if (iconBytes != null) {
+                        sendFileBytesWithCache(outputStream, iconBytes, "image/png")
+                    } else {
+                        send404Response(outputStream, "Asset favicon.png missing")
+                    }
+                    return true
+                }
+
+                "/apple-touch-icon.png" -> {
+                    val iconBytes = readAssetFile("web/apple-touch-icon.png")
+                    if (iconBytes != null) {
+                        sendFileBytesWithCache(outputStream, iconBytes, "image/png")
+                    } else {
+                        send404Response(outputStream, "Asset apple-touch-icon.png missing")
+                    }
+                    return true
+                }
+
+                "/icon-192.png" -> {
+                    val iconBytes = readAssetFile("web/icon-192.png")
+                    if (iconBytes != null) {
+                        sendFileBytesWithCache(outputStream, iconBytes, "image/png")
+                    } else {
+                        send404Response(outputStream, "Asset icon-192.png missing")
+                    }
+                    return true
+                }
+
                 // Public Server Info Endpoint (Active Connection Mode, Device Model, PIN Auth & Active App Language)
                 "/api/server-info" -> {
                     val netState = networkInfoProvider.getNetworkState()
@@ -1640,6 +1672,32 @@ class LocalServerEngine @Inject constructor(
             context.assets.open(assetPath).use { it.readBytes() }
         } catch (_: Exception) {
             null
+        }
+    }
+
+    /**
+     * Small binary asset (PNG brand icons): CRLF-framed via HttpHeaderFraming
+     * with long-lived caching — these bytes are generated from the master
+     * artwork and effectively never change for a given build.
+     */
+    private fun sendFileBytesWithCache(
+        outputStream: OutputStream,
+        bytes: ByteArray,
+        mimeType: String,
+        cacheControl: String = "public, max-age=604800"
+    ) {
+        val headers = HttpHeaderFraming.buildFileResponseHeaders(
+            mimeType = mimeType,
+            contentLength = bytes.size.toLong(),
+            contentDisposition = "inline",
+            cacheControl = cacheControl
+        )
+        try {
+            outputStream.write(headers.toByteArray(Charsets.ISO_8859_1))
+            outputStream.write(bytes)
+            outputStream.flush()
+        } catch (_: Exception) {
+            // Client disconnected mid-asset — nothing to recover
         }
     }
 

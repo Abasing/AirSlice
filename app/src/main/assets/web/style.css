@@ -140,6 +140,15 @@ button {
     height: 20px;
 }
 
+/* Real AirSlice identity in the header: the launcher's white tile + blue
+   play glyph, rendered from the master artwork instead of a generic mark. */
+.brand-mark .brand-logo {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    display: block;
+}
+
 .logo-title {
     font-size: clamp(17px, 2.4vw, 19px);
     font-weight: 700;
@@ -1486,6 +1495,37 @@ button {
     object-fit: contain;
 }
 
+/* Lightbox photo navigation: the outgoing frame slides toward the travel
+   direction, the incoming frame slides in from the opposite edge. Durations
+   match the 160 ms leave / 220 ms enter phases the JS schedules; the global
+   prefers-reduced-motion rule flattens both for users who opt out. */
+.media-element.lb-img-leave-left {
+    animation: lbImgLeaveLeft 160ms ease-in forwards;
+}
+.media-element.lb-img-leave-right {
+    animation: lbImgLeaveRight 160ms ease-in forwards;
+}
+.media-element.lb-img-enter-left {
+    animation: lbImgEnterLeft 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.media-element.lb-img-enter-right {
+    animation: lbImgEnterRight 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes lbImgLeaveLeft {
+    to { opacity: 0; transform: translateX(-28px); }
+}
+@keyframes lbImgLeaveRight {
+    to { opacity: 0; transform: translateX(28px); }
+}
+@keyframes lbImgEnterLeft {
+    from { opacity: 0; transform: translateX(-28px); }
+    to { opacity: 1; transform: none; }
+}
+@keyframes lbImgEnterRight {
+    from { opacity: 0; transform: translateX(28px); }
+    to { opacity: 1; transform: none; }
+}
+
 .btn-img-nav {
     position: absolute;
     top: 50%;
@@ -2095,7 +2135,9 @@ button {
     bottom: calc(18px + env(safe-area-inset-bottom, 0px));
     left: 50%;
     transform: translateX(-50%);
-    z-index: 46;
+    /* Below modals: the dock hardcoding 46 painted over the pairing modal's
+       full-screen overlay and clipped its Submit button on short viewports. */
+    z-index: var(--z-floating);
     display: flex;
     align-items: center;
     gap: 8px;

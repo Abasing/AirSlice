@@ -344,6 +344,45 @@
     let folderCacheReady = false;
     let currentImagesList = [];
     let currentImageIndex = -1;
+
+    // Lightbox photo navigation: a tiny blob cache for the viewer's neighbors
+    // (prev/current/next) so paging shows an already-loaded frame instead of
+    // re-downloading through the no-cache /api/view endpoint, plus a token
+    // that lets rapid arrow-key paging supersede stale transitions.
+    const lbBlobCache = new Map();
+    const LB_BLOB_MAX = 5;
+    let lbNavToken = 0;
+
+    function lbViewUrl(item) {
+        return `/api/view?path=${encodeURIComponent(item.path)}`;
+    }
+
+    function lbStoreBlob(path, blob) {
+        if (lbBlobCache.size >= LB_BLOB_MAX) {
+            const oldestKey = lbBlobCache.keys().next().value;
+            const oldest = lbBlobCache.get(oldestKey);
+            if (oldest) URL.revokeObjectURL(oldest);
+            lbBlobCache.delete(oldestKey);
+        }
+        lbBlobCache.set(path, URL.createObjectURL(blob));
+    }
+
+    function lbUrlFor(item) {
+        return lbBlobCache.get(item.path) || lbViewUrl(item);
+    }
+
+    function lbPrefetch(item) {
+        if (!item || lbBlobCache.has(item.path)) return;
+        fetch(lbViewUrl(item))
+            .then(r => r.ok ? r.blob() : Promise.reject(new Error('view unavailable')))
+            .then(blob => lbStoreBlob(item.path, blob))
+            .catch(() => { /* neighbors simply load on demand */ });
+    }
+
+    function lbReleaseBlobs() {
+        for (const url of lbBlobCache.values()) URL.revokeObjectURL(url);
+        lbBlobCache.clear();
+    }
     let selectedItemsMap = new Map(); // path -> item
     let dragCounter = 0;
     let searchQuery = '';
@@ -1158,21 +1197,72 @@
     }
 
     function showNextImage() {
-        if (currentImagesList.length <= 1 || currentImageIndex < 0) return;
-        if (currentImageIndex < currentImagesList.length - 1) {
-            openFilePreviewModal(currentImagesList[currentImageIndex + 1]);
-        } else {
-            openFilePreviewModal(currentImagesList[0]);
-        }
+        navigateLightboxImage(1);
     }
 
     function showPreviousImage() {
+        navigateLightboxImage(-1);
+    }
+
+    /**
+     * Directional photo navigation: the current frame slides out toward the
+     * movement direction, the target frame slides in from the opposite edge,
+     * and neighbors are preloaded as blobs so repeated paging feels instant.
+     * The token makes rapid arrow-key paging supersede stale animations
+     * instead of queueing them. prefers-reduced-motion flattens both phases
+     * through the global reduced-motion rule.
+     */
+    function navigateLightboxImage(direction) {
         if (currentImagesList.length <= 1 || currentImageIndex < 0) return;
-        if (currentImageIndex > 0) {
-            openFilePreviewModal(currentImagesList[currentImageIndex - 1]);
+        const nextIndex = (currentImageIndex + direction + currentImagesList.length) % currentImagesList.length;
+        const target = currentImagesList[nextIndex];
+        const imagePlayer = document.getElementById('lb-image-player');
+        if (!imagePlayer || !target) return;
+
+        const token = ++lbNavToken;
+        const apply = () => {
+            if (token !== lbNavToken) return; // superseded by a newer navigation
+            applyViewerImage(target, nextIndex, direction, token);
+        };
+        if (lbBlobCache.has(target.path)) {
+            apply();
         } else {
-            openFilePreviewModal(currentImagesList[currentImagesList.length - 1]);
+            fetch(lbViewUrl(target))
+                .then(r => r.ok ? r.blob() : Promise.reject(new Error('view unavailable')))
+                .then(blob => { lbStoreBlob(target.path, blob); apply(); })
+                .catch(() => apply());
         }
+    }
+
+    /** Swaps the viewer to [item] at [index], animating the direction of travel. */
+    function applyViewerImage(item, index, direction, token) {
+        const imagePlayer = document.getElementById('lb-image-player');
+        const lbTitle = document.getElementById('lb-title');
+        const lbImgCounter = document.getElementById('lb-img-counter');
+        if (!imagePlayer) return;
+
+        currentImageIndex = index;
+        if (lbTitle) lbTitle.innerText = item.name;
+        if (lbImgCounter) lbImgCounter.innerText = `${index + 1} / ${currentImagesList.length}`;
+
+        // Phase 1: slide the old frame out toward the travel direction.
+        imagePlayer.classList.remove('lb-img-enter-left', 'lb-img-enter-right', 'lb-img-leave-left', 'lb-img-leave-right');
+        void imagePlayer.offsetWidth;
+        imagePlayer.classList.add(direction > 0 ? 'lb-img-leave-left' : 'lb-img-leave-right');
+
+        setTimeout(() => {
+            // A navigation fired mid-animation supersedes this swap; the newer
+            // call already reset the classes and its own timeout takes over.
+            if (token !== lbNavToken) return;
+            // Phase 2: swap the source and slide the new frame in.
+            imagePlayer.classList.remove('lb-img-leave-left', 'lb-img-leave-right');
+            imagePlayer.src = lbUrlFor(item);
+            void imagePlayer.offsetWidth;
+            imagePlayer.classList.add(direction > 0 ? 'lb-img-enter-right' : 'lb-img-enter-left');
+            // Warm the next neighbors so subsequent paging needs no network wait.
+            lbPrefetch(currentImagesList[(index + 1) % currentImagesList.length]);
+            lbPrefetch(currentImagesList[(index - 1 + currentImagesList.length) % currentImagesList.length]);
+        }, 160);
     }
 
     // ==============================
@@ -1739,6 +1829,10 @@
         }
 
         resetMediaPlayers();
+        // The viewer is gone: neighbor blobs have no consumer left, so drop
+        // them instead of holding decoded image memory for the whole session.
+        lbReleaseBlobs();
+        lbNavToken++;
 
         const btnPrevImg = document.getElementById('lb-btn-prev-img');
         const btnNextImg = document.getElementById('lb-btn-next-img');
@@ -1853,12 +1947,19 @@
             imagePlayer.classList.remove('hidden');
             if (artContainer) artContainer.classList.add('hidden');
 
-            imagePlayer.src = inlineViewUrl;
+            imagePlayer.src = lbUrlFor(item);
 
             // Setup Image Next / Previous List & Index based on current sorted view
             const sortedItems = getSortedItems(currentFolderItems);
             currentImagesList = sortedItems.filter(i => i.isMediaImage || (i.mimeType && i.mimeType.startsWith('image/')));
             currentImageIndex = currentImagesList.findIndex(i => i.path === item.path);
+
+            // Warm both neighbors: the first arrow-key press then lands on an
+            // already-fetched frame instead of waiting on the network.
+            if (currentImagesList.length > 1) {
+                lbPrefetch(currentImagesList[(currentImageIndex + 1) % currentImagesList.length]);
+                lbPrefetch(currentImagesList[(currentImageIndex - 1 + currentImagesList.length) % currentImagesList.length]);
+            }
 
             if (currentImagesList.length > 1) {
                 if (btnPrevImg) btnPrevImg.classList.remove('hidden');
