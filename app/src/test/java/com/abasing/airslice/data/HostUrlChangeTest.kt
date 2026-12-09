@@ -75,6 +75,15 @@ class HostUrlChangeTest {
         override fun getSharedFiles(): Flow<Set<String>> = emptyFlow()
         override suspend fun setSharedFiles(files: Set<String>) = Unit
 
+        override fun getDisableAnimations(): Flow<Boolean> = emptyFlow()
+        override suspend fun setDisableAnimations(disable: Boolean) {}
+
+        override fun getDisableVibrations(): Flow<Boolean> = emptyFlow()
+        override suspend fun setDisableVibrations(disable: Boolean) {}
+
+        override fun getMaxConcurrentGuests(): Flow<Int> = emptyFlow()
+        override suspend fun setMaxConcurrentGuests(limit: Int) {}
+
         override fun getRememberedDeviceHashes(): Flow<Set<String>> = emptyFlow()
         override suspend fun setRememberedDeviceHashes(entries: Set<String>) = Unit
 
@@ -95,7 +104,10 @@ class HostUrlChangeTest {
     @Before
     fun setUp() {
         securityManager = SecurityManager(FakeSettingsRepository())
-        connectedSessionManager = ConnectedSessionManager()
+        connectedSessionManager = ConnectedSessionManager(object : DeviceAuditSink {
+            override fun touchDevice(clientIp: String, userAgentSummary: String, aliasSeedUserAgent: String) = Unit
+            override fun recordEvent(clientIp: String, kind: String, detail: String) = Unit
+        })
         connectionApprovalManager = ConnectionApprovalManager()
         hotspotClientTracker = HotspotClientTracker()
         activeClientSockets = Collections.newSetFromMap(ConcurrentHashMap())
