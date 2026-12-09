@@ -119,7 +119,6 @@
     <string name="past_devices_title">الأجهزة السابقة</string>
     <string name="past_device_seen_format">آخر ظهور %1$s</string>
     <string name="audit_log_action">سجل التدقيق</string>
-    <string name="block_action">حظر</string>
     <string name="audit_sheet_title">سجل التدقيق</string>
     <string name="audit_empty">لا يوجد نشاط مسجل لهذا الجهاز بعد</string>
     <string name="audit_kind_streamed">بث</string>

@@ -120,7 +120,6 @@
     <string name="past_devices_title">Past Devices</string>
     <string name="past_device_seen_format">Last seen %1$s</string>
     <string name="audit_log_action">Audit Log</string>
-    <string name="block_action">Block</string>
     <string name="audit_sheet_title">Audit Log</string>
     <string name="audit_empty">No recorded activity for this device yet</string>
     <string name="audit_kind_streamed">Streamed</string>

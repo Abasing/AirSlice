@@ -867,7 +867,7 @@ private object GuestThumbnailLoader {
                 val out = ByteArrayOutputStream()
                 val buffer = ByteArray(32 * 1024)
                 while (true) {
-                    ensureActive()
+                    coroutineContext.ensureActive()
                     val read = input.read(buffer)
                     if (read < 0) break
                     out.write(buffer, 0, read)
@@ -1972,6 +1972,7 @@ private fun PinPad(
     confirmEnabled: Boolean,
     confirming: Boolean
 ) {
+    val pinPadView = LocalView.current
     val rows = listOf(
         listOf("1", "2", "3"),
         listOf("4", "5", "6"),
@@ -2016,7 +2017,7 @@ private fun PinPad(
                             shape = RoundedCornerShape(15.dp),
                             color = AppColors.Surface2,
                             onClick = {
-                                Haptics.tap(LocalView.current)
+                                Haptics.tap(pinPadView)
                                 onDigit(key)
                             },
                             modifier = Modifier

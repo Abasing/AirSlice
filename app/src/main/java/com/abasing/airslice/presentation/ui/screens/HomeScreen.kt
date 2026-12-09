@@ -220,6 +220,7 @@ fun HomeScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
+    val hostView = LocalView.current
     var showInspectorSheet by remember { mutableStateOf(false) }
     var showFoldersSheet by remember { mutableStateOf(false) }
     var showQrDialog by remember { mutableStateOf(false) }
@@ -278,7 +279,7 @@ fun HomeScreen(
     }
 
     fun onToggleServer() {
-        Haptics.confirm(LocalView.current)
+        Haptics.confirm(hostView)
         if (isServerRunning) {
             viewModel.stopServer(context)
         } else {
@@ -320,7 +321,7 @@ fun HomeScreen(
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             Toast.makeText(context, String.format(copiedToastFormat, label), Toast.LENGTH_SHORT).show()
         }
-        Haptics.confirm(LocalView.current)
+        Haptics.confirm(hostView)
     }
 
     fun shareUrl(url: String) {
