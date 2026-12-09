@@ -980,7 +980,6 @@ private fun rememberGuestThumbnail(client: GuestHttpClient, entry: GuestEntry): 
     return bitmap
 }
 
-@Composable
 /** Per-host remembered-device credentials (Task 5.3). The guest keeps the
  *  plaintext token it was issued; the host stores only the SHA-256 digest, so
  *  these preferences alone never grant anything. */
@@ -1011,6 +1010,7 @@ private fun clearRememberedToken(context: Context, host: String) {
     saveRememberedToken(context, host, null)
 }
 
+@Composable
 private fun GuestScreen(
     initialConnectHost: String?,
     initialResumePath: String?,

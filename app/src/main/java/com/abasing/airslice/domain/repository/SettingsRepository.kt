@@ -32,6 +32,11 @@ interface SettingsRepository {
     fun getSharedFiles(): Flow<Set<String>>
     suspend fun setSharedFiles(files: Set<String>)
 
+    /** First-run setup (Task 4): false until the welcome/lock/folder-pick
+     *  flow has been finished or consciously skipped. */
+    fun getOnboardingComplete(): Flow<Boolean>
+    suspend fun setOnboardingComplete(complete: Boolean)
+
     /** Whether guests may send files to the phone at all (default: no). */
     fun getAcceptIncomingFiles(): Flow<Boolean>
     suspend fun setAcceptIncomingFiles(accept: Boolean)

@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.abasing.airslice.domain.model.AppLanguage
 import com.abasing.airslice.domain.model.AppTheme
 import com.abasing.airslice.domain.repository.SettingsRepository
+import com.abasing.airslice.data.AppLockManager
 import com.abasing.airslice.data.FileManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
@@ -50,12 +51,17 @@ data class SettingsUiState(
     val topLevelFolders: List<String> = emptyList(),
     /** Individually shared file paths (Task 4.3). */
     val sharedFiles: Set<String> = emptySet(),
+    /** Local app lock configured (Task 4.1) — distinct from the pairing PIN. */
+    val appLockEnabled: Boolean = false,
+    /** Biometric unlock allowed for the local app lock. */
+    val biometricUnlock: Boolean = false,
 )
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
-    private val fileManager: FileManager
+    private val fileManager: FileManager,
+    private val appLockManager: AppLockManager
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SettingsUiState())
@@ -137,6 +143,61 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             val folders = fileManager.listTopLevelFolders().map { it.absolutePath }
             _uiState.value = _uiState.value.copy(topLevelFolders = folders)
+        }
+
+        refreshAppLockState()
+    }
+
+    /** AppLockManager is preference-backed, not a Flow — read on demand. */
+    fun refreshAppLockState() {
+        _uiState.value = _uiState.value.copy(
+            appLockEnabled = appLockManager.hasLock(),
+            biometricUnlock = appLockManager.isBiometricEnabled()
+        )
+    }
+
+    /** Configure or replace the local app lock (Task 4.1). */
+    fun setAppLock(secret: String, useBiometrics: Boolean, onDone: () -> Unit) {
+        viewModelScope.launch {
+            appLockManager.setLock(secret)
+            appLockManager.setBiometricEnabled(useBiometrics)
+            refreshAppLockState()
+            withContext(Dispatchers.Main) { onDone() }
+        }
+    }
+
+    /** Toggle biometric unlock for an existing app lock. */
+    fun setBiometricUnlock(enabled: Boolean) {
+        viewModelScope.launch {
+            appLockManager.setBiometricEnabled(enabled)
+            refreshAppLockState()
+        }
+    }
+
+    /** Remove the local app lock. */
+    fun clearAppLock() {
+        viewModelScope.launch {
+            appLockManager.clearLock()
+            refreshAppLockState()
+        }
+    }
+
+    /** First-run setup finished (or consciously skipped). */
+    fun completeOnboarding() {
+        viewModelScope.launch {
+            settingsRepository.setOnboardingComplete(true)
+        }
+    }
+
+    /** The lock backend for the onboarding/lock UI (verification runs there). */
+    fun appLockManager(): AppLockManager = appLockManager
+
+    /** First-share pick from onboarding (Task 4.2): guests only see what the
+     *  host explicitly chose — never the whole phone by default. */
+    fun applyInitialFolders(folders: Set<String>, onDone: () -> Unit) {
+        viewModelScope.launch {
+            settingsRepository.setSharedFolders(folders)
+            withContext(Dispatchers.Main) { onDone() }
         }
     }
 

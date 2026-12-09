@@ -35,6 +35,8 @@ import com.abasing.airslice.domain.repository.SettingsRepository
 import com.abasing.airslice.presentation.navigation.AppNavigation
 import com.abasing.airslice.presentation.state.HomeViewModel
 import com.abasing.airslice.presentation.state.SettingsViewModel
+import com.abasing.airslice.presentation.ui.screens.AppLockGate
+import com.abasing.airslice.presentation.ui.screens.OnboardingScreen
 import com.abasing.airslice.presentation.ui.theme.AirSliceTheme
 import com.abasing.airslice.presentation.ui.theme.AppColors
 import com.abasing.airslice.presentation.ui.theme.MotionPreferences
@@ -140,7 +142,17 @@ class MainActivity : AppCompatActivity() {
                         .fillMaxSize()
                         .background(AppColors.canvas)
                 ) {
-                    AppNavigation()
+                    // First-run setup (Task 4) gates the app once; the local
+                    // app lock (Task 4.1) gates every cold start after that.
+                    val onboardingComplete by settingsRepository.getOnboardingComplete()
+                        .collectAsState(initial = true)
+                    if (!onboardingComplete) {
+                        OnboardingScreen(onFinish = { /* state flips the gate itself */ })
+                    } else {
+                        AppLockGate {
+                            AppNavigation()
+                        }
+                    }
                 }
             }
         }

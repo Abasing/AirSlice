@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Animation
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.HowToReg
@@ -117,6 +118,8 @@ fun SettingsScreen(
     var expandedSharedFolders by remember { mutableStateOf(false) }
     // Individual-file browser (Task 4.3): the folder whose files are shown.
     var filePickerFolder by remember { mutableStateOf<String?>(null) }
+    // Local app lock passcode setup dialog (Task 4.1).
+    var showAppLockSetup by remember { mutableStateOf(false) }
     // Blocklist manager row expansion inside the Connection group card.
     var expandedBlocked by remember { mutableStateOf(false) }
 
@@ -323,6 +326,16 @@ fun SettingsScreen(
                     }
                 }
 
+                // Local app lock passcode setup (Task 4.1).
+                if (showAppLockSetup) {
+                    AppLockSetupDialog(
+                        onSave = { secret, biometrics ->
+                            viewModel.setAppLock(secret, biometrics) { showAppLockSetup = false }
+                        },
+                        onDismiss = { showAppLockSetup = false }
+                    )
+                }
+
                 // Individual-file browser (Task 4.3): pick specific photos,
                 // videos or documents without opening their whole folder.
                 filePickerFolder?.let { root ->
@@ -339,6 +352,49 @@ fun SettingsScreen(
                 // The grouped access panel: every guest-gate control on one
                 // shared background.
                 SettingsGroupCard {
+                    // Local app lock (Task 4.1): protects THIS app, distinct
+                    // from the pairing PIN below which protects the network.
+                    SettingsSwitchRow(
+                        icon = {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_lock),
+                                contentDescription = "App lock",
+                                modifier = Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        },
+                        title = stringResource(id = R.string.app_lock_title),
+                        subtitle = if (uiState.appLockEnabled) {
+                            stringResource(id = R.string.app_lock_enabled_desc)
+                        } else {
+                            stringResource(id = R.string.app_lock_disabled_desc)
+                        },
+                        checked = uiState.appLockEnabled,
+                        onCheckedChange = { enabled ->
+                            if (enabled) showAppLockSetup = true else viewModel.clearAppLock()
+                        }
+                    )
+
+                    if (uiState.appLockEnabled) {
+                        SettingsGroupDivider()
+                        SettingsSwitchRow(
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Fingerprint,
+                                    contentDescription = "Biometric unlock",
+                                    modifier = Modifier.size(20.dp),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            },
+                            title = stringResource(id = R.string.app_lock_biometric_title),
+                            subtitle = stringResource(id = R.string.app_lock_biometric_desc),
+                            checked = uiState.biometricUnlock,
+                            onCheckedChange = { viewModel.setBiometricUnlock(it) }
+                        )
+                    }
+
+                    SettingsGroupDivider()
+
                     SettingsSwitchRow(
                         icon = {
                             Icon(
@@ -1293,6 +1349,102 @@ private fun SharedFilePickerSheet(
             }
         }
     }
+}
+
+@Composable
+private fun AppLockSetupDialog(
+    onSave: (secret: String, useBiometrics: Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var secret by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf("") }
+    var useBiometrics by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    val biometricAvailable = remember {
+        androidx.biometric.BiometricManager.from(context)
+            .canAuthenticate(androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK) ==
+            androidx.biometric.BiometricManager.BIOMETRIC_SUCCESS
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text = stringResource(id = R.string.app_lock_setup_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = stringResource(id = R.string.onboarding_lock_body),
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = secret,
+                    onValueChange = {
+                        if (it.length <= 12) {
+                            secret = it
+                            error = ""
+                        }
+                    },
+                    label = { Text(stringResource(id = R.string.onboarding_lock_hint)) },
+                    singleLine = true,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = confirm,
+                    onValueChange = {
+                        if (it.length <= 12) {
+                            confirm = it
+                            error = ""
+                        }
+                    },
+                    label = { Text(stringResource(id = R.string.onboarding_lock_confirm_hint)) },
+                    singleLine = true,
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (biometricAvailable) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Filled.Fingerprint,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.size(8.dp))
+                        Text(
+                            text = stringResource(id = R.string.onboarding_lock_biometric),
+                            fontSize = 13.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(checked = useBiometrics, onCheckedChange = { useBiometrics = it })
+                    }
+                }
+                if (error.isNotEmpty()) {
+                    Text(text = error, fontSize = 12.5.sp, color = AppColors.IosRed)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    when {
+                        secret.isEmpty() -> error = context.getString(R.string.onboarding_lock_empty)
+                        secret != confirm -> error = context.getString(R.string.onboarding_lock_mismatch)
+                        else -> onSave(secret, useBiometrics && biometricAvailable)
+                    }
+                }
+            ) {
+                Text(text = stringResource(id = R.string.app_lock_setup_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = stringResource(id = R.string.cancel))
+            }
+        }
+    )
 }
 
 @Composable

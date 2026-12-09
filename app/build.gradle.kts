@@ -153,6 +153,9 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.appcompat)
+    // BiometricPrompt: Android's biometric system for the optional local app
+    // lock (Task 4.1). Backports the platform API to older devices.
+    implementation("androidx.biometric:biometric:1.1.0")
     implementation(libs.androidx.navigation.compose)
 
     implementation(libs.hilt.android)
