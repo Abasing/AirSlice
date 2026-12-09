@@ -1985,6 +1985,40 @@ private fun PinEntrySheet(
                         PinDots(pin = pin)
                     }
 
+                    // Auto-submit (Task 5.2): a complete 4-digit numeric code
+                    // connects on its own — no Connect button to hunt for.
+                    // The submitted flag resets as soon as the code shrinks,
+                    // so fixing a wrong code resubmits automatically, and the
+                    // isConnecting guard makes rapid recompositions inert.
+                    var autoSubmitted by remember { mutableStateOf(false) }
+                    LaunchedEffect(pin, isConnecting) {
+                        if (pin.length < 4) autoSubmitted = false
+                        if (!useTextKeyboard && !isConnecting &&
+                            pin.length == 4 && pin.all { it.isDigit() } && !autoSubmitted
+                        ) {
+                            autoSubmitted = true
+                            onConfirm()
+                        }
+                    }
+                    if (isConnecting) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = AppColors.IosBlue
+                            )
+                            Text(
+                                text = stringResource(id = R.string.guest_connecting),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = AppColors.TextSecondary
+                            )
+                        }
+                    }
+
                     if (!errorText.isNullOrBlank()) {
                         Text(
                             text = errorText,
@@ -2032,7 +2066,11 @@ private fun PinEntrySheet(
                             },
                             onConfirm = onConfirm,
                             confirmEnabled = !isConnecting && pin.isNotBlank(),
-                            confirming = isConnecting
+                            confirming = isConnecting,
+                            // The four-digit pairing flow self-submits; the
+                            // manual button only earns its place for the rare
+                            // longer numeric codes the pad can also type.
+                            showConfirmButton = pin.length > 4
                         )
                     }
 
@@ -2088,7 +2126,8 @@ private fun PinPad(
     onBackspace: () -> Unit,
     onConfirm: () -> Unit,
     confirmEnabled: Boolean,
-    confirming: Boolean
+    confirming: Boolean,
+    showConfirmButton: Boolean = true
 ) {
     val pinPadView = LocalView.current
     val rows = listOf(
@@ -2158,31 +2197,33 @@ private fun PinPad(
                 }
             }
         }
-        Button(
-            onClick = onConfirm,
-            enabled = confirmEnabled,
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = AppColors.IosBlue,
-                contentColor = Color.White
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(46.dp)
-        ) {
-            if (confirming) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(15.dp),
-                    strokeWidth = 2.dp,
-                    color = Color.White
+        if (showConfirmButton) {
+            Button(
+                onClick = onConfirm,
+                enabled = confirmEnabled,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = AppColors.IosBlue,
+                    contentColor = Color.White
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+            ) {
+                if (confirming) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(15.dp),
+                        strokeWidth = 2.dp,
+                        color = Color.White
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
+                Text(
+                    text = stringResource(id = R.string.guest_connect_button),
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.SemiBold
                 )
-                Spacer(modifier = Modifier.width(8.dp))
             }
-            Text(
-                text = stringResource(id = R.string.guest_connect_button),
-                fontSize = 14.5.sp,
-                fontWeight = FontWeight.SemiBold
-            )
         }
     }
 }

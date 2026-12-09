@@ -146,6 +146,7 @@
     <string name="app_lock_biometric_desc">Allow fingerprint or face unlock for the app lock</string>
     <string name="app_lock_setup_title">Set an app passcode</string>
     <string name="app_lock_setup_save">Save</string>
+    <string name="guest_connecting">Connecting…</string>
     <string name="server_port_title">Server Port</string>
     <string name="server_port_desc_format">Port %1$s</string>
     <string name="keep_screen_on_title">Keep Screen On</string>

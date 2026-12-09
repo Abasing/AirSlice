@@ -146,6 +146,7 @@
     <string name="app_lock_biometric_desc">السماح بفتح قفل التطبيق بالبصمة أو الوجه</string>
     <string name="app_lock_setup_title">تعيين رمز مرور للتطبيق</string>
     <string name="app_lock_setup_save">حفظ</string>
+    <string name="guest_connecting">جارٍ الاتصال…</string>
     <string name="server_port_title">منفذ الخادم</string>
     <string name="server_port_desc_format">المنفذ %1$s</string>
     <string name="keep_screen_on_title">إبقاء الشاشة قيد التشغيل</string>
