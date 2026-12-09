@@ -203,6 +203,7 @@ import com.abasing.airslice.data.WatchResumeStore
 import com.abasing.airslice.presentation.ui.theme.AirSliceTheme
 import com.abasing.airslice.presentation.ui.theme.AppColors
 import com.abasing.airslice.presentation.ui.theme.Hairline
+import com.abasing.airslice.presentation.ui.theme.Haptics
 import com.abasing.airslice.presentation.ui.theme.IosBlue
 import com.abasing.airslice.presentation.ui.theme.IosGreen
 import com.abasing.airslice.presentation.ui.theme.IosRed
@@ -2013,7 +2014,10 @@ private fun PinPad(
                         else -> Surface(
                             shape = RoundedCornerShape(15.dp),
                             color = AppColors.Surface2,
-                            onClick = { onDigit(key) },
+                            onClick = {
+                                Haptics.tap(LocalView.current)
+                                onDigit(key)
+                            },
                             modifier = Modifier
                                 .weight(1f)
                                 .height(52.dp)

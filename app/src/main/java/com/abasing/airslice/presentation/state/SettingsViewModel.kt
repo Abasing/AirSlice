@@ -37,6 +37,10 @@ data class SettingsUiState(
     val blockedClientIps: Set<String> = emptySet(),
     /** The share name guests see in their discovery list (empty = model name). */
     val deviceName: String = "",
+    /** Motion preference: turn the app's nonessential animations off. */
+    val disableAnimations: Boolean = false,
+    /** Haptics preference: turn interaction vibrations off. */
+    val disableVibrations: Boolean = false,
     /** Top-level storage folders offered in the share picker. */
     val topLevelFolders: List<String> = emptyList(),
 )
@@ -101,6 +105,14 @@ class SettingsViewModel @Inject constructor(
 
         settingsRepository.getBlockedClientIps().onEach { blocked ->
             _uiState.value = _uiState.value.copy(blockedClientIps = blocked)
+        }.launchIn(viewModelScope)
+
+        settingsRepository.getDisableAnimations().onEach { disable ->
+            _uiState.value = _uiState.value.copy(disableAnimations = disable)
+        }.launchIn(viewModelScope)
+
+        settingsRepository.getDisableVibrations().onEach { disable ->
+            _uiState.value = _uiState.value.copy(disableVibrations = disable)
         }.launchIn(viewModelScope)
 
         viewModelScope.launch(Dispatchers.IO) {
@@ -180,6 +192,18 @@ class SettingsViewModel @Inject constructor(
     fun setKeepScreenOn(keepScreenOn: Boolean) {
         viewModelScope.launch {
             settingsRepository.setKeepScreenOn(keepScreenOn)
+        }
+    }
+
+    fun setDisableAnimations(disable: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setDisableAnimations(disable)
+        }
+    }
+
+    fun setDisableVibrations(disable: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setDisableVibrations(disable)
         }
     }
 

@@ -35,6 +35,8 @@ class SettingsRepositoryImpl @Inject constructor(
         prefs.getStringSet(KEY_ALLOWED_SENDER_IPS, null)?.toSet() ?: emptySet()
     )
     private val _privateStream = MutableStateFlow(prefs.getBoolean(KEY_PRIVATE_STREAM, false))
+    private val _disableAnimations = MutableStateFlow(prefs.getBoolean(KEY_DISABLE_ANIMATIONS, false))
+    private val _disableVibrations = MutableStateFlow(prefs.getBoolean(KEY_DISABLE_VIBRATIONS, false))
     private val _connectionApprovalRequired = MutableStateFlow(
         prefs.getBoolean(KEY_CONNECTION_APPROVAL, false)
     )
@@ -87,6 +89,20 @@ class SettingsRepositoryImpl @Inject constructor(
     override suspend fun setKeepScreenOn(keepScreenOn: Boolean) {
         prefs.edit { putBoolean(KEY_KEEP_SCREEN_ON, keepScreenOn) }
         _keepScreenOn.value = keepScreenOn
+    }
+
+    override fun getDisableAnimations(): Flow<Boolean> = _disableAnimations.asStateFlow()
+
+    override suspend fun setDisableAnimations(disable: Boolean) {
+        prefs.edit { putBoolean(KEY_DISABLE_ANIMATIONS, disable) }
+        _disableAnimations.value = disable
+    }
+
+    override fun getDisableVibrations(): Flow<Boolean> = _disableVibrations.asStateFlow()
+
+    override suspend fun setDisableVibrations(disable: Boolean) {
+        prefs.edit { putBoolean(KEY_DISABLE_VIBRATIONS, disable) }
+        _disableVibrations.value = disable
     }
 
     override fun getSharedFolders(): Flow<Set<String>> = _sharedFolders.asStateFlow()
@@ -196,5 +212,7 @@ class SettingsRepositoryImpl @Inject constructor(
         private const val KEY_BLOCKED_CLIENT_IPS = "key_blocked_client_ips"
         private const val KEY_AUTO_OFF_IDLE_MINUTES = "key_auto_off_idle_minutes"
         private const val KEY_DEVICE_NAME = "key_device_name"
+        private const val KEY_DISABLE_ANIMATIONS = "key_disable_animations"
+        private const val KEY_DISABLE_VIBRATIONS = "key_disable_vibrations"
     }
 }

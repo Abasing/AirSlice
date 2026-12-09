@@ -111,6 +111,10 @@
     <string name="server_port_desc_format">Port %1$s</string>
     <string name="keep_screen_on_title">Keep Screen On</string>
     <string name="keep_screen_on_desc">Screen stays awake while sharing</string>
+    <string name="disable_animations_title">Disable Animations</string>
+    <string name="disable_animations_desc">Turn off nonessential motion</string>
+    <string name="disable_vibrations_title">Disable Vibrations</string>
+    <string name="disable_vibrations_desc">Turn off interaction haptics</string>
 
     <string name="github_title">GitHub Repository</string>
     <string name="github_url_display" translatable="false">github.com/Abasing/AirSlice</string>
@@ -121,9 +125,9 @@
     <string name="port_dialog_hint" tools:ignore="TypographyDashes">Enter port (1024 - 65535)</string>
     <string name="port_invalid_error">Port must be between 1024 and 65535</string>
 
-    <string name="theme_system_default">System Default</string>
-    <string name="theme_light">Light Mode</string>
-    <string name="theme_dark">Dark Mode</string>
+    <string name="theme_system_default">System</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
     <string name="language_system_default">System Default</string>
     <string name="language_english">English</string>
     <string name="language_arabic">العربية (Arabic)</string>

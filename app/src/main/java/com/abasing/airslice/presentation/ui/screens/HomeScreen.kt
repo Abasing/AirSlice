@@ -27,6 +27,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -138,6 +139,7 @@ import com.abasing.airslice.domain.model.ActivityLogEntry
 import com.abasing.airslice.domain.model.ActivityLogKind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -164,6 +166,8 @@ import com.abasing.airslice.domain.model.ServerStatus
 import com.abasing.airslice.presentation.state.HomeUiState
 import com.abasing.airslice.presentation.state.HomeViewModel
 import com.abasing.airslice.presentation.ui.theme.AppColors
+import com.abasing.airslice.presentation.ui.theme.Haptics
+import com.abasing.airslice.presentation.ui.theme.MotionPreferences
 import com.abasing.airslice.presentation.ui.theme.LocalAppPalette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -267,6 +271,7 @@ fun HomeScreen(
     }
 
     fun onToggleServer() {
+        Haptics.confirm(LocalView.current)
         if (isServerRunning) {
             viewModel.stopServer(context)
         } else {
@@ -308,6 +313,7 @@ fun HomeScreen(
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             Toast.makeText(context, String.format(copiedToastFormat, label), Toast.LENGTH_SHORT).show()
         }
+        Haptics.confirm(LocalView.current)
     }
 
     fun shareUrl(url: String) {
@@ -1943,10 +1949,14 @@ private fun FloatingDock(
         val startPressed by startInteraction.collectIsPressedAsState()
         val startScale by animateFloatAsState(
             targetValue = if (startPressed) 0.94f else 1f,
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioMediumBouncy,
-                stiffness = Spring.StiffnessMedium
-            ),
+            animationSpec = if (MotionPreferences.animationsEnabled) {
+                spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                )
+            } else {
+                snap()
+            },
             label = "startTileScale"
         )
         val powerGradient = if (isServerRunning) {

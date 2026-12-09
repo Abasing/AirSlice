@@ -29,11 +29,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Animation
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.HowToReg
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -568,6 +570,40 @@ fun SettingsScreen(
                         subtitle = stringResource(id = R.string.show_hidden_desc),
                         checked = uiState.showHiddenFiles,
                         onCheckedChange = { viewModel.setShowHiddenFiles(it) }
+                    )
+
+                    SettingsGroupDivider()
+
+                    SettingsSwitchRow(
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Filled.Animation,
+                                contentDescription = "Disable Animations",
+                                modifier = Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        },
+                        title = stringResource(id = R.string.disable_animations_title),
+                        subtitle = stringResource(id = R.string.disable_animations_desc),
+                        checked = uiState.disableAnimations,
+                        onCheckedChange = { viewModel.setDisableAnimations(it) }
+                    )
+
+                    SettingsGroupDivider()
+
+                    SettingsSwitchRow(
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Filled.Vibration,
+                                contentDescription = "Disable Vibrations",
+                                modifier = Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        },
+                        title = stringResource(id = R.string.disable_vibrations_title),
+                        subtitle = stringResource(id = R.string.disable_vibrations_desc),
+                        checked = uiState.disableVibrations,
+                        onCheckedChange = { viewModel.setDisableVibrations(it) }
                     )
                 }
             }

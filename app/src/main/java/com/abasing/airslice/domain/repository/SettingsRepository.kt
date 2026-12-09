@@ -66,4 +66,11 @@ interface SettingsRepository {
      *  the phone model name. */
     fun getDeviceName(): Flow<String>
     suspend fun setDeviceName(name: String)
+
+    /** Motion and haptics preferences (both default OFF = motion and haptics on). */
+    fun getDisableAnimations(): Flow<Boolean>
+    suspend fun setDisableAnimations(disable: Boolean)
+
+    fun getDisableVibrations(): Flow<Boolean>
+    suspend fun setDisableVibrations(disable: Boolean)
 }
