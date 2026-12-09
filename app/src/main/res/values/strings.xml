@@ -153,6 +153,7 @@
     <string name="guest_connect_button">Connect</string>
     <string name="guest_pin_required">This server requires a PIN</string>
     <string name="guest_connect_failed">Connection failed</string>
+    <string name="guest_device_blocked">This device has been blocked by the host</string>
     <string name="guest_state_idle">Not connected</string>
     <string name="guest_state_connecting">Connecting…</string>
     <string name="guest_state_connected">Connected</string>
@@ -219,8 +220,11 @@
     <string name="guest_toggle_layout">Switch list / grid</string>
     <string name="guest_filter_all">All</string>
     <string name="guest_filter_videos">Videos</string>
+    <string name="guest_filter_photos">Photos</string>
+    <string name="guest_filter_audio">Audio</string>
     <string name="guest_filter_folders">Folders</string>
     <string name="guest_filter_subtitles">Subtitles</string>
+    <string name="guest_photo_count_format">%1$d of %2$d</string>
     <string name="guest_play">Play</string>
     <string name="guest_options_title">Options</string>
     <string name="guest_download">Download</string>

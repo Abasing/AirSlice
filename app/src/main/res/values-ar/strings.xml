@@ -149,6 +149,7 @@
     <string name="guest_connect_button">اتصال</string>
     <string name="guest_pin_required">يتطلب هذا الخادم إدخال رمز PIN</string>
     <string name="guest_connect_failed">فشل الاتصال</string>
+    <string name="guest_device_blocked">تم حظر هذا الجهاز من قبل المضيف</string>
     <string name="guest_state_idle">غير متصل بعد</string>
     <string name="guest_state_connecting">جارٍ الاتصال…</string>
     <string name="guest_state_connected">متصل</string>
@@ -215,6 +216,8 @@
     <string name="guest_toggle_layout">تبديل القائمة / الشبكة</string>
     <string name="guest_filter_all">الكل</string>
     <string name="guest_filter_videos">الفيديوهات</string>
+    <string name="guest_filter_photos">الصور</string>
+    <string name="guest_filter_audio">الصوتيات</string>
     <string name="guest_filter_folders">المجلدات</string>
     <string name="guest_filter_subtitles">الترجمات</string>
     <string name="guest_play">تشغيل</string>
