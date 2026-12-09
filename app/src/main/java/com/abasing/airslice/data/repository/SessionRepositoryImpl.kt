@@ -1,5 +1,8 @@
 package com.abasing.airslice.data.repository
 
+import com.abasing.airslice.data.DeviceAuditEvent
+import com.abasing.airslice.data.DeviceDirectory
+import com.abasing.airslice.data.KnownDevice
 import com.abasing.airslice.data.ConnectedSessionManager
 import com.abasing.airslice.data.ConnectionApprovalManager
 import com.abasing.airslice.domain.model.ActivityLogEntry
@@ -13,7 +16,8 @@ import javax.inject.Singleton
 @Singleton
 class SessionRepositoryImpl @Inject constructor(
     private val connectionApprovalManager: ConnectionApprovalManager,
-    private val connectedSessionManager: ConnectedSessionManager
+    private val connectedSessionManager: ConnectedSessionManager,
+    private val deviceDirectory: DeviceDirectory
 ) : SessionRepository {
 
     override val pendingRequest: StateFlow<PendingClientRequest?>
@@ -43,5 +47,20 @@ class SessionRepositoryImpl @Inject constructor(
 
     override fun revokeClientIp(clientIp: String) {
         connectedSessionManager.revokeSessionForIp(clientIp)
+    }
+
+    override val knownDevices: StateFlow<List<KnownDevice>>
+        get() = deviceDirectory.knownDevices
+
+    override fun auditFor(clientIp: String): List<DeviceAuditEvent> {
+        return deviceDirectory.auditFor(clientIp)
+    }
+
+    override fun renameDevice(clientIp: String, name: String) {
+        deviceDirectory.renameDevice(clientIp, name)
+    }
+
+    override fun forgetDevice(clientIp: String) {
+        deviceDirectory.forgetDevice(clientIp)
     }
 }

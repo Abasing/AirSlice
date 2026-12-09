@@ -1194,7 +1194,7 @@ private fun PortSelectionDialog(
 }
 
 @Composable
-private fun NameDialog(
+internal fun NameDialog(
     currentName: String,
     fallbackName: String,
     onSave: (String) -> Unit,

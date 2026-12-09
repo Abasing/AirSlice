@@ -44,6 +44,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -63,6 +64,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -82,6 +84,7 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
@@ -157,6 +160,8 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.abasing.airslice.R
+import com.abasing.airslice.data.DeviceAuditEvent
+import com.abasing.airslice.data.KnownDevice
 import com.abasing.airslice.data.HotspotHelper
 import com.abasing.airslice.data.WatchResumeStore
 import com.abasing.airslice.domain.model.ClientActivityType
@@ -220,6 +225,8 @@ fun HomeScreen(
     var showQrDialog by remember { mutableStateOf(false) }
     var showPortEditor by remember { mutableStateOf(false) }
     var folderAccessDevice by remember { mutableStateOf<ConnectedClient?>(null) }
+    var auditDevice by remember { mutableStateOf<KnownDevice?>(null) }
+    var renameDeviceIp by remember { mutableStateOf<String?>(null) }
 
     val notificationReqText = stringResource(id = R.string.notification_permission_required)
     val storageReqText = stringResource(id = R.string.storage_permission_required)
@@ -514,6 +521,27 @@ fun HomeScreen(
     }
 
     // Per-device folder access sheet (the "Folders • X/Y" pill)
+    renameDeviceIp?.let { ip ->
+        val currentAlias = uiState.deviceAliases[ip] ?: ""
+        NameDialog(
+            currentName = currentAlias,
+            fallbackName = "",
+            onSave = { newName ->
+                viewModel.renameDevice(ip, newName)
+                renameDeviceIp = null
+            },
+            onDismiss = { renameDeviceIp = null }
+        )
+    }
+
+    auditDevice?.let { device ->
+        DeviceAuditSheet(
+            device = device,
+            events = viewModel.auditFor(device.ipAddress),
+            onDismiss = { auditDevice = null }
+        )
+    }
+
     folderAccessDevice?.let { device ->
         DeviceFolderAccessSheet(
             device = device,
@@ -680,6 +708,19 @@ fun HomeScreen(
                         onBlockClient = { viewModel.blockClient(it) },
                         onUnblockClient = { viewModel.unblockClient(it) }
                     )
+                }
+
+                // Past devices: remembered guests that are not currently
+                // connected, with their audit log and block actions.
+                if (uiState.pastDevices.isNotEmpty()) {
+                    FadeIn(delayMillis = 240) {
+                        PastDevicesSection(
+                            pastDevices = uiState.pastDevices,
+                            onAudit = { auditDevice = it },
+                            onBlock = { viewModel.blockClient(it) },
+                            onForget = { viewModel.forgetDevice(it) }
+                        )
+                    }
                 }
 
                 // Recent activity feed with a Clear action (hidden when empty)
@@ -1747,16 +1788,27 @@ private fun DeviceRow(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
+                // Friendly stable alias (fruit) with a long-press rename; the
+                // browser/OS summary stays as the technical detail line.
+                val deviceAlias = uiState.deviceAliases[client.ipAddress.trim().removePrefix("::ffff:")]
                 Text(
-                    text = client.deviceAndBrowser,
+                    text = deviceAlias ?: client.deviceAndBrowser,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = AppColors.TextPrimary,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.combinedClickable(
+                        onClick = {},
+                        onLongClick = { renameDeviceIp = client.ipAddress.trim().removePrefix("::ffff:") }
+                    )
                 )
                 Text(
-                    text = client.ipAddress.toAsciiDigits(),
+                    text = if (deviceAlias != null) {
+                        "${client.deviceAndBrowser} • ${client.ipAddress.toAsciiDigits()}"
+                    } else {
+                        client.ipAddress.toAsciiDigits()
+                    },
                     fontSize = 11.5.sp,
                     fontFamily = FontFamily.Monospace,
                     color = AppColors.TextSecondary,
@@ -2583,6 +2635,244 @@ private fun DeviceFolderAccessSheet(
 
 /** Inline Recent Activity feed below the Connected devices card, with Clear. */
 @Composable
+@Composable
+private fun PastDevicesSection(
+    pastDevices: List<KnownDevice>,
+    onAudit: (KnownDevice) -> Unit,
+    onBlock: (String) -> Unit,
+    onForget: (String) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = stringResource(id = R.string.past_devices_title),
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = AppColors.TextPrimary,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
+
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = AppColors.Surface1,
+            border = BorderStroke(0.5.dp, AppColors.Hairline),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column {
+                pastDevices.forEachIndexed { index, device ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = AppColors.Surface2
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Devices,
+                                contentDescription = null,
+                                modifier = Modifier
+                                    .padding(9.dp)
+                                    .size(16.dp),
+                                tint = AppColors.TextSecondary
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = device.alias,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AppColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${device.deviceAndBrowser} • ${stringResource(id = R.string.past_device_seen_format, friendlyLastSeen(device.lastSeenMillis))}",
+                                fontSize = 11.sp,
+                                color = AppColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        TextButton(
+                            onClick = { onAudit(device) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            colors = ButtonDefaults.textButtonColors(contentColor = AppColors.IosBlue)
+                        ) {
+                            Text(
+                                text = stringResource(id = R.string.audit_log_action),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        TextButton(
+                            onClick = { onBlock(device.ipAddress) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            colors = ButtonDefaults.textButtonColors(contentColor = AppColors.IosRed)
+                        ) {
+                            Text(
+                                text = stringResource(id = R.string.block_action),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    if (index < pastDevices.lastIndex) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp)
+                                .height(0.5.dp)
+                                .background(AppColors.HairlineStrong)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Compact relative label for a past device's last contact. */
+private fun friendlyLastSeen(millis: Long): String {
+    if (millis <= 0L) return "-"
+    val minutes = ((System.currentTimeMillis() - millis) / 60000L).coerceAtLeast(0L)
+    return when {
+        minutes < 1 -> "now"
+        minutes < 60 -> "${minutes}m"
+        minutes < 1440 -> "${minutes / 60}h"
+        else -> "${minutes / 1440}d"
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DeviceAuditSheet(
+    device: KnownDevice,
+    events: List<DeviceAuditEvent>,
+    onDismiss: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = AppColors.Surface1,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 30.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(id = R.string.audit_sheet_title),
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AppColors.TextPrimary
+                )
+                Text(
+                    text = "${device.alias} • ${device.deviceAndBrowser}",
+                    fontSize = 12.sp,
+                    color = AppColors.TextSecondary
+                )
+            }
+
+            if (events.isEmpty()) {
+                Text(
+                    text = stringResource(id = R.string.audit_empty),
+                    fontSize = 13.sp,
+                    color = AppColors.TextSecondary,
+                    modifier = Modifier.padding(vertical = 18.dp)
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    events.forEach { event ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            // Kind dot, colored like the host's activity feed
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(auditKindColor(event.kind))
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(
+                                    text = event.detail,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = AppColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${auditKindLabel(event.kind)} • ${formatAuditTime(event.timestampMillis)}",
+                                    fontSize = 11.sp,
+                                    color = AppColors.TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun auditKindColor(kind: String): Color = when (kind) {
+    "CONNECTED" -> AppColors.IosGreen
+    "DISCONNECTED" -> AppColors.TextTertiary
+    "STREAMED" -> AppColors.IosGreen
+    "DOWNLOADED" -> AppColors.AccentText
+    "UPLOADED" -> AppColors.IosAmber
+    "VIEWED" -> AppColors.AccentText
+    else -> AppColors.TextSecondary
+}
+
+@Composable
+private fun auditKindLabel(kind: String): String = when (kind) {
+    "CONNECTED" -> stringResource(id = R.string.activity_connected)
+    "DISCONNECTED" -> stringResource(id = R.string.activity_disconnected)
+    "STREAMED" -> stringResource(id = R.string.audit_kind_streamed)
+    "DOWNLOADED" -> stringResource(id = R.string.audit_kind_downloaded)
+    "UPLOADED" -> stringResource(id = R.string.audit_kind_uploaded)
+    "VIEWED" -> stringResource(id = R.string.audit_kind_viewed)
+    else -> kind
+}
+
+private fun formatAuditTime(millis: Long): String {
+    val cal = java.util.Calendar.getInstance()
+    cal.timeInMillis = millis
+    val now = java.util.Calendar.getInstance()
+    val sameDay = cal.get(java.util.Calendar.YEAR) == now.get(java.util.Calendar.YEAR) &&
+        cal.get(java.util.Calendar.DAY_OF_YEAR) == now.get(java.util.Calendar.DAY_OF_YEAR)
+    return if (sameDay) {
+        String.format(
+            java.util.Locale.getDefault(),
+            "%02d:%02d",
+            cal.get(java.util.Calendar.HOUR_OF_DAY),
+            cal.get(java.util.Calendar.MINUTE)
+        )
+    } else {
+        String.format(
+            java.util.Locale.getDefault(),
+            "%1$tm/%1$te %1$tk:%1$tM",
+            cal
+        )
+    }
+}
+
 private fun RecentActivitySection(
     activityLog: List<ActivityLogEntry>,
     onClear: () -> Unit

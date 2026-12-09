@@ -117,6 +117,16 @@
     <string name="disable_vibrations_desc">Turn off interaction haptics</string>
     <string name="max_guests_title">Connected Device Limit</string>
     <string name="max_guests_state_format">%1$d guests at once</string>
+    <string name="past_devices_title">Past Devices</string>
+    <string name="past_device_seen_format">Last seen %1$s</string>
+    <string name="audit_log_action">Audit Log</string>
+    <string name="block_action">Block</string>
+    <string name="audit_sheet_title">Audit Log</string>
+    <string name="audit_empty">No recorded activity for this device yet</string>
+    <string name="audit_kind_streamed">Streamed</string>
+    <string name="audit_kind_downloaded">Downloaded</string>
+    <string name="audit_kind_uploaded">Uploaded</string>
+    <string name="audit_kind_viewed">Viewed</string>
 
     <string name="github_title">GitHub Repository</string>
     <string name="github_url_display" translatable="false">github.com/Abasing/AirSlice</string>

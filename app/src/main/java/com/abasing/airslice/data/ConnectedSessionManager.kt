@@ -20,7 +20,9 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class ConnectedSessionManager @Inject constructor() {
+class ConnectedSessionManager @Inject constructor(
+    private val deviceDirectory: DeviceAuditSink
+) {
     private val sessionsMap = ConcurrentHashMap<String, ConnectedClient>()
     private val activityJobs = ConcurrentHashMap<String, Job>()
     // SupervisorJob + handler: the 4s session ticker and per-client activity
@@ -104,6 +106,7 @@ class ConnectedSessionManager @Inject constructor() {
         ) {
             if (now - existing.lastActiveMillis > 500L) {
                 sessionsMap[normalizedIp] = existing.copy(lastActiveMillis = now)
+                deviceDirectory.touchDevice(normalizedIp, summary, userAgent)
             }
             return
         }
@@ -125,6 +128,8 @@ class ConnectedSessionManager @Inject constructor() {
         sessionsMap[normalizedIp] = updatedClient
         if (existing == null) {
             appendActivity(ActivityLogKind.CONNECTED, normalizedIp, summary)
+            deviceDirectory.touchDevice(normalizedIp, summary, userAgent)
+            deviceDirectory.recordEvent(normalizedIp, "CONNECTED", summary)
         }
         emitStateFlow()
     }
@@ -188,6 +193,23 @@ class ConnectedSessionManager @Inject constructor() {
             )
             else -> Unit
         }
+        // Per-device audit trail: the same media events land in the device's
+        // own history (persisted), so the audit sheet survives restarts.
+        when (type) {
+            ClientActivityType.STREAMING_VIDEO -> deviceDirectory.recordEvent(
+                normalizedIp, "STREAMED", fileName ?: "video"
+            )
+            ClientActivityType.DOWNLOADING -> deviceDirectory.recordEvent(
+                normalizedIp, "DOWNLOADED", fileName ?: "file"
+            )
+            ClientActivityType.UPLOADING -> deviceDirectory.recordEvent(
+                normalizedIp, "UPLOADED", fileName ?: "file"
+            )
+            ClientActivityType.VIEWING_MEDIA -> deviceDirectory.recordEvent(
+                normalizedIp, "VIEWED", fileName ?: "media"
+            )
+            else -> Unit
+        }
         emitStateFlow()
 
         // Schedule automatic 4-second hold timer before returning to IDLE
@@ -224,6 +246,7 @@ class ConnectedSessionManager @Inject constructor() {
                 entry.key,
                 entry.value.deviceAndBrowser
             )
+            deviceDirectory.recordEvent(entry.key, "DISCONNECTED", entry.value.deviceAndBrowser)
             sessionsMap.remove(entry.key)
             emitStateFlow()
         }
@@ -237,6 +260,7 @@ class ConnectedSessionManager @Inject constructor() {
         activityJobs[normalizedIp]?.cancel()
         activityJobs.remove(normalizedIp)
         appendActivity(ActivityLogKind.DISCONNECTED, normalizedIp, client.deviceAndBrowser)
+        deviceDirectory.recordEvent(normalizedIp, "DISCONNECTED", client.deviceAndBrowser)
         sessionsMap.remove(normalizedIp)
         emitStateFlow()
     }

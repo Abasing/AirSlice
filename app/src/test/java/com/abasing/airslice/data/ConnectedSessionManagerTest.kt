@@ -12,7 +12,11 @@ import org.junit.Test
  */
 class ConnectedSessionManagerTest {
 
-    private val manager = ConnectedSessionManager()
+    private val noOpSink = object : DeviceAuditSink {
+        override fun touchDevice(clientIp: String, userAgentSummary: String, aliasSeedUserAgent: String) = Unit
+        override fun recordEvent(clientIp: String, kind: String, detail: String) = Unit
+    }
+    private val manager = ConnectedSessionManager(noOpSink)
 
     private fun register(ip: String) {
         manager.registerSession("token-$ip", ip, "Chrome • Windows")

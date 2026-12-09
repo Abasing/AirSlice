@@ -14,6 +14,8 @@ import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.abasing.airslice.R
+import com.abasing.airslice.data.DeviceAuditEvent
+import com.abasing.airslice.data.KnownDevice
 import com.abasing.airslice.data.DeviceFolderAccessManager
 import com.abasing.airslice.data.FileManager
 import com.abasing.airslice.data.LockManager
@@ -72,6 +74,10 @@ data class HomeUiState(
     val acceptIncomingFiles: Boolean = false,
     val allowedSenderIps: Set<String> = emptySet(),
     val connectedClients: List<ConnectedClient> = emptyList(),
+    /** Remembered devices not currently connected — the Past Devices list. */
+    val pastDevices: List<KnownDevice> = emptyList(),
+    /** IP -> friendly alias for every known device (connected cards included). */
+    val deviceAliases: Map<String, String> = emptyMap(),
     val thumbnailCacheSizeBytes: Long = 0L,
     val formattedUptime: String = "00:00",
     val isPinRequired: Boolean = true,
@@ -247,6 +253,14 @@ class HomeViewModel @Inject constructor(
         settingsRepository.getAutoOffIdleMinutes().onEach { minutes ->
             _uiState.value = _uiState.value.copy(autoOffIdleMinutes = minutes)
         }.launchIn(viewModelScope)
+        sessionRepository.knownDevices.onEach { known ->
+            val connectedIps = sessionRepository.connectedClients.value.map { it.ipAddress }.toSet()
+            _uiState.value = _uiState.value.copy(
+                pastDevices = known.filter { it.ipAddress !in connectedIps },
+                deviceAliases = known.associate { it.ipAddress to it.alias }
+            )
+        }.launchIn(viewModelScope)
+
         sessionRepository.activityLog.onEach { log ->
             _uiState.value = _uiState.value.copy(activityLog = log)
         }.launchIn(viewModelScope)
@@ -563,6 +577,25 @@ class HomeViewModel @Inject constructor(
     fun unblockClient(ip: String) {
         viewModelScope.launch {
             settingsRepository.unblockClientIp(ip.trim().removePrefix("::ffff:"))
+        }
+    }
+
+    /** Per-device audit history for the audit sheet. */
+    fun auditFor(ip: String): List<DeviceAuditEvent> {
+        return sessionRepository.auditFor(ip)
+    }
+
+    /** Friendly-name override from the device card's rename action. */
+    fun renameDevice(ip: String, name: String) {
+        viewModelScope.launch {
+            sessionRepository.renameDevice(ip.trim().removePrefix("::ffff:"), name)
+        }
+    }
+
+    /** Forget one past device: drops its directory entry and audit trail. */
+    fun forgetDevice(ip: String) {
+        viewModelScope.launch {
+            sessionRepository.forgetDevice(ip.trim().removePrefix("::ffff:"))
         }
     }
 

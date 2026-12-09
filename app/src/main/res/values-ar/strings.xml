@@ -116,6 +116,16 @@
     <string name="disable_vibrations_desc">إيقاف ردود الاهتزاز عند اللمس</string>
     <string name="max_guests_title">حد الأجهزة المتصلة</string>
     <string name="max_guests_state_format">%1$d ضيوف في الوقت نفسه</string>
+    <string name="past_devices_title">الأجهزة السابقة</string>
+    <string name="past_device_seen_format">آخر ظهور %1$s</string>
+    <string name="audit_log_action">سجل التدقيق</string>
+    <string name="block_action">حظر</string>
+    <string name="audit_sheet_title">سجل التدقيق</string>
+    <string name="audit_empty">لا يوجد نشاط مسجل لهذا الجهاز بعد</string>
+    <string name="audit_kind_streamed">بث</string>
+    <string name="audit_kind_downloaded">تنزيل</string>
+    <string name="audit_kind_uploaded">رفع</string>
+    <string name="audit_kind_viewed">عرض</string>
     <string name="keep_screen_on_desc">تبقى الشاشة مشتعلة أثناء المشاركة</string>
 
     <string name="github_title">المستودع الرسمي (GitHub)</string>
