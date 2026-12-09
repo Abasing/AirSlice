@@ -953,6 +953,12 @@ class LocalServerEngine @Inject constructor(
                 }
             }
 
+            // Safety net: flush any response the patcher never recognized as
+            // complete. With well-formed CRLF headers this is a no-op (the
+            // terminator is found mid-write and the buffer drains there), but
+            // it guarantees a handled request can never vanish into the header
+            // buffer — the failure mode that blanked every small thumbnail.
+            outputStream.finishRequest()
             return true
         } catch (_: java.net.SocketTimeoutException) {
             // Idle keep-alive read past soTimeout — quiet close
@@ -1011,6 +1017,23 @@ class LocalServerEngine @Inject constructor(
             headerBuffer.reset()
         }
 
+        /** Called after each request handler finishes. If the response header's
+         *  terminator was never recognized (a malformed header that predates the
+         *  CRLF fix, or a handler that never wrote one), the whole response would
+         *  still sit in headerBuffer and be silently discarded when the socket
+         *  closes — the guest sees zero bytes for a request the server claims to
+         *  have served. Flushing whatever is buffered verbatim guarantees every
+         *  handled request actually reaches the client. */
+        fun finishRequest() {
+            if (headerBuffer.size() > 0) {
+                val bytes = headerBuffer.toByteArray()
+                headerBuffer.reset()
+                buffering = false
+                out.write(bytes, 0, bytes.size)
+            }
+            buffering = false
+        }
+
         override fun write(b: ByteArray, off: Int, len: Int) {
             if (!buffering) {
                 out.write(b, off, len)
@@ -1051,16 +1074,7 @@ class LocalServerEngine @Inject constructor(
 
         override fun flush() = out.flush()
 
-        private fun findHeaderEnd(bytes: ByteArray): Int {
-            var i = 0
-            while (i + 3 < bytes.size) {
-                if (bytes[i] == CR && bytes[i + 1] == LF && bytes[i + 2] == CR && bytes[i + 3] == LF) {
-                    return i
-                }
-                i++
-            }
-            return -1
-        }
+        private fun findHeaderEnd(bytes: ByteArray): Int = HttpHeaderFraming.findHeaderEnd(bytes)
 
         private fun isReusableFraming(headerText: String): Boolean {
             val lower = headerText.lowercase(Locale.ROOT)
@@ -1078,9 +1092,7 @@ class LocalServerEngine @Inject constructor(
         }
 
         companion object {
-            private val CR: Byte = '\r'.code.toByte()
-            private val LF: Byte = '\n'.code.toByte()
-            private val END_OF_HEADER = byteArrayOf(CR, LF, CR, LF)
+            private val END_OF_HEADER = HttpHeaderFraming.END_OF_HEADER
             private val CONNECTION_CLOSE_REGEX = Regex(
                 "Connection:\\s*close",
                 RegexOption.IGNORE_CASE
@@ -1370,15 +1382,21 @@ class LocalServerEngine @Inject constructor(
             val fileName = file.name
             val encodedFileName = java.net.URLEncoder.encode(fileName, "UTF-8").replace("+", "%20")
             val dispositionType = if (isInline) "inline" else "attachment"
-            val headers = """
-                HTTP/1.1 200 OK
-                Content-Type: $mimeType
-                Content-Length: ${file.length()}
-                Content-Disposition: $dispositionType; filename="$fileName"; filename*=UTF-8''$encodedFileName
-                Cache-Control: $cacheControl
-                Connection: close
 
-            """.trimIndent() + "\r\n"
+            // Header bytes must be CRLF-terminated and free of the leading newline
+            // the old raw-string template emitted. The keep-alive patcher delimits
+            // headers with CRLFCRLF: LF-only lines made findHeaderEnd miss the
+            // terminator, so every response smaller than its 16 KB header window
+            // (256 px WebP thumbnails, small text views, small downloads) stayed
+            // buffered until the request ended and was then discarded — the guest
+            // browser received zero bytes and rendered fallback icons instead of
+            // thumbnails. HttpHeaderFraming keeps the framing valid by construction.
+            val headers = HttpHeaderFraming.buildFileResponseHeaders(
+                mimeType = mimeType,
+                contentLength = file.length(),
+                contentDisposition = "$dispositionType; filename=\"$fileName\"; filename*=UTF-8''$encodedFileName",
+                cacheControl = cacheControl
+            )
 
             outputStream.write(headers.toByteArray(Charsets.UTF_8))
             if (isHeadRequest) return@withContext
