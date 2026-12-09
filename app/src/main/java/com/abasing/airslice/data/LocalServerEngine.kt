@@ -119,6 +119,71 @@ class LocalServerEngine @Inject constructor(
         )
     }
 
+    /** Page loads (not API calls) from a blocked device get the dedicated notice. */
+    private fun rawPathSafeIsPageRequest(fullUrl: String): Boolean {
+        val path = fullUrl.substringBefore("?")
+        return path == "/" || path == "/index.html"
+    }
+
+    /**
+     * Self-contained blocked-device page: a blocked guest opening the host URL
+     * sees a clear, styled explanation instead of raw JSON or — worse — the
+     * guest interface. No scripts, no assets: the blocklist gate runs before
+     * any asset route, so this page must stand entirely on its own.
+     */
+    private fun sendBlockedDevicePage(outputStream: OutputStream, acceptEncoding: String?) {
+        val html = """
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+            <meta charset="UTF-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <title>AirSlice — Access blocked</title>
+            <style>
+                :root { color-scheme: dark; }
+                body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+                       background: #000; color: #f5f5f7; font-family: -apple-system, 'Segoe UI', Roboto, sans-serif; }
+                .card { max-width: 420px; margin: 24px; padding: 36px 32px; border-radius: 24px;
+                        background: #101012; border: 1px solid #232326; text-align: center; }
+                .glyph { width: 52px; height: 52px; margin: 0 auto 18px; border-radius: 16px;
+                         background: rgba(255,69,58,.14); display: flex; align-items: center; justify-content: center; }
+                h1 { font-size: 20px; margin: 0 0 8px; font-weight: 700; }
+                p { font-size: 14px; line-height: 1.55; margin: 0; color: #a1a1a6; }
+            </style>
+            </head>
+            <body>
+            <div class="card">
+                <div class="glyph">
+                    <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="#ff453a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+                        <line x1="12" y1="9" x2="12" y2="13"/>
+                        <line x1="12" y1="17" x2="12.01" y2="17"/>
+                    </svg>
+                </div>
+                <h1>Access blocked</h1>
+                <p>This device has been blocked by the host. If you believe this is a mistake, ask them to remove the block, then try pairing again.</p>
+            </div>
+            </body>
+            </html>
+        """.trimIndent()
+        // 403 framing, CRLF-terminated: the keep-alive patcher must find the
+        // header terminator, and the status must not lie about access.
+        val bodyBytes = html.toByteArray(Charsets.UTF_8)
+        val sb = StringBuilder()
+        sb.append("HTTP/1.1 403 Forbidden\r\n")
+        sb.append("Content-Type: text/html; charset=UTF-8\r\n")
+        sb.append("Content-Length: ").append(bodyBytes.size).append("\r\n")
+        sb.append("Cache-Control: no-cache, no-store, must-revalidate, max-age=0\r\n")
+        sb.append("Connection: close\r\n\r\n")
+        try {
+            outputStream.write(sb.toString().toByteArray(Charsets.ISO_8859_1))
+            outputStream.write(bodyBytes)
+            outputStream.flush()
+        } catch (_: Exception) {
+            // Client already gone — nothing to recover
+        }
+    }
+
     private val activeConnections: MutableSet<Closeable> =
         Collections.synchronizedSet(HashSet())
 
@@ -342,13 +407,23 @@ class LocalServerEngine @Inject constructor(
             // Blocklist gate: a blocked guest gets a bare 403 on EVERY request —
             // before the QR auto-auth, the login page, any asset or API route.
             // The phone itself can never be blocked, so loopback stays open.
+            // A blocked device gets a stable, structured rejection: API calls
+            // receive JSON with code DEVICE_BLOCKED (guests map it to a clear
+            // "blocked by the host" state instead of a raw Forbidden), and a
+            // page load receives a small dedicated HTML notice rather than the
+            // app shell — hiding the PIN modal in a browser must not conjure
+            // the interface back, and a blocked guest must never see it at all.
             val isLoopbackRequest = clientIp == "127.0.0.1" || clientIp == "::1"
             if (!isLoopbackRequest && isClientBlocked(clientIp)) {
-                sendJsonResponse(
-                    outputStream,
-                    "{\"success\":false,\"error\":\"Forbidden\"}",
-                    403, "Forbidden", acceptEncoding
-                )
+                if (rawPathSafeIsPageRequest(fullUrl)) {
+                    sendBlockedDevicePage(outputStream, acceptEncoding)
+                } else {
+                    sendJsonResponse(
+                        outputStream,
+                        "{\"success\":false,\"code\":\"DEVICE_BLOCKED\",\"error\":\"This device has been blocked by the host\"}",
+                        403, "Forbidden", acceptEncoding
+                    )
+                }
                 return true
             }
 
@@ -439,6 +514,14 @@ class LocalServerEngine @Inject constructor(
                     }
                     val isRtl = (langTag == "ar")
 
+                    // Report the real auth state instead of the hardcoded true a
+                    // previous version sent: an unauthenticated probe of this
+                    // endpoint must not read as an already-paired client.
+                    val isLoopbackInfoRequest = clientIp == "127.0.0.1" || clientIp == "::1"
+                    val hasValidCookieForInfo = securityManager.extractSessionTokenFromCookie(cookieHeader ?: "") != null &&
+                        securityManager.isCookieAuthenticated(cookieHeader)
+                    val realAuthState = !reqPin || hasValidCookieForInfo || isLoopbackInfoRequest
+
                     // Per-device send state, polled by the guest every few seconds so
                     // the host's "May send files" switch shows up live in the browser.
                     val normalizedIp = clientIp.trim().removePrefix("::ffff:")
@@ -447,7 +530,7 @@ class LocalServerEngine @Inject constructor(
                     val uploadTrusted = acceptIncoming && normalizedIp in allowedSenders
                     val uploadAllowed = acceptIncoming && (allowedSenders.isEmpty() || uploadTrusted)
 
-                    val json = "{\"connectionMode\":\"$modeName\",\"deviceName\":\"$modelName\",\"requirePin\":$reqPin,\"authenticated\":true,\"language\":\"$langTag\",\"isRtl\":$isRtl,\"uploadAllowed\":$uploadAllowed,\"uploadTrusted\":$uploadTrusted}"
+                    val json = "{\"connectionMode\":\"$modeName\",\"deviceName\":\"$modelName\",\"requirePin\":$reqPin,\"authenticated\":$realAuthState,\"language\":\"$langTag\",\"isRtl\":$isRtl,\"uploadAllowed\":$uploadAllowed,\"uploadTrusted\":$uploadTrusted}"
                     sendJsonResponse(outputStream, json, acceptEncoding = acceptEncoding)
                     return true
                 }
@@ -533,12 +616,6 @@ class LocalServerEngine @Inject constructor(
                     }
                     return true
                 }
-
-                "/api/storage" -> {
-                    val storageJson = fileManager.getStorageStatsJson()
-                    sendJsonResponse(outputStream, storageJson, acceptEncoding = acceptEncoding)
-                    return true
-                }
             }
 
             // 3. Security Interceptor: Check Dynamic PIN Auth Requirement & Session Registration
@@ -588,6 +665,14 @@ class LocalServerEngine @Inject constructor(
 
             // 4. Authenticated Request Routing with Real-Time Activity Reporting & File Access Tracking
             when (rawPath) {
+                // Storage stats: behind the auth gate. Nothing in the pairing
+                // bootstrap needs them, and an unauthenticated probe of the
+                // host's port must not read its usage breakdown.
+                "/api/storage" -> {
+                    sendJsonResponse(outputStream, fileManager.getStorageStatsJson(), acceptEncoding = acceptEncoding)
+                    return true
+                }
+
                 // NDJSON folder listing: header line, one item per line, final done line.
                 // Items stream to the guest as they are read so large folders render
                 // progressively instead of waiting for the whole directory scan.
