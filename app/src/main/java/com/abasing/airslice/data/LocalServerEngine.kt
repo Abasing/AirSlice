@@ -57,7 +57,8 @@ class LocalServerEngine @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val hotspotClientTracker: HotspotClientTracker,
     private val mp4TrackAnalyzer: Mp4TrackAnalyzer,
-    private val deviceFolderAccessManager: DeviceFolderAccessManager
+    private val deviceFolderAccessManager: DeviceFolderAccessManager,
+    private val liveCameraManager: com.abasing.airslice.data.camera.LiveCameraManager
 ) {
 
     private var serverSocket: ServerSocket? = null
@@ -638,7 +639,7 @@ class LocalServerEngine @Inject constructor(
                     val uploadTrusted = acceptIncoming && normalizedIp in allowedSenders
                     val uploadAllowed = acceptIncoming && (allowedSenders.isEmpty() || uploadTrusted)
 
-                    val json = "{\"connectionMode\":\"$modeName\",\"deviceName\":\"$modelName\",\"requirePin\":$reqPin,\"authenticated\":$realAuthState,\"language\":\"$langTag\",\"isRtl\":$isRtl,\"uploadAllowed\":$uploadAllowed,\"uploadTrusted\":$uploadTrusted}"
+                    val json = "{\"connectionMode\":\"$modeName\",\"deviceName\":\"$modelName\",\"requirePin\":$reqPin,\"authenticated\":$realAuthState,\"language\":\"$langTag\",\"isRtl\":$isRtl,\"uploadAllowed\":$uploadAllowed,\"uploadTrusted\":$uploadTrusted\",\"platform\":\"android\"}"
                     sendJsonResponse(outputStream, json, acceptEncoding = acceptEncoding)
                     return true
                 }
@@ -875,6 +876,55 @@ class LocalServerEngine @Inject constructor(
                 // host's port must not read its usage breakdown.
                 "/api/storage" -> {
                     sendJsonResponse(outputStream, fileManager.getStorageStatsJson(), acceptEncoding = acceptEncoding)
+                    return true
+                }
+
+                // Live Camera capability snapshot for paired desktop clients:
+                // whether the camera stream is up, its TCP port and the
+                // profiles this device's hardware can actually deliver.
+                "/api/camera/info" -> {
+                    sendJsonResponse(outputStream, liveCameraManager.infoJson().toString(), acceptEncoding = acceptEncoding)
+                    return true
+                }
+
+                // Mints the single-use token a paired desktop exchanges for a
+                // camera TCP connection. Being behind the session gate is the
+                // security boundary: an unauthenticated peer can never reach
+                // the camera endpoint.
+                "/api/camera/grant" -> {
+                    if (method.equals("POST", ignoreCase = true)) {
+                        if (!liveCameraManager.isRunning) {
+                            sendJsonResponse(
+                                outputStream,
+                                "{\"success\":false,\"error\":\"Live Camera is not running on this device\"}",
+                                409, "Conflict", acceptEncoding
+                            )
+                            return true
+                        }
+                        val token = liveCameraManager.issueGrant()
+                        if (token == null) {
+                            sendJsonResponse(
+                                outputStream,
+                                "{\"success\":false,\"error\":\"Too many pending camera grants — try again shortly\"}",
+                                429, "Too Many Requests", acceptEncoding
+                            )
+                            return true
+                        }
+                        connectedSessionManager.updateClientActivity(
+                            clientIp,
+                            ClientActivityType.BROWSING,
+                            "Live Camera"
+                        )
+                        val grantJson = org.json.JSONObject().apply {
+                            put("success", true)
+                            put("token", token)
+                            put("port", liveCameraManager.infoJson().optInt("port", 0))
+                            put("expiresMs", com.abasing.airslice.data.camera.LiveCameraGrantManager.TTL_MS)
+                        }
+                        sendJsonResponse(outputStream, grantJson.toString(), acceptEncoding = acceptEncoding)
+                    } else {
+                        sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Method not allowed\"}", 405, "Method Not Allowed", acceptEncoding)
+                    }
                     return true
                 }
 

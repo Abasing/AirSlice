@@ -10,6 +10,8 @@
 
 mod api;
 mod app;
+mod camera;
+mod camera_view;
 mod discovery;
 mod host;
 mod player;

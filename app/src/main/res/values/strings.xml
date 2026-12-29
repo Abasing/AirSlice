@@ -375,4 +375,36 @@
     <string name="blocked_devices_summary_zero">No devices are blocked</string>
     <string name="blocked_devices_summary_format">%1$s blocked</string>
     <string name="blocked_devices_none">Nobody is blocked. Blocked guests cannot even open the login page.</string>
+
+    <!-- Live Camera: the phone acts as a camera source for the AirSlice desktop app -->
+    <string name="live_camera_title">Live Camera</string>
+    <string name="live_camera_card_title">Use this phone as a camera</string>
+    <string name="live_camera_card_summary">Stream the camera live to AirSlice on your PC — not a screen share, the real camera feed.</string>
+    <string name="live_camera_start">Start Live Camera</string>
+    <string name="live_camera_stop">Stop</string>
+    <string name="live_camera_waiting">Waiting for your PC to connect…</string>
+    <string name="live_camera_streaming_to">Streaming to %1$s</string>
+    <string name="live_camera_streaming_default">Streaming</string>
+    <string name="live_camera_hint_server">The AirSlice server is off — your PC cannot pair to reach the camera. Start the server from Home first.</string>
+    <string name="live_camera_permission_needed">Camera permission is needed to stream. Tap to grant.</string>
+    <string name="live_camera_permission_denied">Camera permission was denied. Enable it in system settings to use Live Camera.</string>
+    <string name="live_camera_switch_camera">Switch camera</string>
+    <string name="live_camera_mirror">Mirror preview</string>
+    <string name="live_camera_quality">Quality</string>
+    <string name="live_camera_profile">Resolution</string>
+    <string name="live_camera_stats_format">%1$s · %2$.1f fps · %3$.1f Mbps</string>
+    <string name="live_camera_dropped_frames">%1$d frames dropped</string>
+    <string name="live_camera_copy_info">Copy connection info</string>
+    <string name="live_camera_info_copied">Connection info copied</string>
+    <string name="live_camera_connection_hint">On your PC, open AirSlice and pick this phone (%1$s) under Live Camera.</string>
+    <string name="live_camera_preview_unavailable">Local preview is unavailable on this device while streaming — the PC stream is unaffected.</string>
+    <string name="live_camera_no_cameras">No camera is available on this device.</string>
+    <string name="live_camera_notification_title">AirSlice Live Camera</string>
+    <string name="live_camera_notification_waiting">Waiting for a desktop to connect</string>
+    <string name="live_camera_notification_streaming">Streaming camera to %1$s</string>
+    <string name="live_camera_notification_stop">Stop</string>
+    <string name="live_camera_notification_channel">Live Camera</string>
+    <string name="live_camera_notification_channel_desc">Shows while the camera is streaming to a desktop</string>
+    <string name="live_camera_server_started">Server started for Live Camera</string>
+    <string name="live_camera_back">Back</string>
 </resources>

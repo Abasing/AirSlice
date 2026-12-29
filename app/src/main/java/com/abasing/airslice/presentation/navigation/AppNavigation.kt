@@ -15,6 +15,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.abasing.airslice.presentation.ui.screens.HomeScreen
+import com.abasing.airslice.presentation.ui.screens.LiveCameraScreen
 import com.abasing.airslice.presentation.ui.screens.SettingsScreen
 
 @Composable
@@ -59,11 +60,21 @@ fun AppNavigation(
             HomeScreen(
                 onOpenSettings = {
                     navController.navigate("settings")
+                },
+                onOpenLiveCamera = {
+                    navController.navigate("live-camera")
                 }
             )
         }
         composable("settings") {
             SettingsScreen(
+                onNavigateBack = {
+                    navController.popBackStack()
+                }
+            )
+        }
+        composable("live-camera") {
+            LiveCameraScreen(
                 onNavigateBack = {
                     navController.popBackStack()
                 }

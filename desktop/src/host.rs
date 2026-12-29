@@ -312,7 +312,7 @@ fn handle_connection(
         (_, "/api/server-info") => {
             let host_name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "This PC".into());
             let body = format!(
-                "{{\"connectionMode\":\"PC_HOST\",\"deviceName\":\"{host_name} (PC)\",\"requirePin\":{},\"language\":\"en\"}}",
+                "{{\"connectionMode\":\"PC_HOST\",\"deviceName\":\"{host_name} (PC)\",\"requirePin\":{},\"language\":\"en\",\"platform\":\"windows\"}}",
                 !config.public
             );
             out_bytes = body.into_bytes();

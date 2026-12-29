@@ -23,6 +23,8 @@ pub struct DiscoveredPhone {
     pub host: String,
     pub port: u16,
     pub platform: String,
+    /// Live Camera is armed on this phone (from the announce payload).
+    pub camera_active: bool,
     pub last_seen: Instant,
 }
 
@@ -44,6 +46,15 @@ struct Announce {
     port: u16,
     #[serde(default)]
     platform: String,
+    // {"active": true, "port": 8090} while Live Camera runs on the phone.
+    #[serde(default)]
+    camera: Option<AnnounceCamera>,
+}
+
+#[derive(Deserialize)]
+struct AnnounceCamera {
+    #[serde(default)]
+    active: bool,
 }
 
 pub struct DiscoveryHandle {
@@ -107,6 +118,8 @@ impl DiscoveryHandle {
                                         } else {
                                             announce.name.clone()
                                         };
+                                        existing.camera_active =
+                                            announce.camera.as_ref().map(|c| c.active).unwrap_or(false);
                                         existing.last_seen = Instant::now();
                                     } else {
                                         roster.push(DiscoveredPhone {
@@ -119,6 +132,11 @@ impl DiscoveryHandle {
                                             host,
                                             port: announce.port,
                                             platform: announce.platform.clone(),
+                                            camera_active: announce
+                                                .camera
+                                                .as_ref()
+                                                .map(|c| c.active)
+                                                .unwrap_or(false),
                                             last_seen: Instant::now(),
                                         });
                                     }

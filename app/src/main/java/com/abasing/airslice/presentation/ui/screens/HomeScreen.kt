@@ -84,6 +84,7 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
@@ -216,6 +217,7 @@ private val DockTileHeight = 56.dp
 @Composable
 fun HomeScreen(
     onOpenSettings: () -> Unit = {},
+    onOpenLiveCamera: () -> Unit = {},
     viewModel: HomeViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -673,6 +675,12 @@ fun HomeScreen(
                     )
                 }
 
+                // Live Camera: this phone becomes the camera source for the
+                // AirSlice desktop app.
+                FadeIn(delayMillis = 85) {
+                    LiveCameraCard(onOpen = onOpenLiveCamera)
+                }
+
                 // Synced Continue chip from the last guest playback
                 FadeIn(delayMillis = 110, visible = uiState.lastWatched != null) {
                     uiState.lastWatched?.let { last ->
@@ -808,6 +816,64 @@ private fun WatchDeviceCard(onOpen: () -> Unit) {
                 )
                 Text(
                     text = stringResource(id = R.string.guest_mode_hint),
+                    fontSize = 12.5.sp,
+                    color = AppColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = AppColors.TextTertiary
+            )
+        }
+    }
+}
+
+/** Live Camera entry: stream this phone's camera to the AirSlice desktop app. */
+@Composable
+private fun LiveCameraCard(onOpen: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = AppColors.Surface1,
+        border = BorderStroke(0.5.dp, AppColors.Hairline),
+        onClick = onOpen,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = AppColors.TintGreen
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.PhotoCamera,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .padding(9.dp)
+                        .size(18.dp),
+                    tint = AppColors.IosGreen
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = stringResource(id = R.string.live_camera_card_title),
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AppColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = stringResource(id = R.string.live_camera_card_summary),
                     fontSize = 12.5.sp,
                     color = AppColors.TextSecondary,
                     maxLines = 1,

@@ -60,6 +60,9 @@ pub struct ServerInfo {
     #[serde(rename = "requirePin")]
     pub require_pin: bool,
     pub language: String,
+    /// "android" for phones, "windows" for a desktop host; absent on older
+    /// servers. Drives the Live Camera control (phones only).
+    pub platform: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Default)]

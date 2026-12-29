@@ -9,6 +9,7 @@
 // Backend rules are unchanged: every network/player action runs on worker
 // threads publishing into AppShared, so the UI thread never blocks.
 
+use crate::camera_view::CameraView;
 use crate::api::{parse_ndjson_line, AirSliceClient, FileItem, FolderHeader, NdjsonRecord, ServerInfo, StorageInfo};
 use crate::discovery::{DiscoveryHandle, DiscoveredPhone};
 use crate::host::{HostConfig, HostEngine};
@@ -69,6 +70,8 @@ pub struct AppShared {
     generation: u64,
     pending_initial_load: bool,
     update_state: UpdateUiState,
+    /// Open the Live Camera viewer as soon as pairing completes.
+    open_camera_after_connect: bool,
 }
 
 impl AppShared {
@@ -99,6 +102,7 @@ impl AppShared {
             generation: 0,
             pending_initial_load: false,
             update_state: UpdateUiState::Idle,
+            open_camera_after_connect: false,
         }
     }
 }
@@ -139,6 +143,8 @@ pub struct AirSliceApp {
     // Settings port field edit buffer.
     port_input: String,
     last_resume_write: Instant,
+    // Live Camera viewer (Some while the viewer is open; owns its client).
+    camera: Option<CameraView>,
 }
 
 impl AirSliceApp {
@@ -169,6 +175,7 @@ impl AirSliceApp {
             host_path_input: String::new(),
             port_input: String::new(),
             last_resume_write: Instant::now(),
+            camera: None,
         };
         app.port_input = app.settings.host_port.to_string();
         // Explorer "Send with AirSlice": pin the folder and host immediately.
@@ -235,6 +242,25 @@ impl AirSliceApp {
         });
     }
 
+    /// Opens the Live Camera viewer for the currently paired host. The viewer
+    /// owns its own client threads; mpv playback stops because the camera
+    /// takes over as the active viewing surface.
+    fn open_camera_viewer(&mut self) {
+        if let Some(player) = self.player.as_mut() {
+            player.stop();
+        }
+        self.player = None;
+        let pair = self.shared.lock().ok().and_then(|state| {
+            state
+                .client
+                .as_ref()
+                .map(|client| (client.base_url.clone(), client.session_cookie()))
+        });
+        if let Some((base_url, cookie)) = pair {
+            self.camera = Some(CameraView::new(&base_url, cookie.as_deref(), self.ctx.clone()));
+        }
+    }
+
     fn spawn(&self, job: impl FnOnce() + Send + 'static) {
         let ctx = self.ctx.clone();
         std::thread::spawn(move || {
@@ -292,6 +318,9 @@ impl AirSliceApp {
                     }
                     Err(err) => {
                         state.connect_error = Some(err.clone());
+                        // A camera-pairing attempt that failed must not fire
+                        // the viewer on some later, unrelated connect.
+                        state.open_camera_after_connect = false;
                     }
                 }
                 state.connecting = false;
@@ -333,6 +362,16 @@ impl AirSliceApp {
     fn use_discovered_phone(&mut self, phone: &DiscoveredPhone) {
         if let Ok(mut state) = self.shared.lock() {
             state.host_input = phone.endpoint();
+        }
+        self.connect_clicked();
+    }
+
+    /// Pairs with the phone (PIN as typed) and opens the Live Camera viewer
+    /// the moment pairing succeeds.
+    fn use_phone_camera(&mut self, phone: &DiscoveredPhone) {
+        if let Ok(mut state) = self.shared.lock() {
+            state.host_input = phone.endpoint();
+            state.open_camera_after_connect = true;
         }
         self.connect_clicked();
     }
@@ -949,6 +988,36 @@ impl eframe::App for AirSliceApp {
             return;
         }
 
+        // Live Camera viewer: full-takeover surface, no chrome, no rail.
+        if let Some(view) = self.camera.as_mut() {
+            let leave = view.show(ctx);
+            if leave {
+                if view.fullscreen {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+                }
+                self.camera = None;
+            }
+            return;
+        }
+
+        // Pairing just completed with the camera flow armed.
+        let wants_camera = self
+            .shared
+            .lock()
+            .map(|mut s| {
+                if s.open_camera_after_connect && s.screen == Screen::Browse {
+                    s.open_camera_after_connect = false;
+                    true
+                } else {
+                    false
+                }
+            })
+            .unwrap_or(false);
+        if wants_camera {
+            self.open_camera_viewer();
+            return;
+        }
+
         self.ui_title_bar(ctx);
         match screen {
             Screen::Connect => self.ui_connect(ctx),
@@ -1130,6 +1199,7 @@ impl AirSliceApp {
         let mut toggle_vis = false;
         let mut toggle_rail = false;
         let mut dock_pressed = false;
+        let mut open_camera = false;
         let connected = self
             .shared
             .lock()
@@ -1252,6 +1322,35 @@ impl AirSliceApp {
                             let _ = pill;
                         }
 
+                        // Live Camera pill: phones only (the platform field the
+                        // Android app reports). Opens the full-screen viewer.
+                        let android_host = self
+                            .shared
+                            .lock()
+                            .ok()
+                            .and_then(|s| s.server_info.as_ref().map(|info| info.platform == "android"))
+                            .unwrap_or(false);
+                        if android_host {
+                            let cam_pill = ui.add(
+                                egui::Button::new(
+                                    egui::RichText::new("Live Camera")
+                                        .size(11.0)
+                                        .strong()
+                                        .color(TEXT_MAIN),
+                                )
+                                .fill(GREEN.gamma_multiply(0.15))
+                                .stroke(egui::Stroke::new(1.0_f32, GREEN.gamma_multiply(0.5)))
+                                .rounding(egui::Rounding::same(20.0))
+                                .min_size(egui::vec2(0.0, 22.0)),
+                            );
+                            if cam_pill.clicked() {
+                                open_camera = true;
+                            }
+                            if cam_pill.hovered() {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                        }
+
                         // Visibility pill: Public (discoverable) / Private (hidden).
                         let (vis_label, vis_dot, vis_text) = if self.settings.host_public {
                             ("Public", GREEN, TEXT_MAIN)
@@ -1324,6 +1423,9 @@ impl AirSliceApp {
         if start_download {
             self.start_update_download();
         }
+        if open_camera {
+            self.open_camera_viewer();
+        }
         if toggle_rail {
             self.rail_collapsed = !self.rail_collapsed;
         }
@@ -1354,6 +1456,7 @@ impl AirSliceApp {
     fn ui_connect(&mut self, ctx: &egui::Context) {
         let mut connect_pressed = false;
         let mut picked_phone: Option<DiscoveredPhone> = None;
+        let mut camera_phone: Option<DiscoveredPhone> = None;
         egui::CentralPanel::default()
             .frame(egui::Frame::default().fill(BG_CANVAS).inner_margin(egui::Margin::same(24.0)))
             .show(ctx, |ui| {
@@ -1466,6 +1569,28 @@ impl AirSliceApp {
                                             .size(11.5)
                                             .color(TEXT_DIM),
                                     );
+                                    if phone.camera_active && !is_pc {
+                                        // The phone has Live Camera armed:
+                                        // pair straight into the viewer.
+                                        let cam = ui.add(
+                                            egui::Button::new(
+                                                egui::RichText::new("Live Camera")
+                                                    .size(10.5)
+                                                    .strong()
+                                                    .color(GREEN),
+                                            )
+                                            .fill(GREEN.gamma_multiply(0.12))
+                                            .stroke(egui::Stroke::new(1.0_f32, GREEN.gamma_multiply(0.5)))
+                                            .rounding(egui::Rounding::same(16.0))
+                                            .min_size(egui::vec2(0.0, 20.0)),
+                                        );
+                                        if cam.clicked() {
+                                            camera_phone = Some(phone.clone());
+                                        }
+                                        if cam.hovered() {
+                                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                        }
+                                    }
                                 })
                                 .response
                                 .interact(egui::Sense::click());
@@ -1490,6 +1615,9 @@ impl AirSliceApp {
         }
         if let Some(phone) = picked_phone {
             self.use_discovered_phone(&phone);
+        }
+        if let Some(phone) = camera_phone {
+            self.use_phone_camera(&phone);
         }
     }
 }
