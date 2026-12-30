@@ -1166,31 +1166,31 @@ fn index_html(config: &HostConfig) -> String {
 :root {{ --bg:#0b0b0d; --surface:#161618; --surface2:#1c1c1e; --line:rgba(255,255,255,.08); --text:#f8fafc; --dim:#8e8e93; --blue:#0a84ff; --green:#30d158; }}
 * {{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }}
 body {{ margin:0; background:var(--bg); color:var(--text); font:14px/1.45 -apple-system,'Segoe UI',system-ui,sans-serif; min-height:100dvh; }}
-header {{ position:sticky; top:0; z-index:10; background:rgba(11,11,13,.9); backdrop-filter:blur(18px); border-bottom:1px solid var(--line); padding:12px 16px; display:flex; align-items:center; gap:10px; }}
+header {{ position:sticky; top: 0; z-index:10; background:rgba(11,11,13,.9); backdrop-filter:blur(18px); border-bottom: 1px solid var(--line); padding:12px 16px; display:flex; align-items:center; gap:10px; }}
 .mark {{ width:26px; height:26px; border-radius:8px; background:var(--blue); display:flex; align-items:center; justify-content:center; font-weight:700; }}
 h1 {{ font-size:16px; margin:0; }}
 .sub {{ color:var(--dim); font-size:12px; }}
 main {{ max-width:1080px; margin:0 auto; padding:16px; }}
 .crumbs {{ display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:4px 0 12px; font-size:13px; color:var(--dim); }}
 .crumbs a {{ color:var(--text); text-decoration:none; opacity:.9; }}
-.search {{ width:100%; padding:10px 14px; border-radius:12px; border:1px solid var(--line); background:var(--surface2); color:var(--text); outline:none; margin-bottom:14px; }}
+.search {{ width:100%; padding:10px 14px; border-radius:12px; border:1px solid var(--line); background:var(--surface2); color:var(--text); outline:none; margin-bottom: 14px; }}
 .grid {{ display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:12px; }}
 .tile {{ background:var(--surface); border:1px solid var(--line); border-radius:16px; padding:14px; display:flex; flex-direction:column; gap:8px; min-height:110px; cursor:pointer; }}
 .tile:hover {{ background:var(--surface2); }}
 .tile .glyph {{ width:34px; height:34px; border-radius:10px; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:13px; }}
 .tile .name {{ font-weight:600; font-size:13px; overflow:hidden; text-overflow:ellipsis; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }}
 .tile .meta {{ color:var(--dim); font-size:11px; }}
-.row {{ display:flex; align-items:center; gap:12px; background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:12px 14px; margin-bottom:8px; }}
+.row {{ display:flex; align-items:center; gap:12px; background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:12px 14px; margin-bottom: 8px; }}
 .row:hover {{ background:var(--surface2); }}
 .row .name {{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; font-size:13.5px; }}
 .row .meta {{ color:var(--dim); font-size:11.5px; white-space:nowrap; }}
 .btn {{ border:1px solid var(--line); background:var(--surface2); color:var(--text); border-radius:999px; padding:7px 14px; font-size:12px; font-weight:600; text-decoration:none; cursor:pointer; }}
 .btn.primary {{ background:#fafafa; color:#09090b; border-color:transparent; }}
 .key-box {{ max-width:380px; margin:16vh auto; background:var(--surface); border:1px solid var(--line); border-radius:20px; padding:24px; }}
-.key-box input {{ width:100%; margin-top:12px; padding:11px 14px; border-radius:12px; border:1px solid var(--line); background:var(--surface2); color:var(--text); outline:none; }}
-.key-box .btn {{ width:100%; margin-top:12px; text-align:center; display:block; }}
+.key-box input {{ width:100%; margin-top: 12px; padding:11px 14px; border-radius:12px; border:1px solid var(--line); background:var(--surface2); color:var(--text); outline:none; }}
+.key-box .btn {{ width:100%; margin-top: 12px; text-align:center; display:block; }}
 .empty {{ text-align:center; color:var(--dim); padding:60px 0; }}
-.tag {{ position:absolute; top:8px; right:8px; font-size:10px; font-weight:700; color:var(--green); background:rgba(48,209,88,.15); border-radius:999px; padding:2px 8px; }}
+.tag {{ position:absolute; top: 8px; right: 8px; font-size:10px; font-weight:700; color:var(--green); background:rgba(48,209,88,.15); border-radius:999px; padding:2px 8px; }}
 footer {{ text-align:center; color:var(--dim); font-size:11.5px; padding:24px 0 40px; }}
 </style>
 </head>

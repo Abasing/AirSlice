@@ -1,33 +1,36 @@
-// Design system shared by every view — tokens and widgets lifted from the
-// Windows 11 Fluent-2 / OLED prototype: obsidian surfaces, hairline strokes,
-// pure-white primary actions and iOS-blue accents. egui 0.28 (Rounding, f32
-// Margin) throughout.
+// Design system shared by every view — tokens lifted from the Guest Web UI
+// (app/src/main/assets/web/style.css), the project's visual reference:
+// OLED black canvas, layered dark surfaces, hairline strokes, iOS system
+// accents. egui 0.38 (CornerRadius, i8 Margin) throughout.
 
 use eframe::egui;
 
-// Surfaces (dark, OLED-first).
-pub const BG_MICA: egui::Color32 = egui::Color32::from_rgb(11, 11, 13); // chrome + rail
+// Surfaces (dark, OLED-first) — exact Guest Web UI values:
+// #1C1C1E / #2C2C2E / #3A3A3C / #121214.
+pub const BG_MICA: egui::Color32 = egui::Color32::from_rgb(14, 14, 16); // chrome + rail (Guest navbar)
 pub const BG_CANVAS: egui::Color32 = egui::Color32::from_rgb(0, 0, 0); // main stage
-pub const SURFACE_1: egui::Color32 = egui::Color32::from_rgb(22, 22, 24);
-pub const SURFACE_2: egui::Color32 = egui::Color32::from_rgb(28, 28, 30);
-pub const SURFACE_3: egui::Color32 = egui::Color32::from_rgb(44, 44, 46);
-pub const SURFACE_HOVER: egui::Color32 = egui::Color32::from_rgb(35, 35, 39);
-pub const SURFACE_PRESSED: egui::Color32 = egui::Color32::from_rgb(20, 20, 23);
+pub const SURFACE_1: egui::Color32 = egui::Color32::from_rgb(28, 28, 30);
+pub const SURFACE_2: egui::Color32 = egui::Color32::from_rgb(44, 44, 46);
+pub const SURFACE_3: egui::Color32 = egui::Color32::from_rgb(58, 58, 60);
+pub const SURFACE_DEEP: egui::Color32 = egui::Color32::from_rgb(18, 18, 20);
+pub const SURFACE_HOVER: egui::Color32 = egui::Color32::from_rgb(35, 35, 38); // Guest card hover #232326
+pub const SURFACE_PRESSED: egui::Color32 = egui::Color32::from_rgb(20, 20, 22);
 
-// Hairlines (8% / 16% white, premultiplied RGB = alpha for egui blending).
-pub const HAIRLINE: egui::Color32 = egui::Color32::from_rgba_premultiplied(20, 20, 20, 20);
+// Hairlines (9% / 16% white, premultiplied RGB = alpha for egui blending).
+pub const HAIRLINE: egui::Color32 = egui::Color32::from_rgba_premultiplied(23, 23, 23, 23);
 pub const HAIRLINE_STRONG: egui::Color32 = egui::Color32::from_rgba_premultiplied(41, 41, 41, 41);
 
-// Accents.
-pub const ACCENT: egui::Color32 = egui::Color32::from_rgb(10, 132, 255); // iOS blue
+// Accents — exact Guest Web UI values.
+pub const ACCENT: egui::Color32 = egui::Color32::from_rgb(10, 132, 255); // --blue #0A84FF
+pub const ACCENT_DEEP: egui::Color32 = egui::Color32::from_rgb(0, 113, 227); // --blue-deep #0071E3
 pub const SKY: egui::Color32 = egui::Color32::from_rgb(56, 189, 248);
-pub const GREEN: egui::Color32 = egui::Color32::from_rgb(48, 209, 88);
-pub const AMBER: egui::Color32 = egui::Color32::from_rgb(255, 159, 10);
-pub const RED: egui::Color32 = egui::Color32::from_rgb(255, 69, 58);
-pub const WHITE: egui::Color32 = egui::Color32::from_rgb(250, 250, 250);
+pub const GREEN: egui::Color32 = egui::Color32::from_rgb(48, 209, 88); // --green #30D158
+pub const AMBER: egui::Color32 = egui::Color32::from_rgb(255, 159, 10); // --amber #FF9F0A
+pub const RED: egui::Color32 = egui::Color32::from_rgb(255, 69, 58); // --red #FF453A
+pub const WHITE: egui::Color32 = egui::Color32::from_rgb(255, 255, 255);
 
-// Text.
-pub const TEXT_MAIN: egui::Color32 = egui::Color32::from_rgb(248, 250, 252);
+// Text — exact Guest Web UI values (#FFFFFF / #8E8E93 / #636366).
+pub const TEXT_MAIN: egui::Color32 = egui::Color32::from_rgb(255, 255, 255);
 pub const TEXT_DIM: egui::Color32 = egui::Color32::from_rgb(142, 142, 147);
 pub const TEXT_FAINT: egui::Color32 = egui::Color32::from_rgb(99, 99, 102);
 pub const TEXT_ERROR: egui::Color32 = RED;
@@ -51,7 +54,7 @@ pub fn configure_theme(ctx: &egui::Context) {
     let fonts = build_fonts();
     ctx.set_fonts(fonts);
 
-    let mut style = (*ctx.style()).clone();
+    let mut style = egui::Style::clone(&ctx.style_of(egui::Theme::Dark));
     style.visuals = egui::Visuals::dark();
     style.visuals.panel_fill = BG_MICA;
     style.visuals.window_fill = SURFACE_1;
@@ -67,11 +70,11 @@ pub fn configure_theme(ctx: &egui::Context) {
         &mut style.visuals.widgets.open,
         &mut style.visuals.widgets.noninteractive,
     ] {
-        widget.rounding = egui::Rounding::same(9.0);
+        widget.corner_radius = egui::CornerRadius::same(9);
     }
     style.spacing.item_spacing = egui::vec2(8.0, 8.0);
     style.spacing.button_padding = egui::vec2(14.0, 6.0);
-    ctx.set_style(style);
+    ctx.set_style_of(egui::Theme::Dark, style);
 }
 
 // Segoe UI when running on Windows (file read is non-const, so this lives in
@@ -112,8 +115,8 @@ pub fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::default()
         .fill(SURFACE_1)
         .stroke(egui::Stroke::new(1.0_f32, HAIRLINE))
-        .rounding(egui::Rounding::same(16.0))
-        .inner_margin(egui::Margin::same(16.0))
+        .corner_radius(egui::CornerRadius::same((16.0) as u8))
+        .inner_margin(egui::Margin::same(16))
         .show(ui, add).inner
 }
 
@@ -150,7 +153,7 @@ pub fn pill_button(
         let button = egui::Button::new(text)
             .fill(fill)
             .stroke(egui::Stroke::new(1.0_f32, stroke))
-            .rounding(egui::Rounding::same(20.0))
+            .corner_radius(egui::CornerRadius::same((20.0) as u8))
             .min_size(egui::vec2(0.0, 22.0));
         ui.add(button)
     })
@@ -163,7 +166,7 @@ pub fn toggle_switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
     let track = if *on { ACCENT } else { SURFACE_3 };
     let border = if response.hovered() { HAIRLINE_STRONG } else { HAIRLINE };
     ui.painter().rect_filled(rect, 12.0, track);
-    ui.painter().rect_stroke(rect, 12.0, egui::Stroke::new(1.0_f32, border));
+    ui.painter().rect_stroke(rect, 12.0, egui::Stroke::new(1.0_f32, border), egui::StrokeKind::Middle);
     let thumb_x = if *on { rect.right() - 13.0 } else { rect.left() + 13.0 };
     ui.painter().circle_filled(
         egui::pos2(thumb_x, rect.center().y),
@@ -187,8 +190,8 @@ pub fn segmented(ui: &mut egui::Ui, options: &[&str], selected: usize) -> Option
         let frame = egui::Frame::default()
             .fill(SURFACE_2)
             .stroke(egui::Stroke::new(1.0_f32, HAIRLINE))
-            .rounding(egui::Rounding::same(999.0))
-            .inner_margin(egui::Margin::symmetric(2.0, 2.0));
+            .corner_radius(egui::CornerRadius::same((999.0) as u8))
+            .inner_margin(egui::Margin::symmetric(2, 2));
         frame.show(ui, |ui| {
             for (index, option) in options.iter().enumerate() {
                 let active = index == selected;
@@ -203,7 +206,7 @@ pub fn segmented(ui: &mut egui::Ui, options: &[&str], selected: usize) -> Option
                     .add(
                         egui::Button::new(text)
                             .fill(fill)
-                            .rounding(egui::Rounding::same(999.0))
+                            .corner_radius(egui::CornerRadius::same((999.0) as u8))
                             .min_size(egui::vec2(0.0, 22.0)),
                     )
                     .clicked()
@@ -229,7 +232,7 @@ pub fn primary_white_button(ui: &mut egui::Ui, label: &str, height: f32) -> bool
         WHITE
     };
     ui.painter().rect_filled(rect, 12.0, fill);
-    ui.painter().rect_stroke(rect, 12.0, egui::Stroke::new(1.0_f32, HAIRLINE_STRONG));
+    ui.painter().rect_stroke(rect, 12.0, egui::Stroke::new(1.0_f32, HAIRLINE_STRONG), egui::StrokeKind::Middle);
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
@@ -252,6 +255,33 @@ pub fn icon_button(ui: &mut egui::Ui, glyph: IconGlyph, size: f32) -> bool {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     draw_glyph(ui.painter(), rect.center(), glyph, TEXT_MAIN);
+    response.clicked()
+}
+
+/// Blue primary CTA — the Guest Web UI's `btn-primary-ios`: accent-blue pill,
+/// 13px/600 white label, hover steps to `--blue-deep`.
+pub fn primary_accent_button(ui: &mut egui::Ui, label: &str, height: f32) -> bool {
+    let width = ui.available_width();
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    let fill = if response.is_pointer_button_down_on() {
+        ACCENT_DEEP
+    } else if response.hovered() {
+        ACCENT_DEEP
+    } else {
+        ACCENT
+    };
+    ui.painter().rect_filled(rect, height / 2.0, fill);
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::FontId::proportional(13.0),
+        WHITE,
+    );
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
     response.clicked()
 }
 
@@ -340,6 +370,7 @@ pub fn draw_glyph(
                 egui::Rect::from_min_size(egui::pos2(center.x - 7.0, center.y - 4.5), egui::vec2(14.0, 9.0)),
                 2.5,
                 s,
+            egui::StrokeKind::Middle,
             );
             l(-4.5, -4.5, -2.5, -7.0);
             l(-2.5, -7.0, 3.0, -7.0);
@@ -349,6 +380,7 @@ pub fn draw_glyph(
                 egui::Rect::from_center_size(center, egui::vec2(14.0, 11.0)),
                 2.5,
                 s,
+            egui::StrokeKind::Middle,
             );
             c(1.8, false);
             l(-6.0, 5.0, -1.0, 0.5);
@@ -384,6 +416,7 @@ pub fn draw_glyph(
                 egui::Rect::from_center_size(egui::pos2(center.x, center.y - 1.5), egui::vec2(15.0, 10.0)),
                 2.0,
                 s,
+            egui::StrokeKind::Middle,
             );
             l(-2.5, 3.5, -2.5, 6.5);
             l(2.5, 3.5, 2.5, 6.5);
@@ -394,6 +427,7 @@ pub fn draw_glyph(
                 egui::Rect::from_center_size(center, egui::vec2(9.0, 15.0)),
                 2.2,
                 s,
+            egui::StrokeKind::Middle,
             );
             l(-1.2, 5.0, 1.2, 5.0);
         }
@@ -412,6 +446,7 @@ pub fn draw_glyph(
                 egui::Rect::from_center_size(egui::pos2(center.x, center.y + 1.5), egui::vec2(11.0, 9.0)),
                 2.0,
                 s,
+            egui::StrokeKind::Middle,
             );
             // Shackle: two vertical stubs and a top bar.
             l(-3.5, -2.0, -3.5, -4.5);
@@ -469,6 +504,7 @@ pub fn draw_glyph(
                 egui::Rect::from_center_size(center, egui::vec2(9.0, 9.0)),
                 1.5,
                 s,
+            egui::StrokeKind::Middle,
             );
         }
         IconGlyph::Check => {
@@ -515,6 +551,7 @@ pub fn draw_glyph(
                 egui::Rect::from_center_size(center, egui::vec2(14.0, 11.0)),
                 2.0,
                 s,
+            egui::StrokeKind::Middle,
             );
             l(-4.5, -5.5, -4.5, 5.5);
             l(4.5, -5.5, 4.5, 5.5);

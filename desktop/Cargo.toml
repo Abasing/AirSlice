@@ -6,7 +6,7 @@ description = "AirSlice native desktop client - streams from the phone with full
 license = "MIT"
 
 [dependencies]
-eframe = "0.28"
+eframe = "0.38"
 ureq = { version = "2.10", features = ["json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

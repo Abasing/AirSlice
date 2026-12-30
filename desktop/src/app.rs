@@ -137,7 +137,7 @@ pub struct AirSliceApp {
     resume_toast: Option<(String, String, Instant)>, // (message, host|path, at)
     // Dock pill ("dynamic island").
     docked: bool,
-    dock_saved: Option<(egui::Pos2, egui::Vec2)>,
+    dock_saved: Option<(egui::Pos2, egui::Vec2, f32)>,
     // Host folder text entry (drag-drop is the primary picker).
     host_path_input: String,
     // Settings port field edit buffer.
@@ -840,7 +840,11 @@ impl AirSliceApp {
         };
         let ppp = native_ppp.unwrap_or_else(|| self.ctx.pixels_per_point());
         let size = rect.size();
-        let saved = (rect.min, size);
+        // Save the scale the physical values were read with, so the undock
+        // roundtrip stays exact even if the monitor or zoom changes while
+        // docked (undock previously divided by the egui scale factor, which
+        // can differ from the native one and misplace the restored window).
+        let saved = (rect.min, size, ppp);
         let (pill_pos, pill_size) = dock_pill_placement(ppp, self.settings.dock_top());
         self.dock_saved = Some(saved);
         self.docked = true;
@@ -859,8 +863,7 @@ impl AirSliceApp {
         if !self.docked {
             return;
         }
-        if let Some((pos, size)) = self.dock_saved.take() {
-            let ppp = self.ctx.pixels_per_point();
+        if let Some((pos, size, ppp)) = self.dock_saved.take() {
             self.ctx
                 .send_viewport_cmd(egui::ViewportCommand::Resizable(true));
             self.ctx
@@ -924,7 +927,7 @@ fn open_in_browser(url: &str) {
 }
 
 impl eframe::App for AirSliceApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.sync_player();
 
         let screen = self
@@ -981,16 +984,26 @@ impl eframe::App for AirSliceApp {
         if self.thumbs.inflight_count() > 0 {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+
+        let screen = self
+            .shared
+            .lock()
+            .map(|s| s.screen)
+            .unwrap_or(Screen::Connect);
 
         if self.docked {
-            self.ui_dock_pill(ctx);
+            self.ui_dock_pill(ui);
             ctx.request_repaint_after(Duration::from_millis(500));
             return;
         }
 
         // Live Camera viewer: full-takeover surface, no chrome, no rail.
         if let Some(view) = self.camera.as_mut() {
-            let leave = view.show(ctx);
+            let leave = view.show(ui);
             if leave {
                 if view.fullscreen {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
@@ -1018,19 +1031,19 @@ impl eframe::App for AirSliceApp {
             return;
         }
 
-        self.ui_title_bar(ctx);
+        self.ui_title_bar(ui);
         match screen {
-            Screen::Connect => self.ui_connect(ctx),
+            Screen::Connect => self.ui_connect(ui),
             Screen::Browse => {
-                self.ui_rail(ctx);
+                self.ui_rail(ui);
                 match self.nav {
-                    NavTab::Stream | NavTab::Relay => self.ui_media_view(ctx),
-                    NavTab::Host => self.ui_host(ctx),
-                    NavTab::Settings => self.ui_settings(ctx),
+                    NavTab::Stream | NavTab::Relay => self.ui_media_view(ui),
+                    NavTab::Host => self.ui_host(ui),
+                    NavTab::Settings => self.ui_settings(ui),
                 }
             }
         }
-        self.ui_toast(ctx);
+        self.ui_toast(ui);
     }
 }
 
@@ -1051,7 +1064,8 @@ impl Drop for AirSliceApp {
 // ---------------------------------------------------------------------------
 
 impl AirSliceApp {
-    fn ui_dock_pill(&mut self, ctx: &egui::Context) {
+    fn ui_dock_pill(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx();
         let vertical = !self.settings.dock_top();
         let status = self.player.as_ref().map(|p| p.status()).unwrap_or_default();
         let title = self
@@ -1065,10 +1079,10 @@ impl AirSliceApp {
             egui::Frame::default()
                 .fill(egui::Color32::from_rgb(2, 2, 3))
                 .stroke(egui::Stroke::new(1.0_f32, HAIRLINE_STRONG))
-                .rounding(egui::Rounding::same(999.0))
-                .inner_margin(egui::Margin::same(6.0)),
+                .corner_radius(egui::CornerRadius::same((999.0) as u8))
+                .inner_margin(egui::Margin::same(6)),
         );
-        panel.show(ctx, |ui| {
+        panel.show(ui, |ui| {
             let response = ui.allocate_response(ui.available_size(), egui::Sense::click());
             let mut restore = false;
             let mut retop = false;
@@ -1193,7 +1207,8 @@ impl AirSliceApp {
 // ---------------------------------------------------------------------------
 
 impl AirSliceApp {
-    fn ui_title_bar(&mut self, ctx: &egui::Context) {
+    fn ui_title_bar(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx();
         let mut start_download = false;
         let mut toggle_host = false;
         let mut toggle_vis = false;
@@ -1209,16 +1224,41 @@ impl AirSliceApp {
         let folder_count = self.settings.host_folders.len();
         let host_port = self.host.as_ref().map(|h| h.port());
 
-        egui::TopBottomPanel::top("chrome")
-            .exact_height(TITLE_BAR_H)
+        egui::Panel::top("chrome")
+            .exact_size(TITLE_BAR_H)
             .frame(
                 egui::Frame::default()
                     .fill(BG_MICA)
                     .stroke(egui::Stroke::new(1.0_f32, HAIRLINE))
-                    .inner_margin(egui::Margin::symmetric(10.0, 6.0)),
+                    .inner_margin(egui::Margin::symmetric(10, 6)),
             )
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
+                    // Whole-bar drag surface, registered FIRST so every
+                    // widget added after it wins its own rect (egui resolves
+                    // overlap to the last registered click-sensing widget).
+                    // This keeps the draggable area the entire empty bar —
+                    // independent of how many status pills are visible —
+                    // instead of a hardcoded strip that shrinks as pills
+                    // appear. `drag_started()` fires once per gesture: the
+                    // native move loop takes over, and re-sending StartDrag
+                    // every frame would fight winit's synthetic button-up on
+                    // WM_EXITSIZEMOVE, leaving the pointer state stale and
+                    // clicks landing above their visual position.
+                    let bar_rect = ui.available_rect_before_wrap();
+                    let drag_response = ui.interact(
+                        bar_rect,
+                        egui::Id::new("title-bar-drag"),
+                        egui::Sense::click_and_drag(),
+                    );
+                    if drag_response.drag_started() {
+                        ui.ctx()
+                            .send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                    }
+                    if drag_response.double_clicked() {
+                        toggle_maximize(ui);
+                    }
+
                     // Rail collapse toggle (mirrors the prototype).
                     if icon_button(ui, IconGlyph::Rail, 28.0) {
                         toggle_rail = true;
@@ -1254,7 +1294,7 @@ impl AirSliceApp {
                                 )
                                 .fill(ACCENT.linear_multiply(0.22))
                                 .stroke(egui::Stroke::new(1.0_f32, ACCENT))
-                                .rounding(egui::Rounding::same(20.0))
+                                .corner_radius(egui::CornerRadius::same((20.0) as u8))
                                 .min_size(egui::vec2(0.0, 22.0)),
                             );
                             if pill.clicked() {
@@ -1281,7 +1321,7 @@ impl AirSliceApp {
                                 )
                                 .fill(egui::Color32::TRANSPARENT)
                                 .stroke(egui::Stroke::new(1.0_f32, TEXT_ERROR.gamma_multiply(0.6)))
-                                .rounding(egui::Rounding::same(20.0)),
+                                .corner_radius(egui::CornerRadius::same((20.0) as u8)),
                             );
                             if pill.clicked() {
                                 start_download = true;
@@ -1289,20 +1329,6 @@ impl AirSliceApp {
                         }
                         _ => {}
                     }
-
-                    // Drag surface between the header widgets and the pills.
-                    let drag_width = (ui.available_width() - 372.0).max(24.0);
-                    let (drag_rect, drag_response) = ui.allocate_exact_size(
-                        egui::vec2(drag_width, 30.0),
-                        egui::Sense::click_and_drag(),
-                    );
-                    if drag_response.dragged() {
-                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-                    }
-                    if drag_response.double_clicked() {
-                        toggle_maximize(ui);
-                    }
-                    let _ = drag_rect;
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         // Connection pill (who we are streaming from).
@@ -1316,7 +1342,7 @@ impl AirSliceApp {
                                 )
                                 .fill(SURFACE_2)
                                 .stroke(egui::Stroke::new(1.0_f32, HAIRLINE))
-                                .rounding(egui::Rounding::same(20.0))
+                                .corner_radius(egui::CornerRadius::same((20.0) as u8))
                                 .min_size(egui::vec2(0.0, 22.0)),
                             );
                             let _ = pill;
@@ -1340,7 +1366,7 @@ impl AirSliceApp {
                                 )
                                 .fill(GREEN.gamma_multiply(0.15))
                                 .stroke(egui::Stroke::new(1.0_f32, GREEN.gamma_multiply(0.5)))
-                                .rounding(egui::Rounding::same(20.0))
+                                .corner_radius(egui::CornerRadius::same((20.0) as u8))
                                 .min_size(egui::vec2(0.0, 22.0)),
                             );
                             if cam_pill.clicked() {
@@ -1363,7 +1389,7 @@ impl AirSliceApp {
                             )
                             .fill(vis_dot.gamma_multiply(0.15))
                             .stroke(egui::Stroke::new(1.0_f32, vis_dot.gamma_multiply(0.5)))
-                            .rounding(egui::Rounding::same(20.0))
+                            .corner_radius(egui::CornerRadius::same((20.0) as u8))
                             .min_size(egui::vec2(0.0, 22.0)),
                         );
                         if vis_pill.clicked() {
@@ -1397,7 +1423,7 @@ impl AirSliceApp {
                             )
                             .fill(host_fill)
                             .stroke(egui::Stroke::new(1.0_f32, host_stroke))
-                            .rounding(egui::Rounding::same(20.0))
+                            .corner_radius(egui::CornerRadius::same((20.0) as u8))
                             .min_size(egui::vec2(0.0, 22.0)),
                         );
                         if host_pill.clicked() {
@@ -1407,7 +1433,12 @@ impl AirSliceApp {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                         }
 
-                        // Window controls: dock-to-island, maximize, close.
+                        // Window controls: minimize, dock-to-island,
+                        // maximize/restore, close.
+                        if icon_button(ui, IconGlyph::Minus, 28.0) {
+                            ui.ctx()
+                                .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                        }
                         if icon_button(ui, IconGlyph::Up, 28.0) {
                             dock_pressed = true;
                         }
@@ -1453,162 +1484,236 @@ impl AirSliceApp {
 // ---------------------------------------------------------------------------
 
 impl AirSliceApp {
-    fn ui_connect(&mut self, ctx: &egui::Context) {
+    fn ui_connect(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx();
         let mut connect_pressed = false;
         let mut picked_phone: Option<DiscoveredPhone> = None;
         let mut camera_phone: Option<DiscoveredPhone> = None;
         egui::CentralPanel::default()
-            .frame(egui::Frame::default().fill(BG_CANVAS).inner_margin(egui::Margin::same(24.0)))
-            .show(ctx, |ui| {
+            .frame(egui::Frame::default().fill(BG_CANVAS))
+            .show(ui, |ui| {
+                let phones = self.discovered_phones();
                 let mut connecting = false;
                 let mut error: Option<String> = None;
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    egui::Frame::default()
-                        .fill(SURFACE_1)
-                        .stroke(egui::Stroke::new(1.0_f32, HAIRLINE))
-                        .rounding(egui::Rounding::same(20.0))
-                        .inner_margin(egui::Margin::same(28.0))
-                        .show(ui, |ui| {
-                            ui.set_min_width(400.0);
-                            ui.vertical_centered(|ui| {
-                                ui.add_space(4.0);
-                                brand_mark(ui, 44.0, ACCENT);
-                                ui.add_space(8.0);
-                                ui.label(
-                                    egui::RichText::new("AirSlice")
-                                        .size(28.0)
-                                        .strong()
-                                        .color(TEXT_MAIN),
-                                );
-                                ui.label(
-                                    egui::RichText::new(
-                                        "Stream from your phone (or another PC) with every codec — HEVC, x265, DTS, 10-bit.",
-                                    )
-                                    .size(12.5)
-                                    .color(TEXT_DIM),
-                                );
-                                ui.add_space(16.0);
-                            });
 
-                            if let Ok(mut state) = self.shared.lock() {
-                                connecting = state.connecting;
-                                error = state.connect_error.clone();
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        egui::RichText::new("Phone / PC address")
-                                            .color(TEXT_DIM)
-                                            .size(13.0),
-                                    );
-                                    ui.add_sized(
-                                        [ui.available_width(), 28.0],
-                                        egui::TextEdit::singleline(&mut state.host_input)
-                                            .hint_text("192.168.43.1:8080"),
-                                    );
-                                });
-                                ui.add_space(6.0);
-                                ui.horizontal(|ui| {
-                                    ui.label(
-                                        egui::RichText::new("Pairing PIN")
-                                            .color(TEXT_DIM)
-                                            .size(13.0),
-                                    );
-                                    ui.add_sized(
-                                        [ui.available_width(), 28.0],
-                                        egui::TextEdit::singleline(&mut state.pin_input)
-                                            .hint_text("4-digit code, or the private share passphrase")
-                                            .password(true),
-                                    );
-                                });
-                                ui.add_space(16.0);
-                                connect_pressed = primary_white_button(ui, if connecting { "Connecting…" } else { "Connect" }, 40.0);
-                            }
-                            if let Some(err) = error {
-                                ui.add_space(10.0);
-                                ui.label(egui::RichText::new(err).color(TEXT_ERROR).size(13.0));
-                            }
-                            ui.add_space(10.0);
-                            ui.label(
-                                egui::RichText::new(
-                                    "Start the server in the AirSlice phone app (or enable Share from This PC on another machine), then connect.",
-                                )
-                                .size(11.5)
-                                .color(TEXT_FAINT),
-                            );
-                        });
+                // Guest pairing-modal proportions: one ~420px card, centered
+                // in the window — not a full-width panel hugging the top.
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        let peer_space = if phones.is_empty() {
+                            0.0
+                        } else {
+                            44.0 + phones.len() as f32 * 40.0
+                        };
+                        let est_card_h = 396.0 + peer_space;
+                        let top_gap = ((ui.available_height() - est_card_h) * 0.5).max(32.0);
+                        ui.add_space(top_gap);
 
-                    // Nearby peers found by the LocalSend-style listener —
-                    // phones and other AirSlice PCs announce the same way.
-                    let phones = self.discovered_phones();
-                    if !phones.is_empty() {
-                        ui.add_space(14.0);
-                        section_label(ui, "Nearby peers");
-                        for phone in phones {
-                            let is_pc = phone.platform.eq_ignore_ascii_case("windows")
-                                || phone.platform.eq_ignore_ascii_case("pc_host");
-                            let row = ui
-                                .horizontal(|ui| {
-                                    let (dot, _) = ui.allocate_exact_size(egui::vec2(9.0, 9.0), egui::Sense::hover());
-                                    ui.painter()
-                                        .circle_filled(dot.center(), 3.5, if is_pc { SKY } else { GREEN });
+                        let col_w = 420.0_f32
+                            .min((ui.available_width() - 32.0).max(300.0));
+                        ui.vertical_centered(|ui| {
+                            egui::Frame::default()
+                                .fill(SURFACE_1)
+                                .stroke(egui::Stroke::new(1.0_f32, HAIRLINE))
+                                .corner_radius(egui::CornerRadius::same((28.0) as u8))
+                                .inner_margin(egui::Margin::same(24))
+                                .outer_margin(egui::Margin::symmetric(((ui.available_width() - col_w).max(0.0) / 2.0) as i8, 0))
+                                .show(ui, |ui| {
+                                    ui.set_min_width(col_w - 48.0);
+
+                                    // Emblem + title block (Guest modal header).
+                                    ui.add_space(4.0);
+                                    brand_mark(ui, 48.0, ACCENT);
+                                    ui.add_space(14.0);
                                     ui.label(
-                                        egui::RichText::new(&phone.name)
-                                            .size(13.0)
-                                            .color(TEXT_MAIN)
-                                            .strong(),
+                                        egui::RichText::new("AirSlice")
+                                            .size(18.0)
+                                            .strong()
+                                            .color(TEXT_MAIN),
                                     );
-                                    if is_pc {
-                                        ui.label(
-                                            egui::RichText::new("PC")
-                                                .size(10.0)
-                                                .strong()
-                                                .color(SKY),
-                                        );
-                                    }
                                     ui.label(
-                                        egui::RichText::new(phone.endpoint())
-                                            .size(11.5)
-                                            .color(TEXT_DIM),
+                                        egui::RichText::new(
+                                            "Stream from your phone (or another PC) with every codec — HEVC, x265, DTS, 10-bit.",
+                                        )
+                                        .size(13.0)
+                                        .color(TEXT_DIM),
                                     );
-                                    if phone.camera_active && !is_pc {
-                                        // The phone has Live Camera armed:
-                                        // pair straight into the viewer.
-                                        let cam = ui.add(
-                                            egui::Button::new(
-                                                egui::RichText::new("Live Camera")
+                                    ui.add_space(16.0);
+
+                                    if let Ok(mut state) = self.shared.lock() {
+                                        connecting = state.connecting;
+                                        error = state.connect_error.clone();
+                                        ui.vertical_centered(|ui| {
+                                            ui.set_min_width(col_w - 48.0);
+                                            ui.label(
+                                                egui::RichText::new("PHONE / PC ADDRESS")
                                                     .size(10.5)
-                                                    .strong()
-                                                    .color(GREEN),
-                                            )
-                                            .fill(GREEN.gamma_multiply(0.12))
-                                            .stroke(egui::Stroke::new(1.0_f32, GREEN.gamma_multiply(0.5)))
-                                            .rounding(egui::Rounding::same(16.0))
-                                            .min_size(egui::vec2(0.0, 20.0)),
+                                                    .color(TEXT_FAINT),
+                                            );
+                                            ui.add_space(4.0);
+                                            // Full-width surface input, Guest
+                                            // search-field treatment.
+                                            egui::Frame::default()
+                                                .fill(SURFACE_2)
+                                                .stroke(egui::Stroke::new(1.0_f32, HAIRLINE))
+                                                .corner_radius(egui::CornerRadius::same((12.0) as u8))
+                                                .inner_margin(egui::Margin::symmetric(12, 8))
+                                                .show(ui, |ui| {
+                                                    ui.add_sized(
+                                                        [ui.available_width(), 22.0],
+                                                        egui::TextEdit::singleline(&mut state.host_input)
+                                                            .hint_text("192.168.43.1:8080")
+                                                            .frame(egui::Frame::NONE),
+                                                    );
+                                                });
+                                            ui.add_space(12.0);
+                                            ui.label(
+                                                egui::RichText::new("PAIRING PIN")
+                                                    .size(10.5)
+                                                    .color(TEXT_FAINT),
+                                            );
+                                            ui.add_space(4.0);
+                                            // Centered compact PIN field, like
+                                            // the Guest modal's 150px mono field.
+                                            egui::Frame::default()
+                                                .fill(SURFACE_DEEP)
+                                                .stroke(egui::Stroke::new(1.0_f32, HAIRLINE))
+                                                .corner_radius(egui::CornerRadius::same((16.0) as u8))
+                                                .inner_margin(egui::Margin::symmetric(14, 10))
+                                                .show(ui, |ui| {
+                                                    ui.add_sized(
+                                                        [150.0, 24.0],
+                                                        egui::TextEdit::singleline(&mut state.pin_input)
+                                                            .hint_text("••••")
+                                                            .password(true)
+                                                            .font(egui::TextStyle::Monospace)
+                                                            .frame(egui::Frame::NONE),
+                                                    );
+                                                });
+                                        });
+                                        ui.add_space(16.0);
+                                        connect_pressed = primary_accent_button(
+                                            ui,
+                                            if connecting { "Connecting…" } else { "Connect" },
+                                            44.0,
                                         );
-                                        if cam.clicked() {
-                                            camera_phone = Some(phone.clone());
-                                        }
-                                        if cam.hovered() {
-                                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                                        }
                                     }
-                                })
-                                .response
-                                .interact(egui::Sense::click());
-                            if row.clicked() {
-                                picked_phone = Some(phone);
-                            }
-                            if row.hovered() {
-                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                            }
-                        }
-                        ui.add_space(4.0);
-                        ui.label(
-                            egui::RichText::new("Tap a peer to pair instantly.")
-                                .size(11.0)
-                                .color(TEXT_FAINT),
-                        );
-                    }
-                });
+                                    if let Some(err) = error {
+                                        ui.add_space(10.0);
+                                        ui.label(
+                                            egui::RichText::new(err)
+                                                .color(TEXT_ERROR)
+                                                .size(12.0),
+                                        );
+                                    } else {
+                                        ui.add_space(28.0);
+                                    }
+
+                                    // Nearby peers found by the LocalSend-style
+                                    // listener — phones and other AirSlice PCs
+                                    // announce the same way.
+                                    if !phones.is_empty() {
+                                        ui.add_space(2.0);
+                                        ui.label(
+                                            egui::RichText::new("NEARBY PEERS")
+                                                .size(10.0)
+                                                .color(TEXT_FAINT),
+                                        );
+                                        ui.add_space(6.0);
+                                        for phone in phones {
+                                            let is_pc = phone.platform.eq_ignore_ascii_case("windows")
+                                                || phone.platform.eq_ignore_ascii_case("pc_host");
+                                            // Register the row's click target BEFORE its
+                                            // children: egui hands overlaps to the last
+                                            // registered widget, so the "Live Camera" pill
+                                            // inside keeps its own clicks instead of being
+                                            // swallowed by the row.
+                                            let row = ui.interact(
+                                                egui::Rect::from_min_size(
+                                                    ui.cursor().min,
+                                                    egui::vec2(ui.available_width(), 34.0),
+                                                ),
+                                                egui::Id::new("peer-row").with(&phone.name),
+                                                egui::Sense::click(),
+                                            );
+                                            ui.horizontal(|ui| {
+                                                let (dot, _) = ui.allocate_exact_size(egui::vec2(9.0, 9.0), egui::Sense::hover());
+                                                ui.painter()
+                                                    .circle_filled(dot.center(), 3.5, if is_pc { SKY } else { GREEN });
+                                                ui.label(
+                                                    egui::RichText::new(&phone.name)
+                                                        .size(13.0)
+                                                        .color(TEXT_MAIN)
+                                                        .strong(),
+                                                );
+                                                if is_pc {
+                                                    ui.label(
+                                                        egui::RichText::new("PC")
+                                                            .size(10.0)
+                                                            .strong()
+                                                            .color(SKY),
+                                                    );
+                                                }
+                                                ui.label(
+                                                    egui::RichText::new(phone.endpoint())
+                                                        .size(11.5)
+                                                        .color(TEXT_DIM),
+                                                );
+                                                if phone.camera_active && !is_pc {
+                                                    // The phone has Live Camera armed:
+                                                    // pair straight into the viewer.
+                                                    let cam = ui.add(
+                                                        egui::Button::new(
+                                                            egui::RichText::new("Live Camera")
+                                                                .size(10.5)
+                                                                .strong()
+                                                                .color(GREEN),
+                                                        )
+                                                        .fill(GREEN.gamma_multiply(0.12))
+                                                        .stroke(egui::Stroke::new(1.0_f32, GREEN.gamma_multiply(0.5)))
+                                                        .corner_radius(egui::CornerRadius::same((16.0) as u8))
+                                                        .min_size(egui::vec2(0.0, 20.0)),
+                                                    );
+                                                    if cam.clicked() {
+                                                        camera_phone = Some(phone.clone());
+                                                    }
+                                                    if cam.hovered() {
+                                                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                                    }
+                                                }
+                                            });
+                                            if row.clicked() {
+                                                picked_phone = Some(phone);
+                                            }
+                                            if row.hovered() {
+                                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                                ui.painter().rect_filled(
+                                                    row.rect,
+                                                    10.0,
+                                                    egui::Color32::from_rgba_unmultiplied(255, 255, 255, 9),
+                                                );
+                                            }
+                                        }
+                                        ui.add_space(6.0);
+                                        ui.label(
+                                            egui::RichText::new("Tap a peer to pair instantly.")
+                                                .size(11.0)
+                                                .color(TEXT_FAINT),
+                                        );
+                                    } else {
+                                        ui.add_space(4.0);
+                                        ui.label(
+                                            egui::RichText::new(
+                                                "Start the server in the AirSlice phone app (or enable Share from This PC on another machine), then connect.",
+                                            )
+                                            .size(11.5)
+                                            .color(TEXT_FAINT),
+                                        );
+                                    }
+                                });
+                        });
+                    });
             });
         if connect_pressed {
             self.connect_clicked();
@@ -1627,23 +1732,24 @@ impl AirSliceApp {
 // ---------------------------------------------------------------------------
 
 impl AirSliceApp {
-    fn ui_rail(&mut self, ctx: &egui::Context) {
+    fn ui_rail(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx();
         let width = if self.rail_collapsed {
             RAIL_W_COLLAPSED
         } else {
             RAIL_W
         };
         let mut switch_to: Option<NavTab> = None;
-        egui::SidePanel::left("rail")
+        egui::Panel::left("rail")
             .resizable(false)
-            .exact_width(width)
+            .exact_size(width)
             .frame(
                 egui::Frame::default()
                     .fill(BG_MICA)
                     .stroke(egui::Stroke::new(1.0_f32, HAIRLINE))
-                    .inner_margin(egui::Margin::same(8.0)),
+                    .inner_margin(egui::Margin::same(8)),
             )
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 for (tab, glyph, tint, label) in [
                     (NavTab::Stream, IconGlyph::Stream, ACCENT, "Stream & Media"),
                     (NavTab::Relay, IconGlyph::Folder, SKY, "File Relay"),
@@ -1666,8 +1772,8 @@ impl AirSliceApp {
                                 egui::Frame::default()
                                     .fill(SURFACE_1)
                                     .stroke(egui::Stroke::new(1.0_f32, HAIRLINE))
-                                    .rounding(egui::Rounding::same(12.0))
-                                    .inner_margin(egui::Margin::same(10.0))
+                                    .corner_radius(egui::CornerRadius::same((12.0) as u8))
+                                    .inner_margin(egui::Margin::same(10))
                                     .show(ui, |ui| {
                                         ui.set_min_width(ui.available_width());
                                         ui.horizontal(|ui| {
@@ -1809,7 +1915,8 @@ impl AirSliceApp {
         items
     }
 
-    fn ui_media_view(&mut self, ctx: &egui::Context) {
+    fn ui_media_view(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx();
         let is_stream = self.nav == NavTab::Stream;
         let last_played = if is_stream { self.resume.last_played() } else { None };
         let mut actions: Vec<MediaAction> = Vec::new();
@@ -1817,8 +1924,8 @@ impl AirSliceApp {
         let mut exit_search = false;
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::default().fill(BG_CANVAS).inner_margin(egui::Margin::same(18.0)))
-            .show(ctx, |ui| {
+            .frame(egui::Frame::default().fill(BG_CANVAS).inner_margin(egui::Margin::same(18)))
+            .show(ui, |ui| {
                 // Drag-and-drop overlay lives on the Host view; media views
                 // simply ignore drops.
 
@@ -1885,7 +1992,7 @@ impl AirSliceApp {
                                             )
                                             .fill(WHITE)
                                             .stroke(egui::Stroke::NONE)
-                                            .rounding(egui::Rounding::same(999.0))
+                                            .corner_radius(egui::CornerRadius::same((999.0) as u8))
                                             .min_size(egui::vec2(0.0, 30.0)),
                                         );
                                         if resume_pill.clicked() {
@@ -1943,7 +2050,7 @@ impl AirSliceApp {
                                     )
                                     .fill(fill)
                                     .stroke(egui::Stroke::new(1.0_f32, HAIRLINE))
-                                    .rounding(egui::Rounding::same(999.0))
+                                    .corner_radius(egui::CornerRadius::same((999.0) as u8))
                                     .min_size(egui::vec2(0.0, 24.0)),
                                 );
                                 if pill.clicked() {
@@ -1961,7 +2068,7 @@ impl AirSliceApp {
                                     egui::Button::new(egui::RichText::new(dir_label).size(11.0).color(TEXT_DIM))
                                         .fill(SURFACE_2)
                                         .stroke(egui::Stroke::new(1.0_f32, HAIRLINE))
-                                        .rounding(egui::Rounding::same(999.0)),
+                                        .corner_radius(egui::CornerRadius::same((999.0) as u8)),
                                 )
                                 .clicked()
                             {
@@ -1981,7 +2088,7 @@ impl AirSliceApp {
                                 egui::Button::new(egui::RichText::new(back_label).size(11.5).color(TEXT_MAIN))
                                     .fill(SURFACE_2)
                                     .stroke(egui::Stroke::new(1.0_f32, HAIRLINE))
-                                    .rounding(egui::Rounding::same(10.0))
+                                    .corner_radius(egui::CornerRadius::same((10.0) as u8))
                                     .min_size(egui::vec2(0.0, 26.0)),
                             )
                             .clicked()
@@ -2022,7 +2129,7 @@ impl AirSliceApp {
                                     egui::Button::new(egui::RichText::new("Search").size(11.5).color(TEXT_MAIN))
                                         .fill(SURFACE_2)
                                         .stroke(egui::Stroke::new(1.0_f32, HAIRLINE))
-                                        .rounding(egui::Rounding::same(10.0))
+                                        .corner_radius(egui::CornerRadius::same((10.0) as u8))
                                         .min_size(egui::vec2(0.0, 26.0)),
                                 )
                                 .clicked()
@@ -2061,8 +2168,8 @@ impl AirSliceApp {
                     egui::Frame::default()
                         .fill(ACCENT.gamma_multiply(0.14))
                         .stroke(egui::Stroke::new(1.0_f32, ACCENT.gamma_multiply(0.5)))
-                        .rounding(egui::Rounding::same(14.0))
-                        .inner_margin(egui::Margin::symmetric(14.0, 8.0))
+                        .corner_radius(egui::CornerRadius::same((14.0) as u8))
+                        .inner_margin(egui::Margin::symmetric(14, 8))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.label(
@@ -2081,7 +2188,7 @@ impl AirSliceApp {
                                                     .color(egui::Color32::from_rgb(9, 9, 11)),
                                             )
                                             .fill(WHITE)
-                                            .rounding(egui::Rounding::same(999.0)),
+                                            .corner_radius(egui::CornerRadius::same((999.0) as u8)),
                                         )
                                         .clicked()
                                     {
@@ -2093,7 +2200,7 @@ impl AirSliceApp {
                                         .add(
                                             egui::Button::new(egui::RichText::new("Clear").size(11.5).color(TEXT_MAIN))
                                                 .fill(SURFACE_2)
-                                                .rounding(egui::Rounding::same(999.0)),
+                                                .corner_radius(egui::CornerRadius::same((999.0) as u8)),
                                         )
                                         .clicked()
                                     {
@@ -2130,19 +2237,22 @@ impl AirSliceApp {
                 } else if is_stream {
                     ui.add_space(4.0);
                     let width = ui.available_width();
-                    let card_w = 250.0_f32;
-                    let gap = 12.0;
-                    let cols = (((width + gap) / (card_w + gap)).floor() as usize).max(1);
+                    // Guest grid: auto-fill columns of ~260px, 14-20px gap.
+                    let min_card = 260.0_f32;
+                    let gap = 14.0;
+                    let cols = (((width + gap) / (min_card + gap)).floor() as usize).max(1);
+                    // Columns stretch to fill the row (Guest `minmax(260px, 1fr)`).
+                    let cell_w = ((width - gap * (cols - 1) as f32) / cols as f32).max(min_card - 40.0);
                     egui::ScrollArea::vertical()
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             for chunk in items.chunks(cols) {
                                 ui.horizontal(|ui| {
                                     for item in chunk {
-                                        self.media_card(ui, item, &mut actions);
+                                        self.media_card(ui, item, cell_w, &mut actions);
                                     }
                                 });
-                                ui.add_space(6.0);
+                                ui.add_space(gap);
                             }
                         });
                 } else {
@@ -2156,15 +2266,25 @@ impl AirSliceApp {
                                 let item = &items[index];
                                 let name_width = (width - 380.0).max(180.0);
                                 let selected = self.selection.contains(&item.path);
-                                let row = ui
-                                    .horizontal(|ui| {
+                                // Row hitbox registered first so the inner
+                                // checkbox and Save/ZIP buttons keep their
+                                // own clicks (last-registered widget wins).
+                                let row = ui.interact(
+                                    egui::Rect::from_min_size(
+                                        ui.cursor().min,
+                                        egui::vec2(ui.available_width(), ROW_H + 6.0),
+                                    ),
+                                    egui::Id::new("relay-row").with(index),
+                                    egui::Sense::click(),
+                                );
+                                ui.horizontal(|ui| {
                                         // Checkbox for multi-select.
                                         let (box_rect, box_response) = ui.allocate_exact_size(
                                             egui::vec2(16.0, 16.0),
                                             egui::Sense::click(),
                                         );
                                         let checked_fill = if selected { ACCENT } else { SURFACE_2 };
-                                        ui.painter().rect_stroke(box_rect, 4.0, egui::Stroke::new(1.0_f32, HAIRLINE_STRONG));
+                                        ui.painter().rect_stroke(box_rect, 4.0, egui::Stroke::new(1.0_f32, HAIRLINE_STRONG), egui::StrokeKind::Middle);
                                         ui.painter().rect_filled(box_rect, 4.0, checked_fill.gamma_multiply(if selected { 1.0 } else { 0.0 }));
                                         if selected {
                                             draw_glyph(ui.painter(), box_rect.center(), IconGlyph::Check, WHITE);
@@ -2224,7 +2344,7 @@ impl AirSliceApp {
                                                         )
                                                         .fill(SURFACE_2)
                                                         .stroke(egui::Stroke::new(1.0_f32, HAIRLINE))
-                                                        .rounding(egui::Rounding::same(999.0))
+                                                        .corner_radius(egui::CornerRadius::same((999.0) as u8))
                                                         .min_size(egui::vec2(0.0, 22.0)),
                                                     )
                                                     .clicked()
@@ -2238,7 +2358,7 @@ impl AirSliceApp {
                                                     )
                                                     .fill(SURFACE_2)
                                                     .stroke(egui::Stroke::new(1.0_f32, HAIRLINE))
-                                                    .rounding(egui::Rounding::same(999.0))
+                                                    .corner_radius(egui::CornerRadius::same((999.0) as u8))
                                                     .min_size(egui::vec2(0.0, 22.0)),
                                                 )
                                                 .clicked()
@@ -2246,9 +2366,7 @@ impl AirSliceApp {
                                                 actions.push(MediaAction::DownloadOne(item.path.clone()));
                                             }
                                         });
-                                    })
-                                    .response
-                                    .interact(egui::Sense::click());
+                                    });
                                 if row.clicked() {
                                     actions.push(MediaAction::Open(item.clone()));
                                 }
@@ -2350,13 +2468,19 @@ impl AirSliceApp {
 
     /// 16:9 media card with thumbnail (when fetched) or painted gradient tile,
     /// kind chip, and the 2px progress hairline for partially watched items.
-    fn media_card(&mut self, ui: &mut egui::Ui, item: &FileItem, actions: &mut Vec<MediaAction>) {
-        let card_w = (ui.available_width() - 12.0).max(140.0).min(340.0);
-        let tile_h = (card_w * 9.0 / 16.0).clamp(96.0, 210.0);
+    fn media_card(
+        &mut self,
+        ui: &mut egui::Ui,
+        item: &FileItem,
+        card_w: f32,
+        actions: &mut Vec<MediaAction>,
+    ) {
+        // Guest card proportions: 16:10 media stage over a 44px text footer.
+        let tile_h = (card_w * 10.0 / 16.0).clamp(96.0, 240.0);
         let kind = file_kind(item);
         let is_video = kind == "video";
 
-        let (rect, response) = ui.allocate_exact_size(egui::vec2(card_w, tile_h + 40.0), egui::Sense::click());
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(card_w, tile_h + 44.0), egui::Sense::click());
         let tile = egui::Rect::from_min_size(rect.min, egui::vec2(card_w, tile_h));
         let p = ui.painter();
 
@@ -2393,8 +2517,20 @@ impl AirSliceApp {
             draw_glyph(p, tile.center(), glyph, tint.gamma_multiply(1.35));
         }
 
-        // Tile frame.
-        p.rect_stroke(tile, 10.0, egui::Stroke::new(1.0_f32, if response.hovered() { HAIRLINE_STRONG } else { HAIRLINE }));
+        // Tile frame — Guest --radius-card 16, border brightens on hover.
+        p.rect_stroke(
+            tile,
+            16.0,
+            egui::Stroke::new(
+                1.0_f32,
+                if response.hovered() {
+                    egui::Color32::from_rgba_unmultiplied(255, 255, 255, 51)
+                } else {
+                    HAIRLINE
+                },
+            ),
+            egui::StrokeKind::Middle,
+        );
 
         // Kind chip (top-left inside the tile).
         if kind != "folder" {
@@ -2423,12 +2559,20 @@ impl AirSliceApp {
             }
         }
 
-        // Name + caption under the tile.
+        // Guest card-footer: title 13/600, sub 11/500.
+        if response.hovered() {
+            // Guest .item-card:hover background (#232326) under the footer.
+            let footer = egui::Rect::from_min_size(
+                egui::pos2(rect.left(), tile.bottom()),
+                egui::vec2(rect.width(), rect.height() - tile_h),
+            );
+            p.rect_filled(footer, 12.0, SURFACE_HOVER);
+        }
         p.text(
             egui::pos2(rect.left() + 2.0, tile.bottom() + 14.0),
             egui::Align2::LEFT_CENTER,
             &item.name,
-            egui::FontId::proportional(12.5),
+            egui::FontId::proportional(13.0),
             TEXT_MAIN,
         );
         let caption = if item.is_directory {
@@ -2438,10 +2582,10 @@ impl AirSliceApp {
             format!("{}{}", kind, size)
         };
         p.text(
-            egui::pos2(rect.left() + 2.0, tile.bottom() + 29.0),
+            egui::pos2(rect.left() + 2.0, tile.bottom() + 30.0),
             egui::Align2::LEFT_CENTER,
             caption,
-            egui::FontId::proportional(10.5),
+            egui::FontId::proportional(11.0),
             TEXT_DIM,
         );
 
@@ -2489,13 +2633,14 @@ enum HostAction {
 }
 
 impl AirSliceApp {
-    fn ui_host(&mut self, ctx: &egui::Context) {
+    fn ui_host(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx();
         // Folders dragged straight onto the window are pinned (prototype UX).
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
         for file in &dropped {
-            if let Some(path) = &file.path {
-                let path = path.to_string_lossy().to_string();
-                self.add_host_folder(path);
+            let path = file.path();
+            if path.exists() {
+                self.add_host_folder(path.to_string_lossy().to_string());
             }
         }
         let drag_hovered = ctx.input(|i| !i.raw.hovered_files.is_empty());
@@ -2507,8 +2652,8 @@ impl AirSliceApp {
         let _port = self.host.as_ref().map(|h| h.port()).unwrap_or(self.settings.host_port);
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::default().fill(BG_CANVAS).inner_margin(egui::Margin::same(18.0)))
-            .show(ctx, |ui| {
+            .frame(egui::Frame::default().fill(BG_CANVAS).inner_margin(egui::Margin::same(18)))
+            .show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
@@ -2579,7 +2724,7 @@ impl AirSliceApp {
                                             )
                                             .fill(fill)
                                             .stroke(egui::Stroke::NONE)
-                                            .rounding(egui::Rounding::same(999.0))
+                                            .corner_radius(egui::CornerRadius::same((999.0) as u8))
                                             .min_size(egui::vec2(0.0, 32.0)),
                                         )
                                         .clicked()
@@ -2601,8 +2746,8 @@ impl AirSliceApp {
                         egui::Frame::default()
                             .fill(SURFACE_1)
                             .stroke(egui::Stroke::new(1.0_f32, HAIRLINE))
-                            .rounding(egui::Rounding::same(12.0))
-                            .inner_margin(egui::Margin::symmetric(14.0, 10.0))
+                            .corner_radius(egui::CornerRadius::same((12.0) as u8))
+                            .inner_margin(egui::Margin::symmetric(14, 10))
                             .show(ui, |ui| {
                                 ui.label(egui::RichText::new(hint).size(11.5).color(TEXT_DIM));
                             });
@@ -2620,8 +2765,8 @@ impl AirSliceApp {
                             egui::Frame::default()
                                 .fill(egui::Color32::TRANSPARENT)
                                 .stroke(egui::Stroke::new(1.0_f32, HAIRLINE))
-                                .rounding(egui::Rounding::same(14.0))
-                                .inner_margin(egui::Margin::same(20.0))
+                                .corner_radius(egui::CornerRadius::same((14.0) as u8))
+                                .inner_margin(egui::Margin::same(20))
                                 .show(ui, |ui| {
                                     ui.vertical_centered(|ui| {
                                         ui.label(egui::RichText::new("No folders shared yet").size(13.5).strong().color(TEXT_MAIN));
@@ -2642,8 +2787,8 @@ impl AirSliceApp {
                                 egui::Frame::default()
                                     .fill(SURFACE_1)
                                     .stroke(egui::Stroke::new(1.0_f32, HAIRLINE))
-                                    .rounding(egui::Rounding::same(12.0))
-                                    .inner_margin(egui::Margin::symmetric(14.0, 8.0))
+                                    .corner_radius(egui::CornerRadius::same((12.0) as u8))
+                                    .inner_margin(egui::Margin::symmetric(14, 8))
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
                                             let (chip, _) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::hover());
@@ -2661,7 +2806,7 @@ impl AirSliceApp {
                                                         )
                                                         .fill(SURFACE_2)
                                                         .stroke(egui::Stroke::new(1.0_f32, HAIRLINE))
-                                                        .rounding(egui::Rounding::same(999.0))
+                                                        .corner_radius(egui::CornerRadius::same((999.0) as u8))
                                                         .min_size(egui::vec2(0.0, 26.0)),
                                                     )
                                                     .clicked()
@@ -2689,7 +2834,7 @@ impl AirSliceApp {
                                     )
                                     .fill(WHITE)
                                     .stroke(egui::Stroke::NONE)
-                                    .rounding(egui::Rounding::same(999.0))
+                                    .corner_radius(egui::CornerRadius::same((999.0) as u8))
                                     .min_size(egui::vec2(0.0, 28.0)),
                                 )
                                 .clicked()
@@ -2717,12 +2862,12 @@ impl AirSliceApp {
                                 });
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     let selected = if self.settings.host_public { 0 } else { 1 };
-                                    if segmented(ui, &["Public", "Private"], selected) == Some(1) {
-                                        if self.settings.host_public {
-                                            actions.push(HostAction::ToggleVisibility);
-                                        }
-                                    } else if segmented(ui, &["Public", "Private"], selected) == Some(0) {
-                                        if !self.settings.host_public {
+                                    // Evaluate once: the old if/else-if chain
+                                    // painted a second, overlapping segmented
+                                    // control whenever "Public" was picked.
+                                    if let Some(picked) = segmented(ui, &["Public", "Private"], selected) {
+                                        let wants_public = picked == 0;
+                                        if wants_public != self.settings.host_public {
                                             actions.push(HostAction::ToggleVisibility);
                                         }
                                     }
@@ -2746,7 +2891,7 @@ impl AirSliceApp {
                                                 egui::Button::new(egui::RichText::new("Regenerate").size(11.0).color(TEXT_MAIN))
                                                     .fill(SURFACE_2)
                                                     .stroke(egui::Stroke::new(1.0_f32, HAIRLINE))
-                                                    .rounding(egui::Rounding::same(999.0)),
+                                                    .corner_radius(egui::CornerRadius::same((999.0) as u8)),
                                             )
                                             .clicked()
                                         {
@@ -2869,13 +3014,14 @@ impl AirSliceApp {
 // ---------------------------------------------------------------------------
 
 impl AirSliceApp {
-    fn ui_settings(&mut self, ctx: &egui::Context) {
+    fn ui_settings(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx();
         let mut save = false;
         let mut open_releases = false;
         let hw = self.settings.hardware_decode;
         egui::CentralPanel::default()
-            .frame(egui::Frame::default().fill(BG_CANVAS).inner_margin(egui::Margin::same(18.0)))
-            .show(ctx, |ui| {
+            .frame(egui::Frame::default().fill(BG_CANVAS).inner_margin(egui::Margin::same(18)))
+            .show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
@@ -2971,7 +3117,7 @@ impl AirSliceApp {
                                             egui::Button::new(egui::RichText::new("Minimize to pill").size(11.5).strong().color(TEXT_MAIN))
                                                 .fill(SURFACE_2)
                                                 .stroke(egui::Stroke::new(1.0_f32, HAIRLINE))
-                                                .rounding(egui::Rounding::same(999.0))
+                                                .corner_radius(egui::CornerRadius::same((999.0) as u8))
                                                 .min_size(egui::vec2(0.0, 28.0)),
                                         )
                                         .clicked()
@@ -3008,7 +3154,7 @@ impl AirSliceApp {
                                             egui::Button::new(egui::RichText::new("GitHub releases").size(11.5).strong().color(TEXT_MAIN))
                                                 .fill(SURFACE_2)
                                                 .stroke(egui::Stroke::new(1.0_f32, HAIRLINE))
-                                                .rounding(egui::Rounding::same(999.0))
+                                                .corner_radius(egui::CornerRadius::same((999.0) as u8))
                                                 .min_size(egui::vec2(0.0, 28.0)),
                                         )
                                         .clicked()
@@ -3034,7 +3180,8 @@ impl AirSliceApp {
 // ---------------------------------------------------------------------------
 
 impl AirSliceApp {
-    fn ui_toast(&mut self, ctx: &egui::Context) {
+    fn ui_toast(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx();
         let status = self
             .shared
             .lock()
@@ -3051,12 +3198,12 @@ impl AirSliceApp {
             let (message, key, _) = resume.unwrap();
             egui::Area::new(egui::Id::new("resume_toast"))
                 .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -30.0])
-                .show(ctx, |ui| {
+                .show(ui, |ui| {
                     egui::Frame::default()
                         .fill(SURFACE_3.gamma_multiply(0.95))
                         .stroke(egui::Stroke::new(1.0_f32, HAIRLINE_STRONG))
-                        .rounding(egui::Rounding::same(999.0))
-                        .inner_margin(egui::Margin::symmetric(16.0, 8.0))
+                        .corner_radius(egui::CornerRadius::same((999.0) as u8))
+                        .inner_margin(egui::Margin::symmetric(16, 8))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.label(
@@ -3074,7 +3221,7 @@ impl AirSliceApp {
                                                 .color(SKY),
                                         )
                                         .fill(egui::Color32::from_rgba_unmultiplied(255, 255, 255, 26))
-                                        .rounding(egui::Rounding::same(999.0))
+                                        .corner_radius(egui::CornerRadius::same((999.0) as u8))
                                         .min_size(egui::vec2(0.0, 24.0)),
                                     )
                                     .clicked()
@@ -3087,12 +3234,12 @@ impl AirSliceApp {
         } else if let Some((message, _)) = status {
             egui::Area::new(egui::Id::new("status_toast"))
                 .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -28.0])
-                .show(ctx, |ui| {
+                .show(ui, |ui| {
                     egui::Frame::default()
                         .fill(SURFACE_3)
                         .stroke(egui::Stroke::new(1.0_f32, HAIRLINE))
-                        .rounding(egui::Rounding::same(20.0))
-                        .inner_margin(egui::Margin::symmetric(16.0, 10.0))
+                        .corner_radius(egui::CornerRadius::same((20.0) as u8))
+                        .inner_margin(egui::Margin::symmetric(16, 10))
                         .show(ui, |ui| {
                             ui.label(egui::RichText::new(message).size(13.0).color(TEXT_MAIN));
                         });

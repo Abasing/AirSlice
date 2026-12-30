@@ -25,7 +25,7 @@ fn pill(ui: &mut Ui, label: &str) -> bool {
         egui::Button::new(egui::RichText::new(label).size(11.5).strong().color(TEXT_MAIN))
             .fill(Color32::from_rgba_unmultiplied(28, 28, 30, 190))
             .stroke(egui::Stroke::new(1.0_f32, HAIRLINE_STRONG))
-            .rounding(egui::Rounding::same(18.0))
+            .corner_radius(egui::CornerRadius::same((18.0) as u8))
             .min_size(egui::vec2(0.0, 26.0)),
     )
     .clicked()
@@ -134,7 +134,9 @@ impl CameraView {
 
     /// Draws the viewer as the whole central panel. Returns true when the
     /// user wants to leave the viewer.
-    pub fn show(&mut self, ctx: &egui::Context) -> bool {
+    pub fn show(&mut self, ui: &mut egui::Ui) -> bool {
+        let ctx = ui.ctx();
+        let _ = ctx;
         let mut leave = false;
 
         // Keyboard shortcuts (viewer-only, so they cannot interfere with the
@@ -184,8 +186,8 @@ impl CameraView {
         ctx.request_repaint_after(Duration::from_millis(120));
 
         let panel = egui::CentralPanel::default()
-            .frame(egui::Frame::default().fill(BG_CANVAS).inner_margin(egui::Margin::same(0.0)));
-        panel.show(ctx, |ui| {
+            .frame(egui::Frame::default().fill(BG_CANVAS).inner_margin(egui::Margin::same(0)));
+        panel.show(ui, |ui| {
             let available = ui.available_rect_before_wrap();
             let phase = self.client.phase();
 
@@ -201,20 +203,32 @@ impl CameraView {
                     "Tap Start Live Camera in the AirSlice app on your phone.",
                     AMBER,
                 ),
-                CameraPhase::Reconnecting => self.paint_message(
-                    ui,
-                    available,
-                    "Reconnecting…",
-                    "The camera link dropped. Retrying automatically.",
-                    AMBER,
-                ),
+                CameraPhase::Reconnecting => {
+                    let detail = self.client.last_error();
+                    self.paint_message_detail(
+                        ui,
+                        available,
+                        "Reconnecting…",
+                        "The camera link dropped. Retrying automatically.",
+                        if detail.is_empty() { None } else { Some(detail) },
+                        AMBER,
+                    );
+                }
                 CameraPhase::Connecting | CameraPhase::SessionUp => {
                     let (title, hint) = if phase == CameraPhase::Connecting {
                         ("Connecting…", "Asking the phone for the camera stream.")
                     } else {
                         ("Starting the stream…", "Negotiating camera settings.")
                     };
-                    self.paint_message(ui, available, title, hint, TEXT_DIM);
+                    let detail = self.client.last_error();
+                    self.paint_message_detail(
+                        ui,
+                        available,
+                        title,
+                        hint,
+                        if detail.is_empty() { None } else { Some(detail) },
+                        TEXT_DIM,
+                    );
                 }
                 CameraPhase::Stopped => {
                     leave = true;
@@ -316,6 +330,20 @@ impl CameraView {
     }
 
     fn paint_message(&self, ui: &mut Ui, available: Rect, title: &str, hint: &str, accent: Color32) {
+        self.paint_message_detail(ui, available, title, hint, None, accent);
+    }
+
+    /// Center message with an optional diagnostic line, so a stuck session
+    /// explains itself instead of spinning on a bare "Reconnecting…".
+    fn paint_message_detail(
+        &self,
+        ui: &mut Ui,
+        available: Rect,
+        title: &str,
+        hint: &str,
+        detail: Option<String>,
+        accent: Color32,
+    ) {
         let painter = ui.painter().clone();
         let center = available.center();
         painter.circle_filled(center, 3.5, accent);
@@ -333,6 +361,21 @@ impl CameraView {
             egui::FontId::proportional(13.0),
             TEXT_DIM,
         );
+        if let Some(detail) = detail {
+            // Long transport errors wrap onto a couple of lines, centered.
+            let max_w = (available.width() - 80.0).max(240.0);
+            let galley = painter.layout(
+                detail,
+                egui::FontId::proportional(11.5),
+                TEXT_FAINT,
+                max_w,
+            );
+            let galley_pos = Pos2::new(
+                center.x - galley.size().x / 2.0,
+                center.y + 70.0,
+            );
+            painter.galley(galley_pos, galley, TEXT_FAINT);
+        }
     }
 
     fn paint_failure(&mut self, ui: &mut Ui, available: Rect, error: &str) {
@@ -375,8 +418,8 @@ impl CameraView {
             egui::Frame::default()
                 .fill(Color32::from_rgba_unmultiplied(10, 10, 12, 210))
                 .stroke(egui::Stroke::new(1.0_f32, HAIRLINE_STRONG))
-                .rounding(egui::Rounding::same(26.0))
-                .inner_margin(egui::Margin::symmetric(14.0, 8.0))
+                .corner_radius(egui::CornerRadius::same((26.0) as u8))
+                .inner_margin(egui::Margin::symmetric(14, 8))
                 .show(ui, |ui| {
                     ui.horizontal_centered(|ui| {
                         if pill(ui, if self.mirror { "Mirror ✓" } else { "Mirror" }) {
@@ -430,10 +473,14 @@ impl CameraView {
                 egui::Frame::default()
                     .fill(Color32::from_rgba_unmultiplied(14, 14, 16, 235))
                     .stroke(egui::Stroke::new(1.0_f32, HAIRLINE_STRONG))
-                    .rounding(egui::Rounding::same(16.0))
-                    .inner_margin(egui::Margin::same(12.0))
+                    .corner_radius(egui::CornerRadius::same((16.0) as u8))
+                    .inner_margin(egui::Margin::same(12))
                     .show(ui, |ui| {
-                        egui::ScrollArea::vertical().show(ui, |ui| {
+                        // Bounded height: an unbounded picker inside a
+                        // screen-anchored Area can grow past the window top.
+                        egui::ScrollArea::vertical()
+                            .max_height(320.0)
+                            .show(ui, |ui| {
                             ui.set_min_width(280.0);
                             ui.label(
                                 egui::RichText::new("Resolution").size(11.0).color(TEXT_FAINT),
@@ -486,8 +533,8 @@ impl CameraView {
             egui::Frame::default()
                 .fill(Color32::from_rgba_unmultiplied(10, 10, 12, 200))
                 .stroke(egui::Stroke::new(1.0_f32, HAIRLINE_STRONG))
-                .rounding(egui::Rounding::same(16.0))
-                .inner_margin(egui::Margin::symmetric(10.0, 5.0))
+                .corner_radius(egui::CornerRadius::same((16.0) as u8))
+                .inner_margin(egui::Margin::symmetric(10, 5))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         let live = phase == CameraPhase::Streaming;
@@ -560,9 +607,13 @@ mod tests {
         let mut raw = egui::RawInput::default();
         raw.screen_rect = Some(screen);
         let leave_flag = std::cell::Cell::new(false);
-        let output = ctx.run(raw, |ctx| {
-            leave_flag.set(view.show(ctx));
+        let output = ctx.run_ui(raw, |ui| {
+            leave_flag.set(view.show(ui));
         });
+        // Headless test: there is no renderer to apply texture deltas, so
+        // drop them explicitly instead of tripping the teardown debug-assert.
+        let mut textures = output.textures_delta;
+        textures.clear();
         assert!(!leave_flag.get(), "no input -> viewer stays open");
 
         // Tessellate and find a painted mesh using the video texture.
