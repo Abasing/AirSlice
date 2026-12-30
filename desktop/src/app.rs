@@ -1065,7 +1065,7 @@ impl Drop for AirSliceApp {
 
 impl AirSliceApp {
     fn ui_dock_pill(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx();
+        let _ctx = ui.ctx();
         let vertical = !self.settings.dock_top();
         let status = self.player.as_ref().map(|p| p.status()).unwrap_or_default();
         let title = self
@@ -1208,7 +1208,7 @@ impl AirSliceApp {
 
 impl AirSliceApp {
     fn ui_title_bar(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx();
+        let _ctx = ui.ctx();
         let mut start_download = false;
         let mut toggle_host = false;
         let mut toggle_vis = false;
@@ -1485,7 +1485,7 @@ impl AirSliceApp {
 
 impl AirSliceApp {
     fn ui_connect(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx();
+        let _ctx = ui.ctx();
         let mut connect_pressed = false;
         let mut picked_phone: Option<DiscoveredPhone> = None;
         let mut camera_phone: Option<DiscoveredPhone> = None;
@@ -1733,7 +1733,7 @@ impl AirSliceApp {
 
 impl AirSliceApp {
     fn ui_rail(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx();
+        let _ctx = ui.ctx();
         let width = if self.rail_collapsed {
             RAIL_W_COLLAPSED
         } else {
@@ -1916,7 +1916,7 @@ impl AirSliceApp {
     }
 
     fn ui_media_view(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx();
+        let _ctx = ui.ctx();
         let is_stream = self.nav == NavTab::Stream;
         let last_played = if is_stream { self.resume.last_played() } else { None };
         let mut actions: Vec<MediaAction> = Vec::new();
@@ -3015,7 +3015,7 @@ impl AirSliceApp {
 
 impl AirSliceApp {
     fn ui_settings(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx();
+        let _ctx = ui.ctx();
         let mut save = false;
         let mut open_releases = false;
         let hw = self.settings.hardware_decode;
@@ -3181,7 +3181,7 @@ impl AirSliceApp {
 
 impl AirSliceApp {
     fn ui_toast(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx();
+        let _ctx = ui.ctx();
         let status = self
             .shared
             .lock()

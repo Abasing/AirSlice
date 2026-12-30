@@ -94,7 +94,7 @@ fn build_fonts() -> egui::FontDefinitions {
             if let Ok(bytes) = std::fs::read(format!(r"{font_dir}\{file}")) {
                 fonts
                     .font_data
-                    .insert(name.to_string(), egui::FontData::from_owned(bytes));
+                    .insert(name.to_string(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
                 if let Some(list) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
                     if bold {
                         list.insert(0, name.to_string());
