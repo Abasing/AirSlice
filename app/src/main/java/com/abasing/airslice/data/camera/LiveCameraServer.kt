@@ -29,7 +29,19 @@ class LiveCameraServer(
         private const val TAG = "LiveCameraServer"
         const val DEFAULT_PORT = 8090
         private const val PORT_SCAN_RANGE = 20
-        private const val MAX_CONCURRENT_SESSIONS = 4
+
+        /** Streaming slots: only grant-authenticated sessions occupy these. */
+        private const val MAX_AUTHENTICATED_SESSIONS = 4
+
+        /**
+         * Hard bound on connections in any state (pre-auth ones die at the
+         * handshake timeout). Generous enough that silent squatters from a
+         * couple of LAN addresses cannot crowd out a legitimate desktop.
+         */
+        private const val MAX_OPEN_CONNECTIONS = 12
+
+        /** Pre-auth squatters from one address get nowhere near the pool. */
+        private const val MAX_CONNECTIONS_PER_ADDRESS = 2
     }
 
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
@@ -45,7 +57,7 @@ class LiveCameraServer(
         private set
 
     val activeSessionCount: Int
-        get() = synchronized(sessions) { sessions.count { it.isOpen } }
+        get() = synchronized(sessions) { sessions.count { it.isOpen && it.authenticated } }
 
     /** Binds the listener, scanning upward from [DEFAULT_PORT]. */
     fun start(): Int? {
@@ -94,10 +106,15 @@ class LiveCameraServer(
         }
         serverSocket = null
         port = null
+        // Close outside the sessions lock: close() re-enters the listener
+        // chain, which takes this lock again and then the manager's — holding
+        // it here would invert that order against onHello's preemption path.
+        val toClose: List<LiveCameraSession>
         synchronized(sessions) {
-            sessions.forEach { it.close() }
+            toClose = sessions.toList()
             sessions.clear()
         }
+        toClose.forEach { it.close() }
     }
 
     private suspend fun acceptLoop(socket: ServerSocket) {
@@ -123,8 +140,20 @@ class LiveCameraServer(
         } catch (_: Exception) {
             // Buffer sizing is best effort.
         }
+        val address = socket.inetAddress?.hostAddress?.removePrefix("::ffff:") ?: "unknown"
         synchronized(sessions) {
-            if (sessions.count { it.isOpen } >= MAX_CONCURRENT_SESSIONS) {
+            val open = sessions.filter { it.isOpen }
+            val reject = when {
+                // Overall memory/socket bound across every connection state.
+                open.size >= MAX_OPEN_CONNECTIONS -> true
+                // One address cannot stack connections, authenticated or not.
+                open.count { it.clientAddress == address } >= MAX_CONNECTIONS_PER_ADDRESS -> true
+                // Streaming slots are reserved for grant-authenticated clients,
+                // so unauthenticated squatters can never exhaust them.
+                open.count { it.authenticated } >= MAX_AUTHENTICATED_SESSIONS -> true
+                else -> false
+            }
+            if (reject) {
                 try {
                     socket.close()
                 } catch (_: Exception) {

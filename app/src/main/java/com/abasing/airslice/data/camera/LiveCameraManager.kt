@@ -111,6 +111,7 @@ class LiveCameraManager @Inject constructor(
 
     val grantManager = LiveCameraGrantManager()
     private val sessionListener: LiveCameraSession.Listener = object : LiveCameraSession.Listener {
+        @Synchronized
         override fun onHello(session: LiveCameraSession, hello: JSONObject): LiveCameraSession.WelcomeResult {
             val s = _state.value
             if (!isRunning) {
@@ -137,6 +138,7 @@ class LiveCameraManager @Inject constructor(
                 current.close()
             }
             activeSession = session
+            session.authenticated = true
             _state.value = s.copy(
                 phase = Phase.STREAMING,
                 clientName = session.clientName,
@@ -157,6 +159,9 @@ class LiveCameraManager @Inject constructor(
         }
 
         override fun onControlMessage(session: LiveCameraSession, message: JSONObject) {
+            // Only the active session drives the camera; a superseded client
+            // (preempted mid-handshake race) must not steer the stream.
+            if (session !== activeSession) return
             when (message.optString("type")) {
                 "start" -> {
                     val camera = message.optString("camera").ifBlank { _state.value.cameraId }
@@ -179,6 +184,7 @@ class LiveCameraManager @Inject constructor(
             }
         }
 
+        @Synchronized
         override fun onSessionClosed(session: LiveCameraSession) {
             if (activeSession === session) {
                 activeSession = null
@@ -214,7 +220,14 @@ class LiveCameraManager @Inject constructor(
     private var displayPreview: Preview? = null
     private var encoderPreview: Preview? = null
     private var attachedPreviewView: PreviewView? = null
+    // Encoder and session are touched from the session IO threads, the
+    // encoder executor and the main thread; reads are identity-checked so a
+    // stale value only skips an operation, but make cross-thread writes
+    // visible immediately.
+    @Volatile
     private var encoder: LiveCameraEncoder? = null
+
+    @Volatile
     private var activeSession: LiveCameraSession? = null
     private var statsJob: Job? = null
     private var displayListener: DisplayManager.DisplayListener? = null
@@ -248,12 +261,18 @@ class LiveCameraManager @Inject constructor(
             }
             cameraProvider = provider
 
-            val profiles = supportedProfiles(DeviceEncoderCapabilities(), cameraSizeGate(provider))
             val cameras = availableCameras(provider)
             if (cameras.isEmpty()) {
                 throw IllegalStateException("No camera is available on this device")
             }
             val initialCamera = cameras.firstOrNull { it == CAMERA_FRONT } ?: cameras.first()
+            // The size gate reads the selected camera from the state, so
+            // commit the initial camera before asking which profiles this
+            // hardware can actually stream (otherwise a device without a
+            // front camera would gate against the wrong lens and advertise
+            // more than it supports).
+            _state.value = _state.value.copy(cameraId = initialCamera)
+            val profiles = supportedProfiles(DeviceEncoderCapabilities(), cameraSizeGate(provider))
 
             val port = withContext(Dispatchers.IO) { server.start() }
                 ?: throw IllegalStateException("Could not open the camera stream port (8090-8110 busy)")
@@ -597,8 +616,11 @@ class LiveCameraManager @Inject constructor(
     private fun onEncodedSample(sample: LiveCameraWire.H264Sample, session: LiveCameraSession) {
         if (!session.isOpen) return
         session.enqueueSample(sample)
-        statsWindowFrames++
-        statsWindowBytes += sample.data.size
+        // The drain thread counts; the Main stats loop snapshots and resets.
+        synchronized(this) {
+            statsWindowFrames++
+            statsWindowBytes += sample.data.size
+        }
         // Backpressure feedback: step the encoder bitrate down when frames
         // are being dropped; the stats loop steps it back up when stable.
         if (session.sendQueue.isDropping()) {
@@ -765,19 +787,27 @@ class LiveCameraManager @Inject constructor(
         statsWindowStartMs = System.currentTimeMillis()
     }
 
+    /** Atomically reads and clears the stats window (drain thread counts in). */
+    @Synchronized
+    private fun snapshotAndResetStatsWindow(): Triple<Long, Long, Long> {
+        val frames = statsWindowFrames
+        val bytes = statsWindowBytes
+        val startMs = statsWindowStartMs
+        statsWindowFrames = 0
+        statsWindowBytes = 0
+        statsWindowStartMs = System.currentTimeMillis()
+        return Triple(frames, bytes, startMs)
+    }
+
     private fun startStatsLoop() {
         statsJob?.cancel()
         statsJob = scope.launch {
             while (isRunning || _state.value.phase == Phase.STARTING) {
                 delay(STATS_INTERVAL_MS)
-                val elapsed = (System.currentTimeMillis() - statsWindowStartMs).coerceAtLeast(1)
-                val windowFrames = statsWindowFrames
-                val windowBytes = statsWindowBytes
+                val (windowFrames, windowBytes, windowStartMs) = snapshotAndResetStatsWindow()
+                val elapsed = (System.currentTimeMillis() - windowStartMs).coerceAtLeast(1)
                 val fps = windowFrames * 1000.0 / elapsed
                 val mbps = windowBytes * 8.0 / 1_000_000.0 / (elapsed / 1000.0)
-                statsWindowFrames = 0
-                statsWindowBytes = 0
-                statsWindowStartMs = System.currentTimeMillis()
                 val session = activeSession
                 val dropped = session?.sendQueue?.stats?.dropped ?: 0
                 // Stable link: gently recover bitrate after an adaptation dip.

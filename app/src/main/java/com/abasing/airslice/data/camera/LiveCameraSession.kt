@@ -39,6 +39,9 @@ class LiveCameraSession(
         private const val TAG = "LiveCameraSession"
         private const val HANDSHAKE_TIMEOUT_MS = 8_000
         private const val CONTROL_QUEUE_CAPACITY = 32
+
+        /** Control traffic is tiny JSON; larger frames are hostile or broken. */
+        private const val MAX_CONTROL_FRAME_BYTES = 64 * 1024
     }
 
     interface Listener {
@@ -62,6 +65,15 @@ class LiveCameraSession(
     @Volatile
     var clientName: String = "Desktop"
         private set
+
+    /**
+     * True once the hello grant was accepted by the manager. Only
+     * authenticated sessions hold streaming slots; pre-auth connections are
+     * capped separately so a silent squatter cannot occupy the pool a
+     * legitimate desktop needs.
+     */
+    @Volatile
+    var authenticated: Boolean = false
 
     val sendQueue = FrameSendQueue()
 
@@ -155,6 +167,11 @@ class LiveCameraSession(
                 }
                 lastReceivedAt.set(System.currentTimeMillis())
                 if (frame.isJson) {
+                    if (frame.payload.size > MAX_CONTROL_FRAME_BYTES) {
+                        // Bounds parser cost (deeply nested JSON) and makes
+                        // hostile oversized payloads a clean rejection.
+                        throw WireException("Control frame exceeds ${MAX_CONTROL_FRAME_BYTES} bytes")
+                    }
                     val message = JSONObject(String(frame.payload, Charsets.UTF_8))
                     when (message.optString("type")) {
                         "ping" -> sendControl(JSONObject().put("type", "pong"))
