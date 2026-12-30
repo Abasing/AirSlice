@@ -775,6 +775,9 @@ fn fetch_camera_info(base_url: &str, cookie: Option<&str>) -> Result<CameraInfoR
     let url = format!("{base_url}/api/camera/info");
     let mut request = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(6))
+        // The phone never redirects; refusing them keeps the session cookie
+        // pinned to the paired host instead of replaying it elsewhere.
+        .redirects(0)
         .user_agent("AirSlice-Desktop/1.4")
         .build()
         .get(&url);
@@ -791,6 +794,9 @@ fn fetch_camera_grant(base_url: &str, cookie: Option<&str>) -> Result<CameraGran
     let url = format!("{base_url}/api/camera/grant");
     let mut request = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(6))
+        // The phone never redirects; refusing them keeps the session cookie
+        // pinned to the paired host instead of replaying it elsewhere.
+        .redirects(0)
         .user_agent("AirSlice-Desktop/1.4")
         .build()
         .post(&url);
