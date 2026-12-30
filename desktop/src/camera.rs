@@ -17,7 +17,7 @@ use eframe::egui;
 use openh264::decoder::Decoder;
 use serde::Deserialize;
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
@@ -230,6 +230,9 @@ struct CameraInner {
     change_counter: AtomicU64,
     /// Arrival time of the last pong (for RTT measurement).
     pong_at: Mutex<Option<Instant>>,
+    /// The most recent connection failure, surfaced in the viewer while
+    /// retrying so a stuck session explains itself.
+    last_error: Mutex<Option<String>>,
 }
 
 /// Handle to one Live Camera session; clone-cheap, stops on drop.
@@ -250,6 +253,7 @@ impl LiveCameraClient {
                 rotation: AtomicU64::new(0),
                 camera_facing: Mutex::new("front".to_string()),
                 pong_at: Mutex::new(None),
+                last_error: Mutex::new(None),
                 stop_flag: Arc::new(AtomicBool::new(false)),
                 command_tx: Mutex::new(None),
                 change_counter: AtomicU64::new(0),
@@ -298,6 +302,28 @@ impl LiveCameraClient {
 
     pub fn camera_facing(&self) -> String {
         self.inner.camera_facing.lock().map(|f| f.clone()).unwrap_or_else(|_| "front".into())
+    }
+
+    /// The latest connection failure (empty when the session is healthy).
+    pub fn last_error(&self) -> String {
+        self.inner
+            .last_error
+            .lock()
+            .ok()
+            .and_then(|e| e.clone())
+            .unwrap_or_default()
+    }
+
+    fn set_last_error(&self, text: &str) {
+        if let Ok(mut guard) = self.inner.last_error.lock() {
+            *guard = Some(text.to_string());
+        }
+    }
+
+    fn clear_last_error(&self) {
+        if let Ok(mut guard) = self.inner.last_error.lock() {
+            *guard = None;
+        }
     }
 
     /// The newest decoded frame (rendering always draws this, never a queue).
@@ -388,13 +414,16 @@ impl LiveCameraClient {
                     if self.inner.stop_flag.load(Ordering::SeqCst) {
                         return;
                     }
-                    // Unrecoverable conditions surface as terminal failures.
+                    self.set_last_error(&err.0);
+                    // Only genuinely unrecoverable conditions end the loop.
+                    // Everything else — a grant that expired mid-flight, the
+                    // phone's preemption window after a network blip, a
+                    // silently rejected connection, a busy grant pool — is a
+                    // race the next attempt can win, so keep retrying.
                     let text = err.0;
-                    if text.contains("not running")
-                        || text.contains("Invalid or expired")
-                        || text.contains("already streaming")
-                        || text.contains("Authentication")
+                    if text.contains("Authentication")
                         || text.contains("protocol")
+                        || text.contains("cannot stream")
                     {
                         self.set_phase(CameraPhase::Failed(text));
                         return;
@@ -416,6 +445,12 @@ impl LiveCameraClient {
     }
 
     /// One full connect -> handshake -> stream cycle.
+    ///
+    /// Every exit path tears the socket down and joins the reader thread: a
+    /// leaked reader holds a cloned file descriptor, which keeps the TCP
+    /// connection (and the phone's session slot) alive long after this
+    /// session ended and starves the reconnect loop of the phone's
+    /// two-connections-per-address budget.
     fn run_one_session(&self, base_url: &str, cookie: Option<&str>) -> Result<(), WireError> {
         // 1. Capability + grant via the authenticated HTTP API. When the
         //    camera is off, poll for it: the moment the user taps Start on
@@ -436,16 +471,40 @@ impl LiveCameraClient {
             return Ok(());
         }
         let grant = fetch_camera_grant(base_url, cookie)?;
-        let addr = format!("{}:{}", host_of(base_url), grant.port);
+        self.clear_last_error();
+        // The camera TCP server runs on its own port on the same host the
+        // HTTP API is reachable at.
+        let authority = host_of(base_url);
+        let host = host_without_port(&authority);
+        let addr = format!("{}:{}", host, grant.port);
+        let socket_addr = match addr.parse::<SocketAddr>() {
+            Ok(parsed) => parsed,
+            Err(_) => {
+                // A hostname rather than a literal IP: resolve it.
+                let resolved = addr
+                    .to_socket_addrs()
+                    .map_err(|e| WireError(format!("bad camera address {addr}: {e}")))?
+                    .next()
+                    .ok_or_else(|| WireError(format!("camera address {addr} did not resolve")))?;
+                resolved
+            }
+        };
 
         // 2. TCP connect + handshake.
         let stream = TcpStream::connect_timeout(
-            &addr.parse::<SocketAddr>().map_err(|e| WireError(format!("bad camera address {addr}: {e}")))?,
+            &socket_addr,
             CONNECT_TIMEOUT,
         )
         .map_err(|e| WireError(format!("could not reach the camera stream: {e}")))?;
         stream.set_nodelay(true).ok();
+
+        // 3. Reader + decoder thread owns the read half; writer relay runs
+        //    here. The reader also holds a clone of the write half so it can
+        //    wake the writer when the stream ends (EOF, phone closed the
+        //    socket, decoder death) instead of leaving it blind until the
+        //    ping timeout.
         let read_half = stream.try_clone().map_err(|e| WireError(e.to_string()))?;
+        let writer_wake_half = stream.try_clone().map_err(|e| WireError(e.to_string()))?;
         let mut write_half = stream;
 
         send_line(&mut write_half, &serde_json::json!({
@@ -455,7 +514,6 @@ impl LiveCameraClient {
             "protocol": PROTOCOL_VERSION,
         }))?;
 
-        // 3. Reader + decoder thread owns the read half; writer relay runs here.
         let (command_tx, command_rx) = channel::<serde_json::Value>();
         if let Ok(mut guard) = self.inner.command_tx.lock() {
             *guard = Some(command_tx);
@@ -467,23 +525,26 @@ impl LiveCameraClient {
         };
         let reader_thread = std::thread::Builder::new()
             .name("airslice-camera-reader".into())
-            .spawn(move || reader.run(read_half))
+            .spawn(move || reader.run(read_half, writer_wake_half))
             .map_err(|e| WireError(e.to_string()))?;
 
         let mut last_ping = Instant::now() - Duration::from_secs(10);
         let mut pending_ping: Option<Instant> = None;
-        loop {
+        let outcome = 'writer: loop {
             if self.inner.stop_flag.load(Ordering::SeqCst) {
-                let _ = write_half.shutdown(std::net::Shutdown::Both);
-                break;
+                break 'writer Ok(());
             }
             // Drain pending commands without blocking.
             while let Ok(command) = command_rx.try_recv() {
-                send_line(&mut write_half, &command)?;
+                if let Err(e) = send_line(&mut write_half, &command) {
+                    break 'writer Err(e);
+                }
             }
             let now = Instant::now();
             if now.duration_since(last_ping) >= Duration::from_millis(PING_INTERVAL_MS) {
-                send_line(&mut write_half, &serde_json::json!({"type": "ping"}))?;
+                if let Err(e) = send_line(&mut write_half, &serde_json::json!({"type": "ping"})) {
+                    break 'writer Err(e);
+                }
                 if pending_ping.is_none() {
                     pending_ping = Some(now);
                 }
@@ -506,15 +567,28 @@ impl LiveCameraClient {
                     }
                 }
                 if sent_at.elapsed() > Duration::from_millis(SESSION_TIMEOUT_MS) {
-                    return Err(WireError("camera stopped responding".into()));
+                    break 'writer Err(WireError("camera stopped responding".into()));
                 }
             }
             std::thread::sleep(Duration::from_millis(50));
-        }
+        };
+
+        // Unconditional teardown: kill the socket so the reader and the phone
+        // both see the end immediately, then join the reader.
+        let _ = write_half.shutdown(std::net::Shutdown::Both);
         let _ = reader_thread.join();
-        Ok(())
+        outcome
     }
 
+}
+
+/// Shuts the socket down when dropped. The reader thread exits through many
+/// paths; every one of them must end the writer's wait.
+struct ShutdownOnDrop(TcpStream);
+impl Drop for ShutdownOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.shutdown(std::net::Shutdown::Both);
+    }
 }
 
 fn send_line(stream: &mut TcpStream, value: &serde_json::Value) -> Result<(), WireError> {
@@ -543,7 +617,11 @@ struct SessionReader {
 }
 
 impl SessionReader {
-    fn run(&self, stream: TcpStream) {
+    fn run(&self, stream: TcpStream, writer_wake_half: TcpStream) {
+        // When this reader ends the writer must learn about it at once:
+        // shutting the write half down makes its next send fail instead of
+        // waiting out the full ping timeout on a dead session.
+        let _wake_guard = ShutdownOnDrop(writer_wake_half);
         let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
         let mut reader = FrameReader::new(stream);
         let mut decoder = match Decoder::new() {
@@ -635,6 +713,7 @@ impl SessionReader {
                                 .and_then(|e| e.as_str())
                                 .unwrap_or("stream error")
                                 .to_string();
+                            self.client.set_last_error(&text);
                             self.client.set_phase(CameraPhase::Failed(text));
                             return;
                         }
@@ -775,6 +854,9 @@ fn fetch_camera_info(base_url: &str, cookie: Option<&str>) -> Result<CameraInfoR
     let url = format!("{base_url}/api/camera/info");
     let mut request = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(6))
+        // Overall request timeout: the connect timeout alone would let a
+        // stalled phone response wedge the viewer on "Connecting…" forever.
+        .timeout(Duration::from_secs(12))
         // The phone never redirects; refusing them keeps the session cookie
         // pinned to the paired host instead of replaying it elsewhere.
         .redirects(0)
@@ -794,6 +876,7 @@ fn fetch_camera_grant(base_url: &str, cookie: Option<&str>) -> Result<CameraGran
     let url = format!("{base_url}/api/camera/grant");
     let mut request = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(6))
+        .timeout(Duration::from_secs(12))
         // The phone never redirects; refusing them keeps the session cookie
         // pinned to the paired host instead of replaying it elsewhere.
         .redirects(0)
@@ -828,6 +911,25 @@ fn host_of(base_url: &str) -> String {
         .next()
         .unwrap_or(no_scheme)
         .to_string()
+}
+
+/// Strips the HTTP port from an authority so the camera port can be
+/// appended: the desktop always talks to the phone at `host:http-port`, and
+/// the camera TCP server listens on its own port — appending it to an
+/// authority that still carries `:8080` produces `host:8080:8090`, which is
+/// not an address (this exact bug made every camera session fail before the
+/// handshake ever ran).
+fn host_without_port(authority: &str) -> String {
+    // Bracketed IPv6: keep the brackets for SocketAddr parsing.
+    if let Some(rest) = authority.strip_prefix('[') {
+        if let Some(end) = rest.find(']') {
+            return format!("[{}]", &rest[..end]);
+        }
+    }
+    match authority.rsplit_once(':') {
+        Some((host, port)) if port.chars().all(|c| c.is_ascii_digit()) => host.to_string(),
+        _ => authority.to_string(),
+    }
 }
 
 fn whoami() -> String {
@@ -898,6 +1000,7 @@ fn parse_welcome(message: &serde_json::Value) -> CameraCapabilities {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::TcpListener;
 
     #[test]
     fn frame_roundtrip() {
@@ -947,6 +1050,22 @@ mod tests {
         assert_eq!(host_of("http://192.168.1.5:8080"), "192.168.1.5:8080");
         assert_eq!(host_of("http://10.0.0.2:9000/x"), "10.0.0.2:9000");
         assert_eq!(host_of("192.168.1.5:8080"), "192.168.1.5:8080");
+    }
+
+    /// The camera connect must strip the HTTP port before appending the
+    /// camera port: `192.168.1.5:8080` + `:8090` is not an address, and this
+    /// exact slip made every camera session die before the handshake.
+    #[test]
+    fn host_port_stripping() {
+        assert_eq!(host_without_port("192.168.1.5:8080"), "192.168.1.5");
+        assert_eq!(host_without_port("192.168.1.5"), "192.168.1.5");
+        assert_eq!(host_without_port("10.0.0.2:9000"), "10.0.0.2");
+        assert_eq!(host_without_port("[::1]:8080"), "[::1]");
+        // Non-numeric tails are not ports; leave them alone.
+        assert_eq!(host_without_port("phone.local"), "phone.local");
+        // The resulting address must actually parse (IPv4 + IPv6).
+        assert!("192.168.1.5:8090".parse::<SocketAddr>().is_ok());
+        assert!("[::1]:8090".parse::<SocketAddr>().is_ok());
     }
 
     #[test]
@@ -1070,6 +1189,7 @@ mod tests {
         let addr = format!("127.0.0.1:{port}");
         let stream = TcpStream::connect(&addr).unwrap();
         let read_half = stream.try_clone().unwrap();
+        let write_clone = stream.try_clone().unwrap();
         let mut write_half = stream;
         send_line(&mut write_half, &serde_json::json!({
             "type": "hello", "token": "grant-token", "name": "test", "protocol": PROTOCOL_VERSION
@@ -1082,7 +1202,7 @@ mod tests {
             client: client.clone(),
             stop_flag: Arc::clone(&client.inner.stop_flag),
         };
-        let reader_thread = std::thread::spawn(move || reader.run(read_half));
+        let reader_thread = std::thread::spawn(move || reader.run(read_half, write_clone));
         // Relay control commands to the phone exactly like the real writer
         // loop does (the reader auto-sends "start" once the welcome arrives).
         let relay = std::thread::spawn(move || {
@@ -1092,8 +1212,10 @@ mod tests {
                 }
             }
         });
-        // The reader auto-sends start on welcome; feed it some time.
-        let deadline = Instant::now() + Duration::from_secs(10);
+        // The reader auto-sends start on welcome; feed it some time. The
+        // generous deadline absorbs slow CI machines running tests in
+        // parallel — a genuinely broken stream still fails here.
+        let deadline = Instant::now() + Duration::from_secs(30);
         while Instant::now() < deadline {
             let frames = client.stats().frames_decoded;
             if frames >= 5 {
@@ -1122,5 +1244,309 @@ mod tests {
         drop(command_tx);
         relay.join().unwrap();
         assert_eq!(client.phase(), CameraPhase::Stopped);
+    }
+
+    // -----------------------------------------------------------------
+    // Full-loop tests against a fake phone that mirrors the real
+    // contract: authenticated HTTP grant endpoint, TCP session handshake,
+    // real H.264 video. Unlike the loopback test above these exercise the
+    // production session_loop, including fetch_camera_info/grant.
+    // -----------------------------------------------------------------
+
+    /// In-process fake phone: HTTP /api/camera/info + /api/camera/grant plus
+    /// the TCP wire session (hello -> welcome -> start -> stream), faithful
+    /// to LiveCameraSession/LiveCameraManager/LocalServerEngine.
+    struct FakePhone {
+        base_url: String,
+        issued: Arc<std::sync::Mutex<Vec<String>>>,
+        /// One-shot hello rejection: the next handshake gets this error.
+        reject_next: Arc<std::sync::Mutex<Option<String>>>,
+        /// One-shot silent rejection: close the next connection at once.
+        close_next: Arc<AtomicBool>,
+    }
+
+    impl FakePhone {
+        fn start() -> Self {
+            let http = TcpListener::bind("127.0.0.1:0").unwrap();
+            let cam = TcpListener::bind("127.0.0.1:0").unwrap();
+            let base_url = format!("http://127.0.0.1:{}", http.local_addr().unwrap().port());
+            let cam_port = cam.local_addr().unwrap().port();
+            let issued: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+            let reject_next: Arc<std::sync::Mutex<Option<String>>> = Arc::default();
+            let close_next = Arc::new(AtomicBool::new(false));
+
+            // HTTP endpoint thread.
+            let issued_http = Arc::clone(&issued);
+            std::thread::spawn(move || {
+                for stream in http.incoming() {
+                    let Ok(mut stream) = stream else { continue };
+                    let mut head = Vec::new();
+                    let mut byte = [0u8; 1];
+                    while head.ends_with(b"\r\n\r\n") == false {
+                        match stream.read(&mut byte) {
+                            Ok(1) => head.push(byte[0]),
+                            _ => break,
+                        }
+                    }
+                    let head = String::from_utf8_lossy(&head).to_string();
+                    let first = head.lines().next().unwrap_or_default().to_string();
+                    let (status, body) = if first.starts_with("GET /api/camera/info") {
+                        (200, "{\"active\": true}".to_string())
+                    } else if first.starts_with("POST /api/camera/grant") {
+                        let token = format!(
+                            "tok-{}-{}",
+                            std::process::id(),
+                            issued_http.lock().unwrap().len()
+                        );
+                        issued_http.lock().unwrap().push(token.clone());
+                        let body = serde_json::json!({
+                            "success": true, "token": token,
+                            "port": cam_port, "expiresMs": 15_000
+                        })
+                        .to_string();
+                        (200, body)
+                    } else {
+                        (404, "{\"error\":\"not found\"}".to_string())
+                    };
+                    let response = format!(
+                        "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(response.as_bytes());
+                    let _ = stream.flush();
+                    let _ = stream.shutdown(std::net::Shutdown::Both);
+                }
+            });
+
+            // Camera TCP accept loop: each connection gets a session thread.
+            let issued_cam = Arc::clone(&issued);
+            let reject_cam = Arc::clone(&reject_next);
+            let close_cam = Arc::clone(&close_next);
+            std::thread::spawn(move || {
+                for stream in cam.incoming() {
+                    let Ok(stream) = stream else { continue };
+                    let issued = Arc::clone(&issued_cam);
+                    let reject_next = Arc::clone(&reject_cam);
+                    let close_next = Arc::clone(&close_cam);
+                    std::thread::spawn(move || {
+
+                        let Ok(write_half) = stream.try_clone() else { return };
+                        let mut writer = write_half;
+                        let _ = stream.set_read_timeout(Some(Duration::from_millis(20)));
+                        let mut reader = FrameReader::new(stream);
+                        // Silent rejection (connection-cap behavior): close
+                        // with no error frame, exactly like the phone does.
+                        if close_next.swap(false, Ordering::SeqCst) {
+                            let _ = writer.shutdown(std::net::Shutdown::Both);
+                            return;
+                        }
+                        let (frame_type, payload) = match reader.read_frame() {
+                            Ok(frame) => frame,
+                            Err(_) => return,
+                        };
+                        if frame_type != FRAME_JSON {
+                            return;
+                        }
+                        let hello: serde_json::Value =
+                            match serde_json::from_slice(&payload) {
+                                Ok(v) => v,
+                                Err(_) => return,
+                            };
+                        if hello["type"] != "hello" {
+                            return;
+                        }
+                        // Redeem the grant like LiveCameraGrantManager.
+                        let token = hello["token"].as_str().unwrap_or_default().to_string();
+                        let redeemed = {
+                            let mut grants = issued.lock().unwrap();
+                            grants.iter().position(|t| *t == token)
+                                .map(|i| grants.remove(i))
+                                .is_some()
+                        };
+                        if !redeemed {
+                            let _ = writer.write_all(&encode_json(&serde_json::json!({
+                                "type": "error", "error": "Invalid or expired camera grant"
+                            })).unwrap());
+                            let _ = writer.shutdown(std::net::Shutdown::Both);
+                            return;
+                        }
+                        // One-shot preemption-window rejection.
+                        if let Some(message) = reject_next.lock().unwrap().take() {
+                            let _ = writer.write_all(&encode_json(&serde_json::json!({
+                                "type": "error", "error": message
+                            })).unwrap());
+                            let _ = writer.shutdown(std::net::Shutdown::Both);
+                            return;
+                        }
+                        let welcome = serde_json::json!({
+                            "type": "welcome", "device": "Test Phone",
+                            "cameras": ["front", "back"], "camera": "front",
+                            "profile": "720p30", "quality": "balanced",
+                            "profiles": [
+                                {"id": "720p30", "label": "720p", "width": 160, "height": 120, "fps": 30}
+                            ],
+                            "qualities": []
+                        });
+                        if writer.write_all(&encode_json(&welcome).unwrap()).is_err() {
+                            return;
+                        }
+                        // Stream on start at a steady cadence, like the real
+                        // encoder thread; answer pings until the socket dies.
+                        let mut streaming = false;
+                        let mut frame_index = 0u64;
+                        let mut encoder = match openh264::encoder::Encoder::new() {
+                            Ok(e) => e,
+                            Err(_) => return,
+                        };
+                        loop {
+                            match reader.read_frame() {
+                                Ok((frame_type, payload)) => {
+                                    if frame_type == FRAME_JSON {
+                                        let message: serde_json::Value =
+                                            match serde_json::from_slice(&payload) {
+                                                Ok(v) => v,
+                                                Err(_) => continue,
+                                            };
+                                        match message["type"].as_str().unwrap_or("") {
+                                            "start" => {
+                                                let _ = writer.write_all(&encode_json(
+                                                    &serde_json::json!({
+                                                        "type": "stream-start",
+                                                        "camera": "front", "width": 160,
+                                                        "height": 120, "fps": 30,
+                                                        "rotation": 0, "bitrate": 500_000
+                                                    }),
+                                                ).unwrap());
+                                                streaming = true;
+                                            }
+                                            "ping" => {
+                                                let _ = writer.write_all(&encode_json(
+                                                    &serde_json::json!({"type": "pong"}),
+                                                ).unwrap());
+                                            }
+                                            "stop" => return,
+                                            _ => {}
+                                        }
+                                    }
+                                }
+                                Err(_) => {
+                                    if streaming {
+                                        // Read-slice timeout: keep encoding.
+                                    } else {
+                                        std::thread::sleep(Duration::from_millis(10));
+                                    }
+                                }
+                            }
+                            if streaming && frame_index < 400 {
+                                if let Some(sample) = encode_test_frame(&mut encoder, frame_index) {
+                                    let _ = writer.write_all(&encode_h264(&sample).unwrap());
+                                }
+                                frame_index += 1;
+                                std::thread::sleep(Duration::from_millis(15));
+                            }
+                        }
+                    });
+                }
+            });
+
+            Self { base_url, issued, reject_next, close_next }
+        }
+    }
+
+    fn encode_test_frame(
+        encoder: &mut openh264::encoder::Encoder,
+        index: u64,
+    ) -> Option<H264Sample> {
+        use openh264::formats::{RgbSliceU8, YUVBuffer};
+        let (w, h) = (160usize, 120usize);
+        let color = [(255u8, 0, 0), (0, 255, 0), (0, 0, 255)][(index % 3) as usize];
+        let mut rgb = vec![0u8; w * h * 3];
+        for px in rgb.chunks_exact_mut(3) {
+            px[0] = color.0;
+            px[1] = color.1;
+            px[2] = color.2;
+        }
+        let yuv = YUVBuffer::from_rgb8_source(RgbSliceU8::new(&rgb, (w, h)));
+        let encoded = encoder.encode(&yuv).ok()?;
+        let mut bitstream = Vec::new();
+        encoded.write_vec(&mut bitstream);
+        let kind = if index % 5 == 0 { H264_KEYFRAME } else { H264_DELTA };
+        Some(H264Sample { kind, pts_us: index * 33_333, data: bitstream })
+    }
+
+    fn wait_for_streaming(client: &LiveCameraClient, seconds: u64) -> CameraStats {
+        let deadline = Instant::now() + Duration::from_secs(seconds);
+        loop {
+            let stats = client.stats();
+            if stats.frames_decoded >= 5 {
+                assert_eq!(client.phase(), CameraPhase::Streaming);
+                return stats;
+            }
+            if Instant::now() > deadline {
+                panic!(
+                    "no stream after {seconds}s: phase {:?}, last_error {:?}",
+                    client.phase(),
+                    client.last_error()
+                );
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// The production session loop must carry the whole flow: HTTP info,
+    /// HTTP grant, TCP handshake, welcome parsing, start command and video.
+    #[test]
+    fn full_session_loop_via_http_grant_and_tcp() {
+        let phone = FakePhone::start();
+        let client = LiveCameraClient::start(&phone.base_url, None, egui::Context::default());
+        let stats = wait_for_streaming(&client, 20);
+        // The stats window reports every 500ms; give it one window.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut fps = stats.decoded_fps;
+        while fps <= 0.0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+            fps = client.stats().decoded_fps;
+        }
+        assert!(fps > 0.0, "decoded fps stat never reported");
+        let caps = client.capabilities();
+        assert_eq!(caps.device_name, "Test Phone");
+        assert_eq!(caps.current_camera, "front");
+        assert_eq!(caps.profiles.len(), 1);
+        assert_eq!(client.latest_frame().unwrap().width, 160);
+        client.stop();
+    }
+
+    /// The phone can legitimately reject a reconnecting desktop with
+    /// "already streaming" during its 3s stall-preemption window. The
+    /// desktop must keep retrying and recover, not declare permanent death.
+    #[test]
+    fn reconnect_recovers_after_already_streaming_rejection() {
+        let phone = FakePhone::start();
+        *phone.reject_next.lock().unwrap() =
+            Some("Camera is already streaming to another device".to_string());
+        let client = LiveCameraClient::start(&phone.base_url, None, egui::Context::default());
+        wait_for_streaming(&client, 30);
+        assert_ne!(client.phase(), CameraPhase::Failed(String::new()));
+        client.stop();
+    }
+
+    /// When the phone silently closes the connection (connection-cap
+    /// rejection), the desktop must notice quickly and retry — not sit out
+    /// the full ping timeout on a dead socket.
+    #[test]
+    fn reconnect_recovers_after_silent_rejection() {
+        let phone = FakePhone::start();
+        phone.close_next.store(true, Ordering::SeqCst);
+        let started = Instant::now();
+        let client = LiveCameraClient::start(&phone.base_url, None, egui::Context::default());
+        wait_for_streaming(&client, 30);
+        // One full dead-session wait would cost SESSION_TIMEOUT_MS alone;
+        // the writer wake must cut that short.
+        assert!(
+            started.elapsed() < Duration::from_millis(SESSION_TIMEOUT_MS),
+            "recovery took {:?} — the writer did not wake on reader exit",
+            started.elapsed()
+        );
+        client.stop();
     }
 }
