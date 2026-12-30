@@ -33,6 +33,7 @@ import java.util.Collections
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.GZIPOutputStream
+import org.json.JSONObject
 import javax.inject.Inject
 import javax.inject.Singleton
 import com.abasing.airslice.domain.model.AppLanguage
@@ -639,7 +640,16 @@ class LocalServerEngine @Inject constructor(
                     val uploadTrusted = acceptIncoming && normalizedIp in allowedSenders
                     val uploadAllowed = acceptIncoming && (allowedSenders.isEmpty() || uploadTrusted)
 
-                    val json = "{\"connectionMode\":\"$modeName\",\"deviceName\":\"$modelName\",\"requirePin\":$reqPin,\"authenticated\":$realAuthState,\"language\":\"$langTag\",\"isRtl\":$isRtl,\"uploadAllowed\":$uploadAllowed,\"uploadTrusted\":$uploadTrusted\",\"platform\":\"android\"}"
+                    val json = serverInfoJson(
+                        connectionMode = modeName,
+                        deviceName = modelName,
+                        requirePin = reqPin,
+                        authenticated = realAuthState,
+                        language = langTag,
+                        isRtl = isRtl,
+                        uploadAllowed = uploadAllowed,
+                        uploadTrusted = uploadTrusted
+                    ).toString()
                     sendJsonResponse(outputStream, json, acceptEncoding = acceptEncoding)
                     return true
                 }
@@ -2442,5 +2452,34 @@ class LocalServerEngine @Inject constructor(
         /** Long-lived remembered-device credential cookie (Task 5.3). The
          *  Android guest and the engine share this literal by contract. */
         const val REMEMBERED_COOKIE_NAME = "airslice_device"
+
+        /**
+         * Builds the /api/server-info body with JSONObject instead of a
+         * hand-rolled template: the template a Live Camera build shipped
+         * carried a stray quote after the uploadTrusted boolean, and every
+         * client that parses the response failed — the desktop app showed
+         * "Bad server response: Failed to read JSON" and the guest web UI,
+         * which polls this endpoint, stayed blank. Constructing the object
+         * field by field makes that class of quoting bug impossible.
+         */
+        fun serverInfoJson(
+            connectionMode: String,
+            deviceName: String,
+            requirePin: Boolean,
+            authenticated: Boolean,
+            language: String,
+            isRtl: Boolean,
+            uploadAllowed: Boolean,
+            uploadTrusted: Boolean
+        ): JSONObject = JSONObject()
+            .put("connectionMode", connectionMode)
+            .put("deviceName", deviceName)
+            .put("requirePin", requirePin)
+            .put("authenticated", authenticated)
+            .put("language", language)
+            .put("isRtl", isRtl)
+            .put("uploadAllowed", uploadAllowed)
+            .put("uploadTrusted", uploadTrusted)
+            .put("platform", "android")
     }
 }
