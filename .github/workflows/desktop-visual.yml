@@ -1,0 +1,123 @@
+# Visual verification for the Windows desktop client: builds the app, runs
+# it on a real Windows desktop with software OpenGL, captures screenshots
+# and samples the window-geometry/pointer-alignment diagnostics that the
+# --selftest mode emits. Artifacts (screenshots + diag log) are the evidence
+# used to verify layout and input alignment; the workflow fails when the
+# recorded samples show the egui pointer disagreeing with the OS cursor.
+
+name: desktop visual check
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop]
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/desktop-visual.yml'
+
+jobs:
+  windows-shots:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build desktop app
+        working-directory: desktop
+        run: cargo build --release
+
+      - name: Install software OpenGL (mesa llvmpipe)
+        run: |
+          $url = "https://github.com/pal1000/mesa-dist-win/releases/download/24.2.5/mesa-dist-win-24.2.5-release-msvc.7z"
+          Invoke-WebRequest -Uri $url -OutFile mesa.7z
+          & "C:\Program Files\7-Zip\7z.exe" x mesa.7z -omesa -y | Out-Null
+          $exeDir = "desktop\target\release"
+          Copy-Item mesa\x64\*.dll $exeDir -Force
+          Get-ChildItem $exeDir -Filter *.dll | Select-Object -ExpandProperty Name
+
+      - name: Launch app under selftest and capture screenshots
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public static class Win32 {
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
+            public struct POINT { public int X; public int Y; }
+          }
+          "@
+
+          $exe = Resolve-Path "desktop\target\release\airslice-desktop.exe"
+          $diag = Join-Path $env:RUNNER_TEMP "airslice-selftest.jsonl"
+          $shots = Join-Path $env:RUNNER_TEMP "shots"
+          New-Item -ItemType Directory -Force -Path $shots | Out-Null
+
+          function Save-Shot([string]$name) {
+            Start-Sleep -Milliseconds 300
+            $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+            $bmp.Save((Join-Path $shots $name), [System.Drawing.Imaging.ImageFormat]::Png)
+            $g.Dispose(); $bmp.Dispose()
+            Write-Host "saved $name"
+          }
+
+          $proc = Start-Process -FilePath $exe -ArgumentList @("--selftest", "14", $diag) -PassThru
+          Start-Sleep -Seconds 3
+          Save-Shot "01-connect-idle.png"
+
+          # Park the cursor at known screen positions; the app draws a
+          # crosshair at the egui pointer position, so each shot proves the
+          # input mapping (cursor arrow must sit on the crosshair).
+          foreach ($pos in @(@(300,300), @(960,540), @(1500,700), @(60,40))) {
+            [Win32]::SetCursorPos($pos[0], $pos[1]) | Out-Null
+            Start-Sleep -Milliseconds 700
+            Save-Shot ("02-cursor-{0}-{1}.png" -f $pos[0], $pos[1])
+          }
+
+          # Give the selftest timer time to close the app on its own.
+          Wait-Process -Id $proc.Id -Timeout 40 -ErrorAction SilentlyContinue
+          if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+
+          Get-Content $diag | Select-Object -Last 4
+
+      - name: Verify recorded geometry and pointer alignment
+        run: |
+          $diag = Join-Path $env:RUNNER_TEMP "airslice-selftest.jsonl"
+          $lines = Get-Content $diag
+          if (-not $lines) { throw "no diagnostics were recorded" }
+          $failures = @()
+          foreach ($line in $lines) {
+            $s = $line | ConvertFrom-Json
+            $rect = $s.egui_screen_rect_points
+            if (-not $rect -or $rect[2] -le 0 -or $rect[3] -le 0) { $failures += "egui screen rect invalid: $line"; continue }
+            $cur = $s.os_cursor_pos_px
+            $ptr = $s.egui_pointer_pos_points
+            if ($cur -and $ptr) {
+              $ppp = [double]$s.egui_pixels_per_point
+              $dx = [math]::Abs($cur[0] - $ptr[0] * $ppp)
+              $dy = [math]::Abs($cur[1] - $ptr[1] * $ppp)
+              if ($dx -gt 3 -or $dy -gt 3) {
+                $failures += ("pointer mismatch: os=({0},{1}) egui=({2},{3})" -f $cur[0], $cur[1], $ptr[0], $ptr[1])
+              }
+            }
+          }
+          if ($failures.Count -gt 0) {
+            $failures | ForEach-Object { Write-Host "FAIL: $_" }
+            throw "$($failures.Count) geometry/pointer failures"
+          }
+          Write-Host "geometry and pointer alignment verified against $($lines.Count) samples"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-screenshots
+          path: |
+            ${{ runner.temp }}/shots/*.png
+            ${{ runner.temp }}/airslice-selftest.jsonl
+          if-no-files-found: error
