@@ -41,16 +41,19 @@ fn main() {
 
     // --apply-update is the child half of the self-update dance: apply the
     // staged files, relaunch and exit before any UI is created.
-    let mut args = std::env::args().skip(1);
+    //
+    // Args live in a deque so --fake-phone can PEEK at an optional value
+    // without consuming a following flag.
+    let mut args: std::collections::VecDeque<String> = std::env::args().skip(1).collect();
     let mut share_folder: Option<String> = None;
     let mut selftest: Option<(std::time::Duration, Option<std::path::PathBuf>)> = None;
     let mut fake_phone: Option<String> = None;
     let mut fake_camera = false;
     let mut forced_ppp: Option<f32> = None;
-    while let Some(arg) = args.next() {
+    while let Some(arg) = args.pop_front() {
         match arg.as_str() {
             "--apply-update" => {
-                if let Some(stage_dir) = args.next() {
+                if let Some(stage_dir) = args.pop_front() {
                     updater::apply_update(std::path::Path::new(&stage_dir));
                 }
                 return;
@@ -58,15 +61,15 @@ fn main() {
             // Explorer context menu ("Send with AirSlice"): pin the folder and
             // start hosting right away.
             "--share" => {
-                if let Some(path) = args.next() {
+                if let Some(path) = args.pop_front() {
                     share_folder = Some(path);
                 }
             }
             // CI screenshot runs: run the UI for a bounded time, sampling
             // geometry/input diagnostics for automated layout verification.
             "--selftest" => {
-                let seconds: f64 = args.next().and_then(|v| v.parse().ok()).unwrap_or(8.0);
-                let diag_path = args.next().map(std::path::PathBuf::from);
+                let seconds: f64 = args.pop_front().and_then(|v| v.parse().ok()).unwrap_or(8.0);
+                let diag_path = args.pop_front().map(std::path::PathBuf::from);
                 selftest = Some((
                     std::time::Duration::from_secs_f64(seconds.max(1.0)),
                     diag_path,
@@ -75,9 +78,12 @@ fn main() {
             // End-to-end UI runs without hardware: stand in for the Android
             // server (pairing, listings, a real Live Camera H.264 stream).
             "--fake-phone" => {
-                // Optional PIN argument; never eat a following flag.
-                let next = args.next().filter(|v| !v.starts_with("--"));
-                fake_phone = Some(next.unwrap_or_else(|| "1234".to_string()));
+                // Optional PIN argument; a following flag is left in place.
+                let pin = match args.front() {
+                    Some(value) if !value.starts_with("--") => args.pop_front().unwrap(),
+                    _ => "1234".to_string(),
+                };
+                fake_phone = Some(pin);
             }
             // With --fake-phone: open the Live Camera viewer as soon as the
             // fake pairing completes.
@@ -86,7 +92,7 @@ fn main() {
             }
             // Simulated display scale for layout verification (1.25, 1.5...).
             "--ppp" => {
-                if let Some(value) = args.next().and_then(|v| v.parse::<f32>().ok()) {
+                if let Some(value) = args.pop_front().and_then(|v| v.parse::<f32>().ok()) {
                     forced_ppp = Some(value);
                 }
             }
