@@ -101,10 +101,15 @@ jobs:
             $ptr = $s.egui_pointer_pos_points
             if ($cur -and $ptr) {
               $ppp = [double]$s.egui_pixels_per_point
-              $dx = [math]::Abs($cur[0] - $ptr[0] * $ppp)
-              $dy = [math]::Abs($cur[1] - $ptr[1] * $ppp)
+              $inner = $s.viewport_inner_rect_points
+              # egui reports the pointer in client-relative points; the OS
+              # cursor is a screen-space physical position. The client origin
+              # inside the window (inner_rect.min, from winit) must be the
+              # only difference — anything else is the offset bug.
+              $dx = [math]::Abs($cur[0] - ($ptr[0] * $ppp + $inner[0]))
+              $dy = [math]::Abs($cur[1] - ($ptr[1] * $ppp + $inner[1]))
               if ($dx -gt 3 -or $dy -gt 3) {
-                $failures += ("pointer mismatch: os=({0},{1}) egui=({2},{3})" -f $cur[0], $cur[1], $ptr[0], $ptr[1])
+                $failures += ("pointer mismatch: os=({0},{1}) egui=({2},{3}) inner_min=({4},{5})" -f $cur[0], $cur[1], $ptr[0], $ptr[1], $inner[0], $inner[1])
               }
             }
           }
@@ -115,6 +120,7 @@ jobs:
           Write-Host "geometry and pointer alignment verified against $($lines.Count) samples"
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: desktop-screenshots
           path: |
