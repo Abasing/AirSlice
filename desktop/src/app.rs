@@ -124,7 +124,12 @@ impl SelftestHarness {
     fn sample(
         &mut self,
         ctx: &egui::Context,
-        app_state: Option<(String, bool, bool, Option<(String, String)>)>,
+        app_state: Option<(
+            String,
+            bool,
+            bool,
+            Option<(String, String, Option<(usize, usize, Vec<u8>)>, u64)>,
+        )>,
     ) {
         if self.last_sample.elapsed() < Duration::from_millis(500) {
             return;
