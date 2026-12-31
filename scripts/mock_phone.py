@@ -9,6 +9,7 @@ Then: http://127.0.0.1:<port>/
 import io
 import json
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, unquote
@@ -109,6 +110,29 @@ def thumbnail_png():
         )
 
 
+import threading
+MOCK_STATE = {"camera": "front", "mirror": False, "streaming": False}
+
+def frame_jpeg(index: int, mirror: bool) -> bytes:
+    """Rotating test-pattern frame so the guest preview visibly moves."""
+    from PIL import Image, ImageDraw
+    img = Image.new("RGB", (640, 480), (12, 14, 18))
+    d = ImageDraw.Draw(img)
+    colors = [(230, 60, 60), (60, 200, 90), (70, 110, 230)]
+    c = colors[(index // 15) % 3]
+    band = (index % 15) * 640 // 15
+    d.rectangle((0, 0, 640, 480), fill=(20, 22, 30))
+    for y in range(0, 480, 40):
+        d.line((0, y, 640, y), fill=(34, 38, 50))
+    d.ellipse((band % 700 - 60, 140, band % 700 + 100, 340), fill=c)
+    d.text((16, 16), f"MOCK CAM {index}", fill=(240, 240, 240))
+    if mirror:
+        img = img.transpose(Image.FLIP_LEFT_RIGHT)
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=72)
+    return buf.getvalue()
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):  # keep CI/sandbox output tidy
         pass
@@ -139,6 +163,7 @@ class Handler(BaseHTTPRequestHandler):
                 "isRtl": False,
                 "uploadAllowed": True,
                 "uploadTrusted": True,
+                "cameraAvailable": True,
                 "platform": "android",
             })
         elif route == "/api/files":
@@ -154,6 +179,26 @@ class Handler(BaseHTTPRequestHandler):
                 "formattedTotal": "461.6GB",
                 "usedPercentage": 82.0,
             })
+        elif route == "/api/camera/info":
+            self._json({
+                "active": True,
+                "deviceName": "SM-S908U1",
+                "cameras": ["front", "back"],
+                "camera": MOCK_STATE["camera"],
+                "guestMirror": MOCK_STATE["mirror"],
+                "streamingToGuest": MOCK_STATE["streaming"],
+                "rotation": 0,
+                "profiles": [{"id": "480p30", "label": "480p", "width": 640, "height": 480, "fps": 30}],
+                "qualities": [{"id": "balanced", "label": "Balanced"}],
+            })
+        elif route == "/api/camera/stream":
+            self._send_mjpeg()
+        elif route == "/api/camera/switch" and self.command == "POST":
+            MOCK_STATE["camera"] = "back" if MOCK_STATE["camera"] == "front" else "front"
+            self._json({"success": True, "camera": MOCK_STATE["camera"]})
+        elif route == "/api/camera/guest-mirror" and self.command == "POST":
+            MOCK_STATE["mirror"] = parse_qs(parsed.query).get("mirror", ["true"])[0].lower() == "true"
+            self._json({"success": True, "mirror": MOCK_STATE["mirror"]})
         elif route == "/api/thumbnail":
             self._send(200, "image/png", thumbnail_png())
         elif route in ("/api/download", "/api/stream", "/api/view"):
@@ -174,6 +219,27 @@ class Handler(BaseHTTPRequestHandler):
                 ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon",
             }.get(file.suffix, "application/octet-stream")
             self._send(200, ctype, file.read_bytes())
+
+    def _send_mjpeg(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=airslicecam")
+        self.send_header("Cache-Control", "no-cache, no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        MOCK_STATE["streaming"] = True
+        boundary = b"--airslicecam\r\nContent-Type: image/jpeg\r\nContent-Length: "
+        try:
+            i = 0
+            while True:
+                frame = frame_jpeg(i, MOCK_STATE["mirror"])
+                self.wfile.write(boundary + str(len(frame)).encode() + b"\r\n\r\n")
+                self.wfile.write(frame)
+                self.wfile.write(b"\r\n")
+                self.wfile.flush()
+                i += 1
+                time.sleep(1 / 15)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            MOCK_STATE["streaming"] = False
 
     def do_POST(self):
         route = urlparse(self.path).path

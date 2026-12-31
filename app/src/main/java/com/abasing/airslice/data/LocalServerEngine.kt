@@ -2,6 +2,7 @@ package com.abasing.airslice.data
 
 import android.content.Context
 import android.util.Log
+import com.abasing.airslice.data.camera.LiveCameraManager
 import com.abasing.airslice.domain.model.ApprovalStatus
 import com.abasing.airslice.domain.model.ClientActivityType
 import com.abasing.airslice.domain.model.ServerStatus
@@ -2520,7 +2521,7 @@ class LocalServerEngine @Inject constructor(
      * multipart stream coherent. A dropped connection flips [isOpen] so the
      * manager releases the camera claim.
      */
-    private class GuestMjpegSink(private val out: OutputStream) : LiveCameraManager.GuestCameraSink {
+    private inner class GuestMjpegSink(private val out: OutputStream) : LiveCameraManager.GuestCameraSink {
         private val started = java.util.concurrent.atomic.AtomicBoolean(false)
         @Volatile
         private var open = true
