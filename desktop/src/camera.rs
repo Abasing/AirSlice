@@ -93,7 +93,10 @@ pub fn encode_h264(sample: &H264Sample) -> Result<Vec<u8>, WireError> {
 
 pub fn decode_h264_payload(payload: &[u8]) -> Result<H264Sample, WireError> {
     if payload.len() < 9 {
-        return Err(WireError(format!("H.264 frame too short: {}", payload.len())));
+        return Err(WireError(format!(
+            "H.264 frame too short: {}",
+            payload.len()
+        )));
     }
     let kind = payload[0];
     if kind > H264_DELTA {
@@ -141,8 +144,9 @@ fn read_exact<R: Read>(input: &mut R, buf: &mut [u8]) -> Result<(), WireError> {
             Ok(0) => return Err(WireError("stream ended mid-frame".into())),
             Ok(n) => filled += n,
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock
-                || e.kind() == std::io::ErrorKind::TimedOut =>
+            Err(e)
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    || e.kind() == std::io::ErrorKind::TimedOut =>
             {
                 // Socket read-timeout slices surface as errors; the caller
                 // decides whether they are fatal.
@@ -318,15 +322,27 @@ impl LiveCameraClient {
     }
 
     pub fn phase(&self) -> CameraPhase {
-        self.inner.phase.lock().map(|p| p.clone()).unwrap_or(CameraPhase::Stopped)
+        self.inner
+            .phase
+            .lock()
+            .map(|p| p.clone())
+            .unwrap_or(CameraPhase::Stopped)
     }
 
     pub fn capabilities(&self) -> CameraCapabilities {
-        self.inner.capabilities.lock().map(|c| c.clone()).unwrap_or_default()
+        self.inner
+            .capabilities
+            .lock()
+            .map(|c| c.clone())
+            .unwrap_or_default()
     }
 
     pub fn stats(&self) -> CameraStats {
-        self.inner.stats.lock().map(|s| s.clone()).unwrap_or_default()
+        self.inner
+            .stats
+            .lock()
+            .map(|s| s.clone())
+            .unwrap_or_default()
     }
 
     pub fn rotation(&self) -> u32 {
@@ -334,7 +350,11 @@ impl LiveCameraClient {
     }
 
     pub fn camera_facing(&self) -> String {
-        self.inner.camera_facing.lock().map(|f| f.clone()).unwrap_or_else(|_| "front".into())
+        self.inner
+            .camera_facing
+            .lock()
+            .map(|f| f.clone())
+            .unwrap_or_else(|_| "front".into())
     }
 
     /// Mirror of the displayed image; the phone is the source of truth.
@@ -397,11 +417,7 @@ impl LiveCameraClient {
     /// Test scaffolding: feed a synthetic frame into the render path.
     #[cfg(test)]
     pub fn inject_test_frame(&self, width: usize, height: usize, rgb: Vec<u8>) {
-        let frame = Arc::new(DecodedFrame {
-            width,
-            height,
-            rgb,
-        });
+        let frame = Arc::new(DecodedFrame { width, height, rgb });
         if let Ok(mut guard) = self.inner.latest_frame.lock() {
             *guard = Some(frame);
         }
@@ -648,11 +664,8 @@ impl LiveCameraClient {
         };
 
         // 2. TCP connect + handshake.
-        let stream = TcpStream::connect_timeout(
-            &socket_addr,
-            CONNECT_TIMEOUT,
-        )
-        .map_err(|e| WireError(format!("could not reach the camera stream: {e}")))?;
+        let stream = TcpStream::connect_timeout(&socket_addr, CONNECT_TIMEOUT)
+            .map_err(|e| WireError(format!("could not reach the camera stream: {e}")))?;
         stream.set_nodelay(true).ok();
 
         // 3. Reader + decoder thread owns the read half; writer relay runs
@@ -664,12 +677,15 @@ impl LiveCameraClient {
         let writer_wake_half = stream.try_clone().map_err(|e| WireError(e.to_string()))?;
         let mut write_half = stream;
 
-        send_line(&mut write_half, &serde_json::json!({
-            "type": "hello",
-            "token": grant.token,
-            "name": whoami(),
-            "protocol": PROTOCOL_VERSION,
-        }))?;
+        send_line(
+            &mut write_half,
+            &serde_json::json!({
+                "type": "hello",
+                "token": grant.token,
+                "name": whoami(),
+                "protocol": PROTOCOL_VERSION,
+            }),
+        )?;
 
         let (command_tx, command_rx) = channel::<serde_json::Value>();
         if let Ok(mut guard) = self.inner.command_tx.lock() {
@@ -712,12 +728,7 @@ impl LiveCameraClient {
                 last_ping = now;
             }
             if let Some(sent_at) = pending_ping {
-                let pong_at = self
-                    .inner
-                    .pong_at
-                    .lock()
-                    .ok()
-                    .and_then(|guard| *guard);
+                let pong_at = self.inner.pong_at.lock().ok().and_then(|guard| *guard);
                 if let Some(pong_at) = pong_at {
                     if pong_at > sent_at {
                         let rtt_ms = pong_at.duration_since(sent_at).as_secs_f64() * 1000.0;
@@ -750,7 +761,6 @@ impl LiveCameraClient {
         let _ = reader_thread.join();
         outcome
     }
-
 }
 
 /// Shuts the socket down when dropped. The reader thread exits through many
@@ -764,7 +774,9 @@ impl Drop for ShutdownOnDrop {
 
 fn send_line(stream: &mut TcpStream, value: &serde_json::Value) -> Result<(), WireError> {
     let bytes = encode_json(value)?;
-    stream.write_all(&bytes).map_err(|e| WireError(e.to_string()))?;
+    stream
+        .write_all(&bytes)
+        .map_err(|e| WireError(e.to_string()))?;
     stream.flush().map_err(|e| WireError(e.to_string()))?;
     Ok(())
 }
@@ -834,7 +846,11 @@ impl SessionReader {
                     }
                     let mut rgb = vec![0u8; w * h * 3];
                     i420_to_rgb(w, h, &packed, &mut rgb);
-                    let frame = Arc::new(DecodedFrame { width: w, height: h, rgb });
+                    let frame = Arc::new(DecodedFrame {
+                        width: w,
+                        height: h,
+                        rgb,
+                    });
                     if let Ok(mut guard) = publish_client.inner.latest_frame.lock() {
                         *guard = Some(frame);
                     }
@@ -854,13 +870,19 @@ impl SessionReader {
         outcome
     }
 
-    fn run_session(&self, stream: TcpStream, conv_tx: std::sync::mpsc::SyncSender<(usize, usize, Vec<u8>)>) {
+    fn run_session(
+        &self,
+        stream: TcpStream,
+        conv_tx: std::sync::mpsc::SyncSender<(usize, usize, Vec<u8>)>,
+    ) {
         let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
         let mut reader = FrameReader::new(stream);
         let mut decoder = match Decoder::new() {
             Ok(d) => d,
             Err(e) => {
-                self.client.set_phase(CameraPhase::Failed(format!("H.264 decoder init failed: {e}")));
+                self.client.set_phase(CameraPhase::Failed(format!(
+                    "H.264 decoder init failed: {e}"
+                )));
                 return;
             }
         };
@@ -877,7 +899,9 @@ impl SessionReader {
                 Err(e) => {
                     // Read timeout slices (200ms) surface as errors; only a
                     // real EOF/timeout ends the loop.
-                    if e.0.contains("timed out") && last_frame_at.elapsed() < Duration::from_millis(SESSION_TIMEOUT_MS) {
+                    if e.0.contains("timed out")
+                        && last_frame_at.elapsed() < Duration::from_millis(SESSION_TIMEOUT_MS)
+                    {
                         continue;
                     }
                     if self.stop_flag.load(Ordering::SeqCst) {
@@ -902,7 +926,9 @@ impl SessionReader {
                             if let Ok(mut facing) = self.client.inner.camera_facing.lock() {
                                 *facing = caps.current_camera.clone();
                             }
-                            if let Some(mirror) = message.get("mirrorPreview").and_then(|m| m.as_bool()) {
+                            if let Some(mirror) =
+                                message.get("mirrorPreview").and_then(|m| m.as_bool())
+                            {
                                 self.client.set_mirror_state(mirror);
                             }
                             if let Some(on) = message.get("torch").and_then(|t| t.as_bool()) {
@@ -928,10 +954,16 @@ impl SessionReader {
                                     *facing = camera.to_string();
                                 }
                             }
-                            if let Some(rotation) = message.get("rotation").and_then(|r| r.as_u64()) {
-                                self.client.inner.rotation.store(rotation, Ordering::Relaxed);
+                            if let Some(rotation) = message.get("rotation").and_then(|r| r.as_u64())
+                            {
+                                self.client
+                                    .inner
+                                    .rotation
+                                    .store(rotation, Ordering::Relaxed);
                             }
-                            if let Some(mirror) = message.get("mirrorPreview").and_then(|m| m.as_bool()) {
+                            if let Some(mirror) =
+                                message.get("mirrorPreview").and_then(|m| m.as_bool())
+                            {
                                 self.client.set_mirror_state(mirror);
                             }
                             if let Some(on) = message.get("torch").and_then(|t| t.as_bool()) {
@@ -946,7 +978,9 @@ impl SessionReader {
                             match Decoder::new() {
                                 Ok(d) => decoder = d,
                                 Err(e) => {
-                                    self.client.set_last_error(&format!("H.264 decoder reinit failed: {e}"));
+                                    self.client.set_last_error(&format!(
+                                        "H.264 decoder reinit failed: {e}"
+                                    ));
                                 }
                             }
                             self.client.set_phase(CameraPhase::Streaming);
@@ -964,8 +998,12 @@ impl SessionReader {
                             }
                         }
                         "rotation" => {
-                            if let Some(rotation) = message.get("rotation").and_then(|r| r.as_u64()) {
-                                self.client.inner.rotation.store(rotation, Ordering::Relaxed);
+                            if let Some(rotation) = message.get("rotation").and_then(|r| r.as_u64())
+                            {
+                                self.client
+                                    .inner
+                                    .rotation
+                                    .store(rotation, Ordering::Relaxed);
                             }
                         }
                         "stats" => {
@@ -1038,8 +1076,7 @@ impl SessionReader {
                             // and hand the color conversion to the worker.
                             let slices = yuv.split::<1>()[0];
                             let (sy, su, sv) = slices.strides();
-                            let (y_plane, u_plane, v_plane) =
-                                (slices.y(), slices.u(), slices.v());
+                            let (y_plane, u_plane, v_plane) = (slices.y(), slices.u(), slices.v());
                             let (uw, uh) = (w / 2, h / 2);
                             let mut packed = Vec::with_capacity((3 * w * h) / 2);
                             for row in 0..h {
@@ -1091,10 +1128,7 @@ impl SessionReader {
             Ok(g) => g,
             Err(_) => return,
         };
-        let rollover = guard
-            .as_ref()
-            .map(|rec| rec.sps() != sps)
-            .unwrap_or(false);
+        let rollover = guard.as_ref().map(|rec| rec.sps() != sps).unwrap_or(false);
         if rollover {
             if let Some(mut stale) = guard.take() {
                 drop(guard);
@@ -1103,10 +1137,15 @@ impl SessionReader {
                         if let Ok(mut slot) = self.client.inner.last_recording.lock() {
                             *slot = Some(path.display().to_string());
                         }
-                        self.client.inner.recording_done.fetch_add(1, Ordering::SeqCst);
+                        self.client
+                            .inner
+                            .recording_done
+                            .fetch_add(1, Ordering::SeqCst);
                         self.client.egui_ctx.request_repaint();
                     }
-                    Err(err) => self.client.set_last_error(&format!("Recording failed: {err}")),
+                    Err(err) => self
+                        .client
+                        .set_last_error(&format!("Recording failed: {err}")),
                 }
             }
         }
@@ -1144,20 +1183,36 @@ impl SessionReader {
                     }
                 }
                 Err(err) => {
-                    self.client.inner.record_request.store(false, Ordering::SeqCst);
-                    self.client.set_last_error(&format!("Recording failed: {err}"));
+                    self.client
+                        .inner
+                        .record_request
+                        .store(false, Ordering::SeqCst);
+                    self.client
+                        .set_last_error(&format!("Recording failed: {err}"));
                     return;
                 }
             }
         }
         let (avcc, is_sync) = annexb_to_avcc(&sample.data);
-        let push_result = self.client.inner.recorder.lock().ok().and_then(|mut guard| {
-            guard.as_mut().map(|rec| rec.push(sample.pts_us, avcc, is_sync))
-        });
+        let push_result = self
+            .client
+            .inner
+            .recorder
+            .lock()
+            .ok()
+            .and_then(|mut guard| {
+                guard
+                    .as_mut()
+                    .map(|rec| rec.push(sample.pts_us, avcc, is_sync))
+            });
         if let Some(Err(err)) = push_result {
-            self.client.inner.record_request.store(false, Ordering::SeqCst);
+            self.client
+                .inner
+                .record_request
+                .store(false, Ordering::SeqCst);
             self.client.finish_recording();
-            self.client.set_last_error(&format!("Recording stopped: {err}"));
+            self.client
+                .set_last_error(&format!("Recording stopped: {err}"));
         }
     }
 }
@@ -1172,7 +1227,12 @@ struct StatsWindow {
 
 impl Default for StatsWindow {
     fn default() -> Self {
-        Self { frames: 0, bytes: 0, started: None, last_report: Instant::now() }
+        Self {
+            frames: 0,
+            bytes: 0,
+            started: None,
+            last_report: Instant::now(),
+        }
     }
 }
 
@@ -1225,7 +1285,10 @@ struct CameraGrantResponse {
     port: u16,
 }
 
-fn fetch_camera_info(base_url: &str, cookie: Option<&str>) -> Result<CameraInfoResponse, WireError> {
+fn fetch_camera_info(
+    base_url: &str,
+    cookie: Option<&str>,
+) -> Result<CameraInfoResponse, WireError> {
     let url = format!("{base_url}/api/camera/info");
     let mut request = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(6))
@@ -1247,7 +1310,10 @@ fn fetch_camera_info(base_url: &str, cookie: Option<&str>) -> Result<CameraInfoR
         .map_err(|e| WireError(format!("bad camera info response: {e}")))
 }
 
-fn fetch_camera_grant(base_url: &str, cookie: Option<&str>) -> Result<CameraGrantResponse, WireError> {
+fn fetch_camera_grant(
+    base_url: &str,
+    cookie: Option<&str>,
+) -> Result<CameraGrantResponse, WireError> {
     let url = format!("{base_url}/api/camera/grant");
     let mut request = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(6))
@@ -1269,8 +1335,9 @@ fn fetch_camera_grant(base_url: &str, cookie: Option<&str>) -> Result<CameraGran
 
 fn ureq_error_text(e: &ureq::Error) -> String {
     match e {
-        ureq::Error::Status(code, _) if *code == 401 =>
-            "Authentication failed — re-pair with the phone first.".to_string(),
+        ureq::Error::Status(code, _) if *code == 401 => {
+            "Authentication failed — re-pair with the phone first.".to_string()
+        }
         ureq::Error::Status(code, _) => format!("phone returned HTTP {code}"),
         _ => "connection problem reaching the phone".to_string(),
     }
@@ -1281,11 +1348,7 @@ fn host_of(base_url: &str) -> String {
         .strip_prefix("http://")
         .or_else(|| base_url.strip_prefix("https://"))
         .unwrap_or(base_url);
-    no_scheme
-        .split('/')
-        .next()
-        .unwrap_or(no_scheme)
-        .to_string()
+    no_scheme.split('/').next().unwrap_or(no_scheme).to_string()
 }
 
 /// Strips the HTTP port from an authority so the camera port can be
@@ -1331,7 +1394,11 @@ fn parse_welcome(message: &serde_json::Value) -> CameraCapabilities {
             arr.iter()
                 .filter_map(|q| {
                     let id = q.get("id")?.as_str()?.to_string();
-                    let label = q.get("label").and_then(|l| l.as_str()).unwrap_or("").to_string();
+                    let label = q
+                        .get("label")
+                        .and_then(|l| l.as_str())
+                        .unwrap_or("")
+                        .to_string();
                     Some((id, label))
                 })
                 .collect()
@@ -1346,7 +1413,11 @@ fn parse_welcome(message: &serde_json::Value) -> CameraCapabilities {
         cameras: message
             .get("cameras")
             .and_then(|c| c.as_array())
-            .map(|arr| arr.iter().filter_map(|c| c.as_str().map(String::from)).collect())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|c| c.as_str().map(String::from))
+                    .collect()
+            })
             .unwrap_or_else(|| vec!["front".into(), "back".into()]),
         current_camera: message
             .get("camera")
@@ -1392,7 +1463,11 @@ mod tests {
 
     #[test]
     fn h264_roundtrip() {
-        let sample = H264Sample { kind: H264_KEYFRAME, pts_us: 987_654_321, data: vec![0, 0, 0, 1, 5] };
+        let sample = H264Sample {
+            kind: H264_KEYFRAME,
+            pts_us: 987_654_321,
+            data: vec![0, 0, 0, 1, 5],
+        };
         let encoded = encode_h264(&sample).unwrap();
         let mut reader = FrameReader::new(&encoded[..]);
         let (frame_type, payload) = reader.read_frame().unwrap();
@@ -1484,11 +1559,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let (info_tx, info_rx) = channel::<CameraInfoResponse>();
-        info_tx
-            .send(CameraInfoResponse {
-                active: true,
-            })
-            .unwrap();
+        info_tx.send(CameraInfoResponse { active: true }).unwrap();
 
         // Fake phone: accept, validate hello, emit welcome, stream frames.
         let phone = std::thread::spawn(move || {
@@ -1520,7 +1591,9 @@ mod tests {
                 "type": "stream-start", "camera": "front",
                 "width": 160, "height": 120, "fps": 30, "rotation": 0, "bitrate": 4_000_000
             });
-            writer.write_all(&encode_json(&stream_start).unwrap()).unwrap();
+            writer
+                .write_all(&encode_json(&stream_start).unwrap())
+                .unwrap();
 
             let mut encoder = Encoder::new().unwrap();
             let (w, h) = (160usize, 120usize);
@@ -1534,22 +1607,27 @@ mod tests {
                     px[1] = color.1;
                     px[2] = color.2;
                 }
-                let yuv = YUVBuffer::from_rgb8_source(openh264::formats::RgbSliceU8::new(
-                    &rgb,
-                    (w, h),
-                ));
+                let yuv =
+                    YUVBuffer::from_rgb8_source(openh264::formats::RgbSliceU8::new(&rgb, (w, h)));
                 let encoded = encoder.encode(&yuv).unwrap();
                 let mut bitstream = Vec::new();
                 encoded.write_vec(&mut bitstream);
-                let kind = if frame_index % 5 == 0 { H264_KEYFRAME } else { H264_DELTA };
+                let kind = if frame_index % 5 == 0 {
+                    H264_KEYFRAME
+                } else {
+                    H264_DELTA
+                };
                 // The client may already be gone under parallel test load; a
                 // failed write just ends the stream instead of poisoning the
                 // whole suite.
-                let _ = writer.write_all(&encode_h264(&H264Sample {
-                    kind,
-                    pts_us: frame_index * 33_333,
-                    data: bitstream,
-                }).unwrap());
+                let _ = writer.write_all(
+                    &encode_h264(&H264Sample {
+                        kind,
+                        pts_us: frame_index * 33_333,
+                        data: bitstream,
+                    })
+                    .unwrap(),
+                );
                 frame_index += 1;
             }
             // Answer pings briefly so the writer does not kill the session.
@@ -1744,8 +1822,9 @@ mod tests {
                     let camera_state = Arc::clone(&camera_cam);
                     let phone_flip = Arc::clone(&flip_cam);
                     std::thread::spawn(move || {
-
-                        let Ok(write_half) = stream.try_clone() else { return };
+                        let Ok(write_half) = stream.try_clone() else {
+                            return;
+                        };
                         let mut writer = write_half;
                         let _ = stream.set_read_timeout(Some(Duration::from_millis(20)));
                         let mut reader = FrameReader::new(stream);
@@ -1762,11 +1841,10 @@ mod tests {
                         if frame_type != FRAME_JSON {
                             return;
                         }
-                        let hello: serde_json::Value =
-                            match serde_json::from_slice(&payload) {
-                                Ok(v) => v,
-                                Err(_) => return,
-                            };
+                        let hello: serde_json::Value = match serde_json::from_slice(&payload) {
+                            Ok(v) => v,
+                            Err(_) => return,
+                        };
                         if hello["type"] != "hello" {
                             return;
                         }
@@ -1774,22 +1852,30 @@ mod tests {
                         let token = hello["token"].as_str().unwrap_or_default().to_string();
                         let redeemed = {
                             let mut grants = issued.lock().unwrap();
-                            grants.iter().position(|t| *t == token)
+                            grants
+                                .iter()
+                                .position(|t| *t == token)
                                 .map(|i| grants.remove(i))
                                 .is_some()
                         };
                         if !redeemed {
-                            let _ = writer.write_all(&encode_json(&serde_json::json!({
-                                "type": "error", "error": "Invalid or expired camera grant"
-                            })).unwrap());
+                            let _ = writer.write_all(
+                                &encode_json(&serde_json::json!({
+                                    "type": "error", "error": "Invalid or expired camera grant"
+                                }))
+                                .unwrap(),
+                            );
                             let _ = writer.shutdown(std::net::Shutdown::Both);
                             return;
                         }
                         // One-shot preemption-window rejection.
                         if let Some(message) = reject_next.lock().unwrap().take() {
-                            let _ = writer.write_all(&encode_json(&serde_json::json!({
-                                "type": "error", "error": message
-                            })).unwrap());
+                            let _ = writer.write_all(
+                                &encode_json(&serde_json::json!({
+                                    "type": "error", "error": message
+                                }))
+                                .unwrap(),
+                            );
                             let _ = writer.shutdown(std::net::Shutdown::Both);
                             return;
                         }
@@ -1826,15 +1912,16 @@ mod tests {
                                             };
                                         match message["type"].as_str().unwrap_or("") {
                                             "start" => {
-                                                let _ = writer.write_all(&encode_json(
-                                                    &serde_json::json!({
+                                                let _ = writer.write_all(
+                                                    &encode_json(&serde_json::json!({
                                                         "type": "stream-start",
                                                         "camera": message["camera"], "width": 160,
                                                         "height": 120, "fps": 30,
                                                         "rotation": 0, "bitrate": 500_000,
                                                         "mirrorPreview": true
-                                                    }),
-                                                ).unwrap());
+                                                    }))
+                                                    .unwrap(),
+                                                );
                                                 streaming = true;
                                             }
                                             // Faithful to LiveCameraManager: a
@@ -1842,7 +1929,8 @@ mod tests {
                                             // (fresh stream-start) and keeps
                                             // streaming.
                                             "switch-camera" => {
-                                                let target = message["camera"].as_str().unwrap_or("back");
+                                                let target =
+                                                    message["camera"].as_str().unwrap_or("back");
                                                 *camera_state.lock().unwrap() = target.to_string();
                                                 let _ = writer.write_all(&encode_json(
                                                     &serde_json::json!({
@@ -1857,18 +1945,23 @@ mod tests {
                                             // Faithful to setMirrorPreview: store
                                             // and broadcast the shared state.
                                             "set-mirror" => {
-                                                let mirror = message["mirror"].as_bool().unwrap_or(true);
+                                                let mirror =
+                                                    message["mirror"].as_bool().unwrap_or(true);
                                                 *mirror_state.lock().unwrap() = Some(mirror);
-                                                let _ = writer.write_all(&encode_json(
-                                                    &serde_json::json!({
+                                                let _ = writer.write_all(
+                                                    &encode_json(&serde_json::json!({
                                                         "type": "mirror", "mirror": mirror
-                                                    }),
-                                                ).unwrap());
+                                                    }))
+                                                    .unwrap(),
+                                                );
                                             }
                                             "ping" => {
-                                                let _ = writer.write_all(&encode_json(
-                                                    &serde_json::json!({"type": "pong"}),
-                                                ).unwrap());
+                                                let _ = writer.write_all(
+                                                    &encode_json(
+                                                        &serde_json::json!({"type": "pong"}),
+                                                    )
+                                                    .unwrap(),
+                                                );
                                             }
                                             "stop" => return,
                                             _ => {}
@@ -1886,9 +1979,12 @@ mod tests {
                             // A pending phone-side flip (the phone's own
                             // Flip button) is broadcast to the desktop.
                             if let Some(mirror) = phone_flip.lock().unwrap().take() {
-                                let _ = writer.write_all(&encode_json(
-                                    &serde_json::json!({"type": "mirror", "mirror": mirror}),
-                                ).unwrap());
+                                let _ = writer.write_all(
+                                    &encode_json(
+                                        &serde_json::json!({"type": "mirror", "mirror": mirror}),
+                                    )
+                                    .unwrap(),
+                                );
                             }
                             if streaming && frame_index < 400 {
                                 if let Some(sample) = encode_test_frame(&mut encoder, frame_index) {
@@ -1901,13 +1997,14 @@ mod tests {
                                             cfg.extend_from_slice(&sps);
                                             cfg.extend_from_slice(&[0, 0, 0, 1]);
                                             cfg.extend_from_slice(&pps);
-                                            let _ = writer.write_all(&encode_h264(
-                                                &H264Sample {
+                                            let _ = writer.write_all(
+                                                &encode_h264(&H264Sample {
                                                     kind: H264_CONFIG,
                                                     pts_us: sample.pts_us,
                                                     data: cfg,
-                                                },
-                                            ).unwrap());
+                                                })
+                                                .unwrap(),
+                                            );
                                             config_sent = true;
                                         }
                                     }
@@ -1950,8 +2047,16 @@ mod tests {
         let encoded = encoder.encode(&yuv).ok()?;
         let mut bitstream = Vec::new();
         encoded.write_vec(&mut bitstream);
-        let kind = if index % 5 == 0 { H264_KEYFRAME } else { H264_DELTA };
-        Some(H264Sample { kind, pts_us: index * 33_333, data: bitstream })
+        let kind = if index % 5 == 0 {
+            H264_KEYFRAME
+        } else {
+            H264_DELTA
+        };
+        Some(H264Sample {
+            kind,
+            pts_us: index * 33_333,
+            data: bitstream,
+        })
     }
 
     fn wait_for_streaming(client: &LiveCameraClient, seconds: u64) -> CameraStats {
@@ -1972,7 +2077,6 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
     }
-
 
     /// Decoder isolation against a committed known-good stream: the fixture
     /// is three solid-color frames (red, green, blue) generated once on
@@ -1998,11 +2102,8 @@ mod tests {
 
         let mut decoder = Decoder::new().expect("decoder");
         // YUV rounding costs a few LSBs; the hue must stay exact.
-        let expected: [(u8, [usize; 3]); 3] = [
-            (b'R', [0, 1, 2]),
-            (b'G', [1, 0, 2]),
-            (b'B', [2, 0, 1]),
-        ];
+        let expected: [(u8, [usize; 3]); 3] =
+            [(b'R', [0, 1, 2]), (b'G', [1, 0, 2]), (b'B', [2, 0, 1])];
         for (index, frame) in frames.iter().enumerate() {
             let yuv = decoder
                 .decode(frame)
@@ -2049,6 +2150,54 @@ mod tests {
         client.stop();
     }
 
+    /// The `--fake-phone --fake-camera` CI screenshot path must decode the
+    /// colored pattern, not black frames: this pins the evidence pipeline that
+    /// the visual workflow relies on.
+    #[test]
+    fn fake_phone_camera_stream_decodes_colored_pixels() {
+        let phone = crate::fake_phone::FakePhone::start("1234".to_string());
+        let client =
+            LiveCameraClient::start(&phone.base_url, Some("1234"), egui::Context::default());
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            assert!(
+                Instant::now() < deadline,
+                "fake camera never reached Streaming (phase: {:?})",
+                client.phase()
+            );
+            if matches!(client.phase(), CameraPhase::Streaming) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // Wait for a decoded frame, then require non-black content.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let frame = client.latest_frame();
+            if let Some(frame) = frame {
+                assert!(
+                    frame.width == 480 && frame.height == 270,
+                    "unexpected frame size {}x{}",
+                    frame.width,
+                    frame.height
+                );
+                assert!(
+                    frame.rgb[0..3] != [0, 0, 0],
+                    "decoded fake-camera frame is black: {:?}",
+                    &frame.rgb[0..3]
+                );
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no frame decoded (stats: {:?})",
+                client.stats()
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        client.stop();
+    }
+
     /// The phone can legitimately reject a reconnecting desktop with
     /// "already streaming" during its 3s stall-preemption window. The
     /// desktop must keep retrying and recover, not declare permanent death.
@@ -2091,7 +2240,10 @@ mod tests {
         let phone = FakePhone::start();
         let client = LiveCameraClient::start(&phone.base_url, None, egui::Context::default());
         wait_for_streaming(&client, 20);
-        assert!(client.mirror(), "welcome mirrorPreview=true must land as the initial state");
+        assert!(
+            client.mirror(),
+            "welcome mirrorPreview=true must land as the initial state"
+        );
 
         // Desktop side flip: command out, broadcast back, state applied.
         client.toggle_mirror();
@@ -2099,7 +2251,10 @@ mod tests {
         while client.mirror() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(50));
         }
-        assert!(!client.mirror(), "desktop mirror state must follow its own toggle");
+        assert!(
+            !client.mirror(),
+            "desktop mirror state must follow its own toggle"
+        );
         let deadline = Instant::now() + Duration::from_secs(10);
         while phone.mirror_state.lock().unwrap().is_none() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(50));
@@ -2117,7 +2272,10 @@ mod tests {
         while !client.mirror() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(50));
         }
-        assert!(client.mirror(), "desktop mirror must follow the phone's broadcast");
+        assert!(
+            client.mirror(),
+            "desktop mirror must follow the phone's broadcast"
+        );
         client.stop();
     }
 
@@ -2136,7 +2294,11 @@ mod tests {
         while client.camera_facing() != "back" && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(50));
         }
-        assert_eq!(client.camera_facing(), "back", "stream-start must update the facing");
+        assert_eq!(
+            client.camera_facing(),
+            "back",
+            "stream-start must update the facing"
+        );
         assert_eq!(*phone.camera_state.lock().unwrap(), "back");
 
         // The stream must continue after the rebind (frames keep arriving).
@@ -2181,10 +2343,16 @@ mod tests {
             if let Some(path) = client.take_last_recording() {
                 break path;
             }
-            assert!(Instant::now() < deadline, "finished recording was never reported");
+            assert!(
+                Instant::now() < deadline,
+                "finished recording was never reported"
+            );
             std::thread::sleep(Duration::from_millis(50));
         };
-        assert!(std::path::Path::new(&path).exists(), "recording missing at {path}");
+        assert!(
+            std::path::Path::new(&path).exists(),
+            "recording missing at {path}"
+        );
 
         let file = std::fs::File::open(&path).unwrap();
         let reader = mp4::Mp4Reader::read_header(
@@ -2194,7 +2362,10 @@ mod tests {
         .expect("the recording must parse as MP4");
         let track = reader.tracks().values().next().expect("video track");
         assert_eq!(track.track_type().ok(), Some(mp4::TrackType::Video));
-        assert!(track.sample_count() >= 25, "every fed frame must be a stored sample");
+        assert!(
+            track.sample_count() >= 25,
+            "every fed frame must be a stored sample"
+        );
         assert!(matches!(track.media_type(), Ok(mp4::MediaType::H264)));
         client.stop();
     }
@@ -2221,8 +2392,14 @@ mod config_repro {
 
         // The desktop's config = the first frame's SPS+PPS NALs.
         let nals = crate::camera_recorder::annexb_nalus(frames[0]);
-        let sps = nals.iter().find(|n| n.first().map(|b| b & 0x1F) == Some(7)).unwrap();
-        let pps = nals.iter().find(|n| n.first().map(|b| b & 0x1F) == Some(8)).unwrap();
+        let sps = nals
+            .iter()
+            .find(|n| n.first().map(|b| b & 0x1F) == Some(7))
+            .unwrap();
+        let pps = nals
+            .iter()
+            .find(|n| n.first().map(|b| b & 0x1F) == Some(8))
+            .unwrap();
         let mut config = vec![0, 0, 0, 1];
         config.extend_from_slice(sps);
         config.extend_from_slice(&[0, 0, 0, 1]);
@@ -2238,7 +2415,11 @@ mod config_repro {
             let mut rgb = vec![0u8; w * h * 3];
             yuv.write_rgb8(&mut rgb);
             println!("round {round}: {}x{} px {:?}", w, h, &rgb[0..3]);
-            assert!(rgb[0] > 180, "round {round} must stay red, got {:?}", &rgb[0..3]);
+            assert!(
+                rgb[0] > 180,
+                "round {round} must stay red, got {:?}",
+                &rgb[0..3]
+            );
         }
     }
 }
