@@ -42,6 +42,7 @@ fn main() {
     // staged files, relaunch and exit before any UI is created.
     let mut args = std::env::args().skip(1);
     let mut share_folder: Option<String> = None;
+    let mut selftest: Option<(std::time::Duration, Option<std::path::PathBuf>)> = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--apply-update" => {
@@ -56,6 +57,16 @@ fn main() {
                 if let Some(path) = args.next() {
                     share_folder = Some(path);
                 }
+            }
+            // CI screenshot runs: run the UI for a bounded time, sampling
+            // geometry/input diagnostics for automated layout verification.
+            "--selftest" => {
+                let seconds: f64 = args.next().and_then(|v| v.parse().ok()).unwrap_or(8.0);
+                let diag_path = args.next().map(std::path::PathBuf::from);
+                selftest = Some((
+                    std::time::Duration::from_secs_f64(seconds.max(1.0)),
+                    diag_path,
+                ));
             }
             // Tolerate a bare path being dragged onto the exe.
             _ => {
@@ -87,7 +98,10 @@ fn main() {
         ..Default::default()
     };
 
-    let launch = app::LaunchOptions { share_folder };
+    let launch = app::LaunchOptions {
+        share_folder,
+        selftest,
+    };
     if let Err(err) = eframe::run_native(
         "AirSlice",
         options,

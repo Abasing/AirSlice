@@ -20,6 +20,7 @@ use crate::theme::*;
 use crate::thumb::ThumbCache;
 use crate::updater::UpdateUiState;
 use eframe::egui;
+use egui::Pos2;
 use std::collections::HashSet;
 use std::io::BufRead;
 use std::process::Command;
@@ -107,16 +108,95 @@ impl AppShared {
     }
 }
 
+/// Driven by the `--selftest <seconds> [diag.json]` CLI flag: writes window
+/// geometry and pointer-alignment samples while the app runs, so a
+/// screenshot run on a real Windows desktop proves both the layout and the
+/// input mapping instead of hoping they are right.
+struct SelftestHarness {
+    started: Instant,
+    duration: Duration,
+    diag_path: Option<std::path::PathBuf>,
+    last_sample: Instant,
+}
+
+impl SelftestHarness {
+    fn sample(&mut self, ctx: &egui::Context) {
+        if self.last_sample.elapsed() < Duration::from_millis(500) {
+            return;
+        }
+        self.last_sample = Instant::now();
+        let geometry = ctx.input(|i| {
+            (
+                i.viewport().inner_rect,
+                i.viewport().outer_rect,
+                i.viewport().native_pixels_per_point,
+                i.pointer.latest_pos(),
+            )
+        });
+        let (inner, outer, native_ppp, pointer) = geometry;
+        let rect_to_json = |r: Option<egui::Rect>| r.map(|r| {
+            serde_json::json!([r.min.x, r.min.y, r.max.x, r.max.y])
+        });
+        let sample = serde_json::json!({
+            "t_sec": self.started.elapsed().as_secs_f64(),
+            "egui_pixels_per_point": ctx.pixels_per_point(),
+            "native_pixels_per_point": native_ppp,
+            "egui_screen_rect_points": ctx.input(|i| rect_to_json(Some(i.raw.screen_rect.unwrap_or(egui::Rect::NOTHING)))),
+            "viewport_inner_rect_points": rect_to_json(inner),
+            "viewport_outer_rect_points": rect_to_json(outer),
+            "egui_pointer_pos_points": pointer.map(|p| [p.x, p.y]),
+            "os_cursor_pos_px": os_cursor_px(),
+        });
+        if let Some(path) = &self.diag_path {
+            if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+                use std::io::Write as _;
+                let _ = writeln!(file, "{sample}");
+            }
+        } else {
+            println!("{sample}");
+        }
+    }
+
+    fn expired(&self) -> bool {
+        self.started.elapsed() >= self.duration
+    }
+}
+
+/// Physical-pixel cursor position straight from the OS, next to the egui
+/// pointer position in the same sample: equal values prove the input path
+/// maps the cursor where it really is.
+#[cfg(windows)]
+fn os_cursor_px() -> (i32, i32) {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut pt = POINT { x: 0, y: 0 };
+    unsafe {
+        GetCursorPos(&mut pt);
+    }
+    (pt.x, pt.y)
+}
+
+#[cfg(not(windows))]
+fn os_cursor_px() -> (i32, i32) {
+    (-1, -1)
+}
+
 /// Startup flags (currently: --share <folder> from the installer's Explorer
 /// context menu, which pins the folder and starts hosting right away).
 #[derive(Default)]
 pub struct LaunchOptions {
     pub share_folder: Option<String>,
+    /// `--selftest <seconds> [diag.json]`: run the UI for a bounded time,
+    /// sampling geometry/input diagnostics for screenshot verification.
+    pub selftest: Option<(Duration, Option<std::path::PathBuf>)>,
 }
 
 pub struct AirSliceApp {
     shared: Arc<Mutex<AppShared>>,
     ctx: egui::Context,
+    /// Headless verification harness: periodic geometry/input diagnostics and
+    /// a timed exit, driven by `--selftest` from CI screenshot runs.
+    selftest: Option<SelftestHarness>,
     player: Option<MpvPlayer>,
     volume: f32,
     discovery: DiscoveryHandle,
@@ -160,6 +240,12 @@ impl AirSliceApp {
         let mut app = Self {
             shared: Arc::new(Mutex::new(AppShared::new())),
             ctx: cc.egui_ctx.clone(),
+            selftest: launch.selftest.map(|(duration, diag_path)| SelftestHarness {
+                started: Instant::now(),
+                duration,
+                diag_path,
+                last_sample: Instant::now(),
+            }),
             player: None,
             volume,
             discovery: DiscoveryHandle::start(),
@@ -937,6 +1023,13 @@ fn open_in_browser(url: &str) {
 
 impl eframe::App for AirSliceApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if let Some(harness) = self.selftest.as_mut() {
+            harness.sample(ctx);
+            if harness.expired() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                ctx.request_repaint();
+            }
+        }
         self.sync_player();
 
         let screen = self
@@ -1053,6 +1146,69 @@ impl eframe::App for AirSliceApp {
             }
         }
         self.ui_toast(ui);
+        if self.selftest.is_some() {
+            self.paint_selftest_ruler(ui);
+        }
+    }
+}
+
+impl AirSliceApp {
+    /// Visual input-alignment proof for `--selftest` runs: a crosshair drawn
+    /// at egui's pointer position plus edge ticks every 50 logical px. On a
+    /// correct build the OS cursor arrow sits exactly on the crosshair in a
+    /// screenshot; an offset between them is measurable directly.
+    fn paint_selftest_ruler(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let screen = ctx.input(|i| i.raw.screen_rect.unwrap_or(egui::Rect::NOTHING));
+        let pointer = ctx.input(|i| i.pointer.latest_pos());
+        let painter = ui.painter().clone();
+        for y in (0..=screen.height() as i32).step_by(50) {
+            let major = y % 100 == 0;
+            painter.line_segment(
+                [
+                    Pos2::new(screen.left() + if major { 0.0 } else { 4.0 }, y as f32),
+                    Pos2::new(screen.left() + if major { 18.0 } else { 10.0 }, y as f32),
+                ],
+                egui::Stroke::new(1.0, egui::Color32::from_rgb(0, 200, 80)),
+            );
+            if major {
+                painter.text(
+                    Pos2::new(screen.left() + 22.0, y as f32),
+                    egui::Align2::LEFT_CENTER,
+                    y.to_string(),
+                    egui::FontId::monospace(10.0),
+                    egui::Color32::from_rgb(0, 200, 80),
+                );
+            }
+        }
+        for x in (0..=screen.width() as i32).step_by(50) {
+            let major = x % 100 == 0;
+            painter.line_segment(
+                [
+                    Pos2::new(x as f32, screen.top() + if major { 0.0 } else { 4.0 }),
+                    Pos2::new(x as f32, screen.top() + if major { 18.0 } else { 10.0 }),
+                ],
+                egui::Stroke::new(1.0, egui::Color32::from_rgb(0, 200, 80)),
+            );
+        }
+        if let Some(p) = pointer {
+            painter.line_segment(
+                [Pos2::new(p.x - 14.0, p.y), Pos2::new(p.x + 14.0, p.y)],
+                egui::Stroke::new(1.5, egui::Color32::from_rgb(255, 80, 40)),
+            );
+            painter.line_segment(
+                [Pos2::new(p.x, p.y - 14.0), Pos2::new(p.x, p.y + 14.0)],
+                egui::Stroke::new(1.5, egui::Color32::from_rgb(255, 80, 40)),
+            );
+            painter.text(
+                Pos2::new(p.x + 16.0, p.y - 16.0),
+                egui::Align2::LEFT_BOTTOM,
+                format!("egui pointer {:.0},{:.0}", p.x, p.y),
+                egui::FontId::monospace(10.0),
+                egui::Color32::from_rgb(255, 80, 40),
+            );
+        }
+        let _ = &screen;
     }
 }
 
