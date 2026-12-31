@@ -59,6 +59,14 @@ jobs:
             [Win32]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)  # LEFTUP
             Start-Sleep -Milliseconds 400
           }
+          # The runner pops Edge's first-run wizard mid-run and steals the
+          # clicks; kill it and re-focus the app before every click sequence.
+          function Focus-App {
+            Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep -Milliseconds 300
+            (New-Object -ComObject WScript.Shell).AppActivate("AirSlice") | Out-Null
+            Start-Sleep -Milliseconds 400
+          }
 
           $exe = Resolve-Path "desktop\target\release\airslice-desktop.exe"
           $tmp = $env:RUNNER_TEMP
@@ -87,6 +95,7 @@ jobs:
           [Win32]::SetCursorPos(300, 300) | Out-Null
           Save-Shot "11-browse-cursor300.png"
           # Click the first media card ("Camera") to enter the folder view.
+          Focus-App
           Click-At 465 443
           Save-Shot "12-browse-folder.png"
           # Back out via the Up chip (top-left of the toolbar).
@@ -111,6 +120,7 @@ jobs:
           Start-Sleep -Milliseconds 700
           Save-Shot "22-camera-cursor960.png"
           # Record: click the Record pill, let frames land in the file, stop.
+          Focus-App
           Click-At 319 673
           Save-Shot "23-camera-recording.png"
           Start-Sleep -Seconds 2
