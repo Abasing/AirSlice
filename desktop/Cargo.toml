@@ -23,7 +23,7 @@ mp4 = "0.14"
 
 [target.'cfg(windows)'.dependencies]
 # GetSystemMetrics (dock-pill placement) and GetLocalTime (recording names).
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_SystemInformation"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_SystemInformation", "Win32_Graphics_Dwm"] }
 
 [build-dependencies]
 winresource = "0.1"

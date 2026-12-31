@@ -1,0 +1,396 @@
+// Reusable controls styled 1:1 after the Guest Web UI (style.css).
+// Each control cites the CSS rule it reproduces.
+
+use super::icons::Icon;
+pub use super::tokens::pill_radius;
+use super::tokens::*;
+use eframe::egui::{self, Color32, Sense, Stroke};
+
+/// `.filter-pill` (style.css 649-685): 28px min pill, active = white on black.
+pub fn filter_pill(ui: &mut egui::Ui, label: &str, active: bool) -> bool {
+    let text = egui::RichText::new(label).size(T_SECONDARY);
+    let text = if active {
+        text.strong().color(INK)
+    } else {
+        text.color(TEXT_2)
+    };
+    let fill = if active {
+        WHITE
+    } else {
+        Color32::from_rgba_unmultiplied(28, 28, 30, 217)
+    };
+    let stroke = if active {
+        Stroke::new(0.5, WHITE)
+    } else {
+        Stroke::new(0.5, HAIRLINE)
+    };
+    ui.add(
+        egui::Button::new(text)
+            .fill(fill)
+            .stroke(stroke)
+            .corner_radius(pill_radius(FILTER_MIN_H))
+            .min_size(egui::vec2(0.0, FILTER_MIN_H)),
+    )
+    .clicked()
+}
+
+/// `.sort-segmented` (style.css 2034-2082): surface-1 shell, active = surface-3.
+pub fn sort_segmented(ui: &mut egui::Ui, options: &[&str], selected: usize) -> Option<usize> {
+    let mut picked = None;
+    egui::Frame::default()
+        .fill(SURFACE_1)
+        .stroke(Stroke::new(0.5, HAIRLINE_STRONG))
+        .corner_radius(pill_radius(FILTER_MIN_H))
+        .inner_margin(egui::Margin::same(3))
+        .show(ui, |ui| {
+            ui.style_mut().spacing.item_spacing = egui::vec2(2.0, 0.0);
+            for (index, option) in options.iter().enumerate() {
+                let active = index == selected;
+                let text = egui::RichText::new(*option).size(T_MICRO);
+                let text = if active {
+                    text.strong().color(TEXT_1)
+                } else {
+                    text.color(TEXT_2)
+                };
+                let fill = if active {
+                    SURFACE_3
+                } else {
+                    Color32::TRANSPARENT
+                };
+                if ui
+                    .add(
+                        egui::Button::new(text)
+                            .fill(fill)
+                            .corner_radius(pill_radius(FILTER_MIN_H))
+                            .min_size(egui::vec2(0.0, FILTER_MIN_H)),
+                    )
+                    .clicked()
+                {
+                    picked = Some(index);
+                }
+            }
+        });
+    picked
+}
+
+/// `.sort-dir` (style.css 2066-2082): 28px circle, blue arrow glyph.
+pub fn sort_dir_button(ui: &mut egui::Ui, ascending: bool) -> bool {
+    let size = FILTER_MIN_H;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let color = if response.hovered() { TEXT_1 } else { BLUE };
+        let painter = ui.painter_at(rect);
+        if response.hovered() {
+            painter.rect_filled(
+                rect,
+                pill_radius(size),
+                Color32::from_rgba_unmultiplied(255, 255, 255, 20),
+            );
+        }
+        let icon = if ascending {
+            Icon::ArrowUp
+        } else {
+            Icon::ArrowDown
+        };
+        Icon::draw(icon, &painter, rect.center(), 14.0, color);
+    }
+    response.clicked()
+}
+
+/// `.btn-pairing` / `.btn-refresh` (style.css 261-278, 2101-2118): round
+/// hairline-bordered icon button; `live` adds the green Live Camera state.
+pub fn round_icon_button(ui: &mut egui::Ui, icon: Icon, live: bool) -> bool {
+    let size = NAV_ICON_BUTTON;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let (bg, fg, border) = if live {
+            (
+                Color32::TRANSPARENT,
+                GREEN,
+                Stroke::new(0.5, Color32::from_rgba_unmultiplied(48, 209, 88, 128)),
+            )
+        } else if response.hovered() {
+            (SURFACE_2, TEXT_1, Stroke::new(0.5, HAIRLINE_STRONG))
+        } else {
+            (SURFACE_1, TEXT_2, Stroke::new(0.5, HAIRLINE))
+        };
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, pill_radius(size), bg);
+        painter.rect_stroke(rect, pill_radius(size), border, egui::StrokeKind::Inside);
+        Icon::draw(icon, &painter, rect.center(), 16.0, fg);
+    }
+    response.clicked()
+}
+
+/// `.search-input` (style.css 413-436): capsule, dark fill, hairline border,
+/// focus = surface-2 + blue border. Returns Some(()) on Enter.
+pub fn capsule_input(ui: &mut egui::Ui, text: &mut String, hint: &str, width: f32) -> bool {
+    let saved = ui.visuals().clone();
+    {
+        let v = ui.visuals_mut();
+        for w in [
+            &mut v.widgets.inactive,
+            &mut v.widgets.hovered,
+            &mut v.widgets.active,
+        ] {
+            w.bg_fill = Color32::from_rgba_unmultiplied(28, 28, 30, 230);
+            w.bg_stroke = Stroke::new(0.5, HAIRLINE);
+            w.fg_stroke = Stroke::new(1.0, TEXT_1);
+            w.corner_radius = pill_radius(SEARCH_MIN_H);
+        }
+        v.widgets.hovered.bg_fill = SURFACE_2;
+        v.widgets.active.bg_fill = SURFACE_2;
+        v.widgets.active.bg_stroke =
+            Stroke::new(0.5, Color32::from_rgba_unmultiplied(10, 132, 255, 153));
+    }
+    let entered = egui::TextEdit::singleline(text)
+        .hint_text(hint)
+        .desired_width(width)
+        .min_size(egui::vec2(0.0, SEARCH_MIN_H))
+        .font(egui::TextStyle::Body)
+        .show(ui);
+    *ui.visuals_mut() = saved;
+    entered.response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+}
+
+/// `.btn-primary-ios` (style.css 284-314): blue 44px pill.
+pub fn primary_blue_button(ui: &mut egui::Ui, label: &str, height: f32) -> bool {
+    let width = ui.available_width();
+    let text = egui::RichText::new(label)
+        .size(T_BODY)
+        .strong()
+        .color(WHITE);
+    ui.add(
+        egui::Button::new(text)
+            .fill(BLUE)
+            .corner_radius(pill_radius(height))
+            .min_size(egui::vec2(width, height)),
+    )
+    .clicked()
+}
+
+/// `.btn-secondary` (style.css 348-363): full-width surface-2 pill.
+pub fn secondary_button(ui: &mut egui::Ui, label: &str, height: f32) -> bool {
+    let width = ui.available_width();
+    let text = egui::RichText::new(label)
+        .size(T_BODY)
+        .strong()
+        .color(TEXT_1);
+    ui.add(
+        egui::Button::new(text)
+            .fill(SURFACE_2)
+            .stroke(Stroke::new(0.5, HAIRLINE_STRONG))
+            .corner_radius(pill_radius(height))
+            .min_size(egui::vec2(width, height)),
+    )
+    .clicked()
+}
+
+/// `.btn-ghost` (style.css 316-346): transparent pill with hairline border.
+pub fn ghost_button(ui: &mut egui::Ui, label: &str, height: f32) -> bool {
+    let text = egui::RichText::new(label).size(T_BODY).color(TEXT_1);
+    ui.add(
+        egui::Button::new(text)
+            .fill(Color32::from_rgba_unmultiplied(28, 28, 30, 217))
+            .stroke(Stroke::new(0.5, HAIRLINE))
+            .corner_radius(pill_radius(height))
+            .min_size(egui::vec2(0.0, height)),
+    )
+    .clicked()
+}
+
+/// `.btn-nav-back` (style.css 496-517): 36px "Back" pill with chevron.
+pub fn back_button(ui: &mut egui::Ui, label: &str) -> bool {
+    let height = NAV_ICON_BUTTON;
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(80.0, height), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let bg = if response.hovered() {
+            SURFACE_2
+        } else {
+            Color32::from_rgba_unmultiplied(28, 28, 30, 217)
+        };
+        let fg = if response.hovered() { TEXT_1 } else { TEXT_1 };
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, pill_radius(height), bg);
+        painter.rect_stroke(
+            rect,
+            pill_radius(height),
+            Stroke::new(0.5, HAIRLINE),
+            egui::StrokeKind::Inside,
+        );
+        Icon::draw(
+            Icon::ChevronLeft,
+            &painter,
+            egui::pos2(rect.left() + 16.0, rect.center().y),
+            14.0,
+            fg,
+        );
+        painter.text(
+            egui::pos2(rect.left() + 30.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            label,
+            egui::FontId::proportional(12.5),
+            fg,
+        );
+    }
+    response.clicked()
+}
+
+/// `.item-badge` (style.css 631-643): "N items" counter pill.
+pub fn count_badge(ui: &mut egui::Ui, text: &str) {
+    let pad = egui::Margin::symmetric(10, 4);
+    egui::Frame::default()
+        .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 20))
+        .stroke(Stroke::new(0.5, HAIRLINE))
+        .corner_radius(pill_radius(22.0))
+        .inner_margin(pad)
+        .show(ui, |ui| {
+            ui.label(
+                egui::RichText::new(text)
+                    .size(T_MICRO)
+                    .strong()
+                    .color(TEXT_2),
+            );
+        });
+}
+
+/// `.card-checkbox` (style.css 2364-2372): 24px circle; checked = blue.
+pub fn circle_checkbox(ui: &mut egui::Ui, checked: bool) -> bool {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(CHECKBOX, CHECKBOX), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter_at(rect);
+        let (bg, border) = if checked {
+            (BLUE, Stroke::new(1.5, BLUE))
+        } else {
+            (
+                Color32::from_rgba_unmultiplied(0, 0, 0, 115),
+                Stroke::new(1.5, Color32::from_rgba_unmultiplied(255, 255, 255, 102)),
+            )
+        };
+        painter.circle_filled(rect.center(), CHECKBOX / 2.0, bg);
+        painter.circle_stroke(rect.center(), CHECKBOX / 2.0, border);
+        if checked {
+            Icon::draw(Icon::Check, &painter, rect.center(), 13.0, WHITE);
+        }
+    }
+    response.clicked()
+}
+
+/// Glass pill surface (`.floating-dock` / `.batch-bar` / `.info-toast`,
+/// style.css 2133-2199, 1112-1129, 1768-1802): translucent fill + hairline
+/// + deep shadow (the blur itself cannot be reproduced in egui).
+pub fn glass_frame() -> egui::Frame {
+    egui::Frame::default()
+        .fill(glass_pill_fill())
+        .stroke(Stroke::new(
+            0.5,
+            Color32::from_rgba_unmultiplied(255, 255, 255, 46),
+        ))
+        .corner_radius(pill_radius(48.0))
+        .inner_margin(egui::Margin::symmetric(14, 6))
+        .shadow(egui::Shadow {
+            offset: [0, 20],
+            blur: 48,
+            spread: 0,
+            color: Color32::from_rgba_unmultiplied(0, 0, 0, 200),
+        })
+}
+
+/// Modal card shell (`.modal-card`, style.css 1186-1191): 28px radius,
+/// dark fill, heavy shadow.
+pub fn modal_frame() -> egui::Frame {
+    egui::Frame::default()
+        .fill(Color32::from_rgba_unmultiplied(24, 24, 27, 242))
+        .stroke(Stroke::new(0.5, HAIRLINE_STRONG))
+        .corner_radius(egui::CornerRadius::same(R_MODAL))
+        .inner_margin(egui::Margin::same(24))
+        .shadow(egui::Shadow {
+            offset: [0, 32],
+            blur: 80,
+            spread: 0,
+            color: Color32::from_rgba_unmultiplied(0, 0, 0, 224),
+        })
+}
+
+/// `.conn-dot` pulsing dot (guest `connPulse` animation, alpha oscillates).
+pub fn status_dot(ui: &egui::Ui, painter: &egui::Painter, center: egui::Pos2, color: Color32) {
+    let t = ((ui.input(|i| i.time) % 2.4) / 2.4) as f32;
+    let alpha = ((1.0 - 0.65 * (t * std::f32::consts::PI).sin()) * 255.0) as u8;
+    painter.circle_filled(
+        center,
+        3.0,
+        Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha),
+    );
+}
+
+/// `.toggle-switch` port (guest uses native checkboxes on dark cards; the
+/// desktop keeps the iOS switch, restyled to the system colors).
+pub fn toggle_switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
+    let (rect, mut response) = ui.allocate_exact_size(egui::vec2(44.0, 24.0), Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(
+            rect,
+            egui::CornerRadius::same(12),
+            if *on { BLUE } else { SURFACE_3 },
+        );
+        let cx = if *on {
+            rect.right() - 13.0
+        } else {
+            rect.left() + 13.0
+        };
+        painter.circle_filled(
+            egui::pos2(cx, rect.center().y),
+            9.0,
+            if *on { WHITE } else { TEXT_2 },
+        );
+    }
+    response
+}
+
+/// `.storage-inline` (style.css 1986-2018): 108×3 mini bar, blue fill.
+pub fn mini_storage_bar(ui: &egui::Ui, rect: egui::Rect, used_fraction: f32) {
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(
+        rect,
+        pill_radius(3.0),
+        Color32::from_rgba_unmultiplied(255, 255, 255, 36),
+    );
+    let w = rect.width() * used_fraction.clamp(0.0, 1.0);
+    painter.rect_filled(
+        egui::Rect::from_min_size(rect.min, egui::vec2(w, rect.height())),
+        pill_radius(3.0),
+        BLUE,
+    );
+}
+
+/// Progress ring (desktop dock pill mini-player).
+pub fn paint_ring(
+    p: &egui::Painter,
+    center: egui::Pos2,
+    radius: f32,
+    fraction: f32,
+    color: Color32,
+) {
+    let track = Stroke::new(2.4_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 40));
+    p.circle_stroke(center, radius, track);
+    let clamped = fraction.clamp(0.0, 1.0);
+    if clamped > 0.005 {
+        let steps = 48;
+        let end = (clamped * steps as f32).ceil() as usize;
+        let mut points = Vec::with_capacity(end + 1);
+        for i in 0..=end {
+            let t = i as f32 / steps as f32;
+            let angle = -90.0_f32.to_radians() + t * std::f32::consts::TAU;
+            points.push(egui::pos2(
+                center.x + angle.cos() * radius,
+                center.y + angle.sin() * radius,
+            ));
+        }
+        p.add(egui::Shape::line(points, Stroke::new(2.4_f32, color)));
+    }
+}

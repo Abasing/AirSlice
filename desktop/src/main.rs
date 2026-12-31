@@ -13,14 +13,14 @@ mod app;
 mod camera;
 mod camera_recorder;
 mod camera_view;
-mod fake_phone;
 mod discovery;
+mod fake_phone;
 mod host;
 mod player;
 mod resume;
 mod settings;
-mod theme;
 mod thumb;
+mod ui;
 mod updater;
 
 use eframe::egui;
@@ -136,9 +136,7 @@ fn main() {
     if let Err(err) = eframe::run_native(
         "AirSlice",
         options,
-        Box::new(move |cc| {
-            Ok(Box::new(app::AirSliceApp::new(cc, launch)) as Box<dyn eframe::App>)
-        }),
+        Box::new(move |cc| Ok(Box::new(app::AirSliceApp::new(cc, launch)) as Box<dyn eframe::App>)),
     ) {
         eprintln!("AirSlice failed to start: {err}");
         std::process::exit(1);
