@@ -117,6 +117,7 @@ struct SelftestHarness {
     duration: Duration,
     diag_path: Option<std::path::PathBuf>,
     last_sample: Instant,
+    size_applied: bool,
 }
 
 impl SelftestHarness {
@@ -179,6 +180,28 @@ fn os_cursor_px() -> (i32, i32) {
 #[cfg(not(windows))]
 fn os_cursor_px() -> (i32, i32) {
     (-1, -1)
+}
+
+/// Largest (w, h) of the requested size that fits the primary screen, in
+/// logical points at the primary monitor's scale. Used by `--selftest` so
+/// screenshot runs show the whole window even on small CI displays.
+#[allow(unused_mut)]
+fn fit_to_primary_screen(w: f32, h: f32) -> (f32, f32) {
+    let mut ppp = 1.0_f32;
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN,
+        };
+        let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(640) as f32;
+        let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(480) as f32;
+        return ((w.min(sw - 60.0)), (h.min(sh - 180.0)));
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = &mut ppp;
+        (w, h)
+    }
 }
 
 /// Startup flags (currently: --share <folder> from the installer's Explorer
@@ -245,6 +268,7 @@ impl AirSliceApp {
                 duration,
                 diag_path,
                 last_sample: Instant::now(),
+                size_applied: false,
             }),
             player: None,
             volume,
@@ -1024,6 +1048,14 @@ fn open_in_browser(url: &str) {
 impl eframe::App for AirSliceApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if let Some(harness) = self.selftest.as_mut() {
+            if !harness.size_applied {
+                harness.size_applied = true;
+                let (w, h) = fit_to_primary_screen(1120.0, 740.0);
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::Vec2::new(w, h)));
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(
+                    Pos2::new(20.0, 30.0),
+                ));
+            }
             harness.sample(ctx);
             if harness.expired() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
