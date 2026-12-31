@@ -1011,6 +1011,24 @@ class LocalServerEngine @Inject constructor(
                     return@withContext
                 }
 
+                // Torch from the guest viewer: the same shared state the phone
+                // tile and the desktop pill drive; refused when the active
+                // lens has no flash unit.
+                "/api/camera/torch" -> withContext(serverDispatchers.fastUiDispatcher) {
+                    if (method.equals("POST", ignoreCase = true) && liveCameraManager.isRunning) {
+                        val on = queryParams["on"]?.toBooleanStrictOrNull() ?: false
+                        if (!liveCameraManager.torchAvailable()) {
+                            sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"This camera has no torch\"}", 409, "Conflict", acceptEncoding)
+                        } else {
+                            liveCameraManager.setTorch(on)
+                            sendJsonResponse(outputStream, "{\"success\":true,\"torch\":$on}", acceptEncoding = acceptEncoding)
+                        }
+                    } else {
+                        sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Live Camera is not running\"}", 409, "Conflict", acceptEncoding)
+                    }
+                    return@withContext
+                }
+
                 // NDJSON folder listing: header line, one item per line, final done line.
                 // Items stream to the guest as they are read so large folders render
                 // progressively instead of waiting for the whole directory scan.

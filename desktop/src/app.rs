@@ -124,6 +124,11 @@ pub(crate) struct SelftestHarness {
     diag_path: Option<std::path::PathBuf>,
     last_sample: Instant,
     size_applied: bool,
+    last_os_cursor: Option<(i32, i32)>,
+    record_at: Option<f64>,
+    record_done: bool,
+    switch_at: Option<f64>,
+    switch_done: bool,
 }
 
 impl SelftestHarness {
@@ -134,13 +139,22 @@ impl SelftestHarness {
             String,
             bool,
             bool,
-            Option<(String, String, Option<(usize, usize, Vec<u8>)>, u64)>,
+            Option<(String, String, Option<(usize, usize, Vec<u8>)>, u64, String, bool, bool)>,
         )>,
     ) {
         if self.last_sample.elapsed() < Duration::from_millis(500) {
             return;
         }
-        self.last_sample = Instant::now();
+        // Scripted CI runs park the cursor at new positions between shots; a
+        // sample taken mid-move would pair the OS cursor with the previous
+        // egui pointer event and read as a false offset. Skip until settled.
+        let os_cursor = os_cursor_px();
+        if self.last_os_cursor == Some(os_cursor) {
+            self.last_sample = Instant::now();
+        } else {
+            self.last_os_cursor = Some(os_cursor);
+            return;
+        }
         let geometry = ctx.input(|i| {
             (
                 i.viewport().inner_rect,
@@ -167,10 +181,13 @@ impl SelftestHarness {
             sample["app_screen"] = serde_json::Value::String(screen);
             sample["open_camera_after_connect"] = serde_json::Value::Bool(open_cam_flag);
             sample["camera_viewer_open"] = serde_json::Value::Bool(viewer_open);
-            if let Some((phase, err, frame, decoded)) = camera {
+            if let Some((phase, err, frame, decoded, facing, rec_req, rec_open)) = camera {
                 sample["camera_phase"] = serde_json::Value::String(phase);
                 sample["camera_error"] = serde_json::Value::String(err);
                 sample["camera_frames_decoded"] = serde_json::json!(decoded);
+                sample["camera_facing"] = serde_json::Value::String(facing);
+                sample["camera_record_requested"] = serde_json::Value::Bool(rec_req);
+                sample["camera_recorder_open"] = serde_json::Value::Bool(rec_open);
                 if let Some((w, h, px)) = frame {
                     sample["camera_frame"] =
                         serde_json::json!({"width": w, "height": h, "first_px": px});
@@ -248,6 +265,10 @@ pub struct LaunchOptions {
     pub fake_camera: bool,
     /// `--ppp <factor>`: simulate a display scale factor for layout checks.
     pub forced_ppp: Option<f32>,
+    /// `--record-at <secs>`: toggle camera recording at that selftest second.
+    pub record_at: Option<f64>,
+    /// `--switch-at <secs>`: switch the camera at that selftest second.
+    pub switch_at: Option<f64>,
 }
 
 pub struct AirSliceApp {
@@ -318,15 +339,18 @@ impl AirSliceApp {
         let mut app = Self {
             shared: Arc::new(Mutex::new(AppShared::new())),
             ctx: cc.egui_ctx.clone(),
-            selftest: launch
-                .selftest
-                .map(|(duration, diag_path)| SelftestHarness {
-                    started: Instant::now(),
-                    duration,
-                    diag_path,
-                    last_sample: Instant::now(),
-                    size_applied: false,
-                }),
+            selftest: launch.selftest.map(|(duration, diag_path)| SelftestHarness {
+                started: Instant::now(),
+                duration,
+                diag_path,
+                last_sample: Instant::now(),
+                size_applied: false,
+                last_os_cursor: None,
+                record_at: launch.record_at,
+                record_done: false,
+                switch_at: launch.switch_at,
+                switch_done: false,
+            }),
             fake_phone,
             player: None,
             volume,
@@ -1100,11 +1124,15 @@ impl eframe::App for AirSliceApp {
                     .client
                     .latest_frame()
                     .map(|f| (f.width, f.height, f.rgb[0..3.min(f.rgb.len())].to_vec()));
+                let (rec_req, rec_open) = v.client.record_state();
                 (
                     format!("{:?}", v.client.phase()),
                     v.client.last_error(),
                     frame_info,
                     v.client.stats().frames_decoded,
+                    v.client.camera_facing(),
+                    rec_req,
+                    rec_open,
                 )
             });
             self.shared.lock().ok().map(|s| {
@@ -1121,6 +1149,24 @@ impl eframe::App for AirSliceApp {
             })
         };
         if let Some(harness) = self.selftest.as_mut() {
+            // Scripted actions fire on the UI thread at exact selftest
+            // seconds — no OS input injection required in CI.
+            if let Some(at) = harness.record_at {
+                if !harness.record_done && harness.started.elapsed().as_secs_f64() >= at {
+                    harness.record_done = true;
+                    if self.camera.is_some() {
+                        self.camera.as_ref().unwrap().client.toggle_recording();
+                    }
+                }
+            }
+            if let Some(at) = harness.switch_at {
+                if !harness.switch_done && harness.started.elapsed().as_secs_f64() >= at {
+                    harness.switch_done = true;
+                    if self.camera.is_some() {
+                        self.camera.as_ref().unwrap().client.switch_camera();
+                    }
+                }
+            }
             if !harness.size_applied {
                 harness.size_applied = true;
                 let (w, h) = fit_to_primary_screen(1120.0, 740.0, ctx.pixels_per_point());

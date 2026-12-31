@@ -50,6 +50,8 @@ fn main() {
     let mut fake_phone: Option<String> = None;
     let mut fake_camera = false;
     let mut forced_ppp: Option<f32> = None;
+    let mut record_at: Option<f64> = None;
+    let mut switch_at: Option<f64> = None;
     while let Some(arg) = args.pop_front() {
         match arg.as_str() {
             "--apply-update" => {
@@ -89,6 +91,19 @@ fn main() {
             // fake pairing completes.
             "--fake-camera" => {
                 fake_camera = true;
+            }
+            // Selftest scripted actions: toggle recording / switch the camera
+            // at a given selftest second — deterministic CI evidence without
+            // OS input injection.
+            "--record-at" => {
+                if let Some(value) = args.pop_front().and_then(|v| v.parse::<f64>().ok()) {
+                    record_at = Some(value.max(1.0));
+                }
+            }
+            "--switch-at" => {
+                if let Some(value) = args.pop_front().and_then(|v| v.parse::<f64>().ok()) {
+                    switch_at = Some(value.max(1.0));
+                }
             }
             // Simulated display scale for layout verification (1.25, 1.5...).
             "--ppp" => {
@@ -132,6 +147,8 @@ fn main() {
         fake_phone,
         fake_camera,
         forced_ppp,
+        record_at,
+        switch_at,
     };
     if let Err(err) = eframe::run_native(
         "AirSlice",

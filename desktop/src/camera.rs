@@ -469,6 +469,18 @@ impl LiveCameraClient {
         self.send_command(serde_json::json!({"type": "set-mirror", "mirror": next}));
     }
 
+    /// Recording state for the selftest diagnostics.
+    pub fn record_state(&self) -> (bool, bool) {
+        (
+            self.inner.record_request.load(Ordering::SeqCst),
+            self.inner
+                .recorder
+                .lock()
+                .map(|g| g.is_some())
+                .unwrap_or(false),
+        )
+    }
+
     /// Toggle the phone's torch. The phone stores the state and broadcasts
     /// "torch" back, so the phone app's own torch button stays in sync.
     pub fn toggle_torch(&self) {
@@ -518,24 +530,30 @@ impl LiveCameraClient {
         self.inner.last_recording.lock().ok()?.take()
     }
 
-    /// Finalizes the current recording, if any. Safe from any thread.
+    /// Finalizes the current recording, if any. Safe from any thread. The
+    /// mp4 finalize writes to disk, so it runs on a worker: stopping a
+    /// recording must never freeze the caller (a UI click would stall the
+    /// whole window for the duration of the disk write).
     fn finish_recording(&self) {
-        let mut guard = match self.inner.recorder.lock() {
-            Ok(g) => g,
+        let recorder = match self.inner.recorder.lock() {
+            Ok(mut guard) => guard.take(),
             Err(_) => return,
         };
-        if let Some(mut recorder) = guard.take() {
-            match recorder.finish() {
+        let Some(mut recorder) = recorder else { return };
+        let client = self.clone();
+        std::thread::Builder::new()
+            .name("airslice-camera-record-finalize".into())
+            .spawn(move || match recorder.finish() {
                 Ok(path) => {
-                    if let Ok(mut slot) = self.inner.last_recording.lock() {
+                    if let Ok(mut slot) = client.inner.last_recording.lock() {
                         *slot = Some(path.display().to_string());
                     }
-                    self.inner.recording_done.fetch_add(1, Ordering::SeqCst);
-                    self.egui_ctx.request_repaint();
+                    client.inner.recording_done.fetch_add(1, Ordering::SeqCst);
+                    client.egui_ctx.request_repaint();
                 }
-                Err(err) => self.set_last_error(&format!("Recording failed: {err}")),
-            }
-        }
+                Err(err) => client.set_last_error(&format!("Recording failed: {err}")),
+            })
+            .ok();
     }
 
     /// Output directory for recordings: `%USERPROFILE%\Videos\AirSlice`,

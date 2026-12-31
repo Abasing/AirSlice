@@ -48,8 +48,25 @@ jobs:
           using System.Runtime.InteropServices;
           public static class Win32 {
             [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
           }
           "@
+          function Click-At([int]$x, [int]$y) {
+            [Win32]::SetCursorPos($x, $y) | Out-Null
+            Start-Sleep -Milliseconds 200
+            [Win32]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)  # LEFTDOWN
+            Start-Sleep -Milliseconds 60
+            [Win32]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)  # LEFTUP
+            Start-Sleep -Milliseconds 400
+          }
+          # The runner pops Edge's first-run wizard mid-run and steals the
+          # clicks; kill it and re-focus the app before every click sequence.
+          function Focus-App {
+            Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep -Milliseconds 300
+            (New-Object -ComObject WScript.Shell).AppActivate("AirSlice") | Out-Null
+            Start-Sleep -Milliseconds 400
+          }
 
           $exe = Resolve-Path "desktop\target\release\airslice-desktop.exe"
           $tmp = $env:RUNNER_TEMP
@@ -77,12 +94,19 @@ jobs:
           Save-Shot "10-browse.png"
           [Win32]::SetCursorPos(300, 300) | Out-Null
           Save-Shot "11-browse-cursor300.png"
+          # Click the first media card ("Camera") to enter the folder view.
+          Focus-App
+          Click-At 465 443
+          Save-Shot "12-browse-folder.png"
+          # Back out via the Up chip (top-left of the toolbar).
+          Click-At 310 345
+          Save-Shot "13-browse-back.png"
           Wait-Process -Id $p1.Id -Timeout 40 -ErrorAction SilentlyContinue
           if (-not $p1.HasExited) { Stop-Process -Id $p1.Id -Force }
 
           # --- Scenario 2: fake camera stream -> viewer -------------------
           Wake-Cursor
-          $p2 = Start-Process -FilePath $exe -ArgumentList @("--fake-phone", "--fake-camera", "--selftest", "20", "$tmp\diag-camera.jsonl") -PassThru
+          $p2 = Start-Process -FilePath $exe -ArgumentList @("--fake-phone", "--fake-camera", "--switch-at", "12", "--record-at", "13", "--selftest", "20", "$tmp\diag-camera.jsonl") -PassThru
           Start-Sleep -Seconds 8
           Wake-Cursor
           Save-Shot "20-camera-viewer.png"
@@ -95,8 +119,33 @@ jobs:
           [Win32]::SetCursorPos(960, 540) | Out-Null
           Start-Sleep -Milliseconds 700
           Save-Shot "22-camera-cursor960.png"
+          # Camera switch + recording fire from the selftest harness itself
+          # (--switch-at / --record-at): deterministic, no OS input quirks.
+          # The switch lands at 12s, the recording opens at 13s and closes at
+          # 17s; shots 23/25 catch both states, 24 catches the pill after.
+          Add-Type -AssemblyName System.Windows.Forms
+          Start-Sleep -Seconds 4
+          Save-Shot "25-camera-switched.png"
+          Start-Sleep -Milliseconds 1600
+          Save-Shot "23-camera-recording.png"
+          Start-Sleep -Seconds 5
+          Save-Shot "24-camera-record-stopped.png"
           Wait-Process -Id $p2.Id -Timeout 50 -ErrorAction SilentlyContinue
           if (-not $p2.HasExited) { Stop-Process -Id $p2.Id -Force }
+          # The recording must exist as a finished MP4.
+          $videos = Join-Path $env:USERPROFILE "Videos\AirSlice"
+          # The finalize runs on a worker; poll briefly for the finished file.
+          $rec = $null
+          $deadline = (Get-Date).AddSeconds(15)
+          while ((Get-Date) -lt $deadline -and -not $rec) {
+            $rec = Get-ChildItem $videos -Filter *.mp4 -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $rec) { Start-Sleep -Milliseconds 500 }
+          }
+          if ($rec) {
+            Write-Host "recording landed: $($rec.FullName) ($($rec.Length) bytes)"
+          } else {
+            throw "no recording MP4 was written to $videos"
+          }
 
           # --- Scenario 3: simulated display scaling ----------------------
           foreach ($ppp in @("1.25", "1.5")) {

@@ -436,6 +436,10 @@ fn serve_camera_session(
                                 );
                             }
                             "switch-camera" => {
+                                // A camera switch rebinds the encoder — fresh
+                                // stream-start AND a fresh codec-config frame
+                                // (a rebind creates a new MediaCodec whose
+                                // first output is SPS/PPS).
                                 facing = message["camera"].as_str().unwrap_or("back").to_string();
                                 let _ = writer.write_all(
                                     &encode_json(&serde_json::json!({
@@ -447,6 +451,7 @@ fn serve_camera_session(
                                     }))
                                     .unwrap_or_default(),
                                 );
+                                config_sent = false;
                             }
                             "set-mirror" => {
                                 mirror = message["mirror"].as_bool().unwrap_or(true);

@@ -115,6 +115,20 @@ fun LiveCameraScreen(
         onDispose { view.keepScreenOn = false }
     }
 
+    // Lock the phone controls to the current rotation while the screen is
+    // open: mid-stream rotation of the phone UI is disruptive, and the
+    // desktop view follows the device's physical tilt through the manager's
+    // orientation listener regardless of this lock. Restored on exit.
+    DisposableEffect(Unit) {
+        val activity = context as? android.app.Activity
+        val previous = activity?.requestedOrientation
+        activity?.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LOCKED
+        onDispose {
+            activity?.requestedOrientation =
+                previous ?: android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+
     LaunchedEffect(copyConfirmed) {
         if (copyConfirmed) {
             delay(1600)
