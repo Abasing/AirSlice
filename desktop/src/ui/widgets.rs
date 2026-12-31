@@ -158,7 +158,9 @@ pub fn capsule_input(
         .corner_radius(pill_radius(height))
         .inner_margin(egui::Margin::symmetric(14, 5))
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
+            // The navbar row flows right-to-left; the capsule keeps the
+            // guest's glyph | field | chip order via an inner left-to-right.
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.style_mut().spacing.item_spacing = egui::vec2(10.0, 0.0);
                 let (glyph_rect, _) =
                     ui.allocate_exact_size(egui::vec2(15.0, 15.0), egui::Sense::hover());

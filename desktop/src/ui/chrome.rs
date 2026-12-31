@@ -209,24 +209,32 @@ pub fn navbar(app: &mut AirSliceApp, ui: &mut egui::Ui) -> bool {
                         .strong()
                         .color(TEXT_1),
                 );
-                connection_badge(app, ui, &mode, device_online);
-                if let Some(storage) = &storage {
-                    ui.add_space(4.0);
-                    ui.vertical(|ui| {
-                        ui.style_mut().spacing.item_spacing = egui::vec2(4.0, 3.0);
-                        let (rect, _) =
-                            ui.allocate_exact_size(egui::vec2(108.0, 3.0), egui::Sense::hover());
-                        widgets::mini_storage_bar(ui, rect, storage.used_percentage as f32 / 100.0);
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "Free: {} / Total: {}",
-                                storage.formatted_free, storage.formatted_total
-                            ))
-                            .size(T_TINY)
-                            .color(TEXT_2),
-                        );
-                    });
-                }
+                // .brand-side (style.css 1978-2018): column beside the brand —
+                // connection badge on top, storage bar + text row below.
+                ui.vertical(|ui| {
+                    ui.style_mut().spacing.item_spacing = egui::vec2(4.0, 3.0);
+                    connection_badge(app, ui, &mode, device_online);
+                    if let Some(storage) = &storage {
+                        ui.horizontal(|ui| {
+                            ui.style_mut().spacing.item_spacing = egui::vec2(6.0, 0.0);
+                            let (rect, _) = ui
+                                .allocate_exact_size(egui::vec2(108.0, 3.0), egui::Sense::hover());
+                            widgets::mini_storage_bar(
+                                ui,
+                                rect,
+                                storage.used_percentage as f32 / 100.0,
+                            );
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Free: {} / Total: {}",
+                                    storage.formatted_free, storage.formatted_total
+                                ))
+                                .size(9.5)
+                                .color(TEXT_2),
+                            );
+                        });
+                    }
+                });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.style_mut().spacing.item_spacing = egui::vec2(10.0, 0.0);
                     if widgets::round_icon_button(ui, Icon::Gear, false) {
