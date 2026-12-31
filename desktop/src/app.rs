@@ -182,26 +182,23 @@ fn os_cursor_px() -> (i32, i32) {
     (-1, -1)
 }
 
-/// Largest (w, h) of the requested size that fits the primary screen, in
-/// logical points at the primary monitor's scale. Used by `--selftest` so
-/// screenshot runs show the whole window even on small CI displays.
-#[allow(unused_mut)]
-fn fit_to_primary_screen(w: f32, h: f32) -> (f32, f32) {
-    let mut ppp = 1.0_f32;
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN,
-        };
-        let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(640) as f32;
-        let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(480) as f32;
-        return ((w.min(sw - 60.0)), (h.min(sh - 180.0)));
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = &mut ppp;
-        (w, h)
-    }
+/// Largest (w, h) of the requested size that fits the primary screen,
+/// expressed in logical points at `ppp` (GetSystemMetrics reports physical
+/// pixels; the viewport commands take logical points). Used by `--selftest`
+/// so screenshot runs show the whole window even on small CI displays.
+#[cfg(windows)]
+fn fit_to_primary_screen(w: f32, h: f32, ppp: f32) -> (f32, f32) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN,
+    };
+    let sw = unsafe { GetSystemMetrics(SM_CXSCREEN) }.max(640) as f32 / ppp;
+    let sh = unsafe { GetSystemMetrics(SM_CYSCREEN) }.max(480) as f32 / ppp;
+    (w.min(sw - 60.0), h.min(sh - 180.0))
+}
+
+#[cfg(not(windows))]
+fn fit_to_primary_screen(w: f32, h: f32, _ppp: f32) -> (f32, f32) {
+    (w, h)
 }
 
 /// Startup flags (currently: --share <folder> from the installer's Explorer
@@ -212,6 +209,14 @@ pub struct LaunchOptions {
     /// `--selftest <seconds> [diag.json]`: run the UI for a bounded time,
     /// sampling geometry/input diagnostics for screenshot verification.
     pub selftest: Option<(Duration, Option<std::path::PathBuf>)>,
+    /// `--fake-phone [pin]`: start the in-process Android stand-in and pair
+    /// with it automatically (CI screenshots, phone-free development).
+    pub fake_phone: Option<String>,
+    /// `--fake-camera`: open the Live Camera viewer once the fake pairing
+    /// completes.
+    pub fake_camera: bool,
+    /// `--ppp <factor>`: simulate a display scale factor for layout checks.
+    pub forced_ppp: Option<f32>,
 }
 
 pub struct AirSliceApp {
@@ -220,6 +225,10 @@ pub struct AirSliceApp {
     /// Headless verification harness: periodic geometry/input diagnostics and
     /// a timed exit, driven by `--selftest` from CI screenshot runs.
     selftest: Option<SelftestHarness>,
+    /// `--fake-phone` server handle; dropping it stops the fake servers.
+    fake_phone: Option<crate::fake_phone::FakePhone>,
+    /// Connect to the fake phone on the first logic frame.
+    pending_auto_connect: bool,
     player: Option<MpvPlayer>,
     volume: f32,
     discovery: DiscoveryHandle,
@@ -258,6 +267,18 @@ impl AirSliceApp {
         // canvas.
         cc.egui_ctx
             .send_viewport_cmd(egui::ViewportCommand::SetTheme(egui::SystemTheme::Dark));
+        if let Some(ppp) = launch.forced_ppp {
+            cc.egui_ctx.set_pixels_per_point(ppp.max(0.5));
+        }
+        let mut fake_phone = None;
+        let mut pending_auto_connect = false;
+        let mut prefilled = (String::new(), String::new());
+        if let Some(pin) = launch.fake_phone.clone() {
+            let phone = crate::fake_phone::FakePhone::start(pin.clone());
+            prefilled = (phone.base_url.clone(), pin);
+            fake_phone = Some(phone);
+            pending_auto_connect = true;
+        }
         let settings = Settings::load();
         let volume = settings.volume.clamp(0.0, 1.0);
         let mut app = Self {
@@ -270,6 +291,7 @@ impl AirSliceApp {
                 last_sample: Instant::now(),
                 size_applied: false,
             }),
+            fake_phone,
             player: None,
             volume,
             discovery: DiscoveryHandle::start(),
@@ -290,8 +312,17 @@ impl AirSliceApp {
             host_path_input: String::new(),
             port_input: String::new(),
             last_resume_write: Instant::now(),
+            pending_auto_connect,
             camera: None,
         };
+        if launch.fake_phone.is_some() {
+            // Prefill the pairing form against the in-process fake phone.
+            if let Ok(mut state) = app.shared.lock() {
+                state.host_input = prefilled.0.clone();
+                state.pin_input = prefilled.1.clone();
+                state.open_camera_after_connect = launch.fake_camera;
+            }
+        }
         app.port_input = app.settings.host_port.to_string();
         // Explorer "Send with AirSlice": pin the folder and host immediately.
         if let Some(folder) = launch.share_folder {
@@ -1047,10 +1078,13 @@ fn open_in_browser(url: &str) {
 
 impl eframe::App for AirSliceApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if std::mem::take(&mut self.pending_auto_connect) {
+            self.connect_clicked();
+        }
         if let Some(harness) = self.selftest.as_mut() {
             if !harness.size_applied {
                 harness.size_applied = true;
-                let (w, h) = fit_to_primary_screen(1120.0, 740.0);
+                let (w, h) = fit_to_primary_screen(1120.0, 740.0, ctx.pixels_per_point());
                 ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::Vec2::new(w, h)));
                 ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(
                     Pos2::new(20.0, 30.0),

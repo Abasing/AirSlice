@@ -1,9 +1,10 @@
 # Visual verification for the Windows desktop client: builds the app, runs
-# it on a real Windows desktop with software OpenGL, captures screenshots
-# and samples the window-geometry/pointer-alignment diagnostics that the
-# --selftest mode emits. Artifacts (screenshots + diag log) are the evidence
-# used to verify layout and input alignment; the workflow fails when the
-# recorded samples show the egui pointer disagreeing with the OS cursor.
+# it on a real Windows desktop with software OpenGL, and drives it end to
+# end against the in-process fake phone (pairing, media grid, Live Camera
+# stream). Screenshots and the geometry/pointer diagnostic logs are the
+# evidence used to verify layout, input alignment and the camera surface;
+# the workflow fails when the recorded samples show the egui pointer
+# disagreeing with the OS cursor or an invalid screen rect.
 
 name: desktop visual check
 
@@ -18,7 +19,7 @@ on:
 jobs:
   windows-shots:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
     defaults:
       run:
         shell: powershell
@@ -38,7 +39,7 @@ jobs:
           Copy-Item mesa\x64\*.dll $exeDir -Force
           Get-ChildItem $exeDir -Filter *.dll | Select-Object -ExpandProperty Name
 
-      - name: Launch app under selftest and capture screenshots
+      - name: Run app scenarios and capture screenshots
         run: |
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -AssemblyName System.Drawing
@@ -47,15 +48,12 @@ jobs:
           using System.Runtime.InteropServices;
           public static class Win32 {
             [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
-            [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
-            public struct POINT { public int X; public int Y; }
           }
           "@
 
           $exe = Resolve-Path "desktop\target\release\airslice-desktop.exe"
-          $diag = Join-Path $env:RUNNER_TEMP "airslice-selftest.jsonl"
-          $shots = Join-Path $env:RUNNER_TEMP "shots"
-          New-Item -ItemType Directory -Force -Path $shots | Out-Null
+          $tmp = $env:RUNNER_TEMP
+          New-Item -ItemType Directory -Force -Path "$tmp\shots" | Out-Null
 
           function Save-Shot([string]$name) {
             Start-Sleep -Milliseconds 300
@@ -63,53 +61,83 @@ jobs:
             $bmp = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
             $g = [System.Drawing.Graphics]::FromImage($bmp)
             $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
-            $bmp.Save((Join-Path $shots $name), [System.Drawing.Imaging.ImageFormat]::Png)
+            $bmp.Save((Join-Path "$tmp\shots" $name), [System.Drawing.Imaging.ImageFormat]::Png)
             $g.Dispose(); $bmp.Dispose()
             Write-Host "saved $name"
           }
 
-          $proc = Start-Process -FilePath $exe -ArgumentList @("--selftest", "14", $diag) -PassThru
-          Start-Sleep -Seconds 3
-          Save-Shot "01-connect-idle.png"
+          # Park the cursor inside the window so overlay controls stay awake.
+          function Wake-Cursor { [Win32]::SetCursorPos(400, 300) | Out-Null }
 
-          # Park the cursor at known screen positions; the app draws a
-          # crosshair at the egui pointer position, so each shot proves the
-          # input mapping (cursor arrow must sit on the crosshair).
-          foreach ($pos in @(@(300,300), @(960,540), @(1500,700), @(60,40))) {
-            [Win32]::SetCursorPos($pos[0], $pos[1]) | Out-Null
-            Start-Sleep -Milliseconds 700
-            Save-Shot ("02-cursor-{0}-{1}.png" -f $pos[0], $pos[1])
+          # --- Scenario 1: fake phone pairing -> media grid ---------------
+          Wake-Cursor
+          $p1 = Start-Process -FilePath $exe -ArgumentList @("--fake-phone", "--selftest", "14", "$tmp\diag-browse.jsonl") -PassThru
+          Start-Sleep -Seconds 5
+          Wake-Cursor
+          Save-Shot "10-browse.png"
+          [Win32]::SetCursorPos(300, 300) | Out-Null
+          Save-Shot "11-browse-cursor300.png"
+          Wait-Process -Id $p1.Id -Timeout 40 -ErrorAction SilentlyContinue
+          if (-not $p1.HasExited) { Stop-Process -Id $p1.Id -Force }
+
+          # --- Scenario 2: fake camera stream -> viewer -------------------
+          Wake-Cursor
+          $p2 = Start-Process -FilePath $exe -ArgumentList @("--fake-phone", "--fake-camera", "--selftest", "20", "$tmp\diag-camera.jsonl") -PassThru
+          Start-Sleep -Seconds 8
+          Wake-Cursor
+          Save-Shot "20-camera-viewer.png"
+          # The controls hide after 3s idle; a fresh move reveals the dock.
+          [Win32]::SetCursorPos(500, 620) | Out-Null
+          Start-Sleep -Milliseconds 400
+          [Win32]::SetCursorPos(520, 300) | Out-Null
+          Start-Sleep -Milliseconds 700
+          Save-Shot "21-camera-dock.png"
+          [Win32]::SetCursorPos(960, 540) | Out-Null
+          Start-Sleep -Milliseconds 700
+          Save-Shot "22-camera-cursor960.png"
+          Wait-Process -Id $p2.Id -Timeout 50 -ErrorAction SilentlyContinue
+          if (-not $p2.HasExited) { Stop-Process -Id $p2.Id -Force }
+
+          # --- Scenario 3: simulated display scaling ----------------------
+          foreach ($ppp in @("1.25", "1.5")) {
+            Wake-Cursor
+            $p3 = Start-Process -FilePath $exe -ArgumentList @("--ppp", $ppp, "--selftest", "9", "$tmp\diag-ppp-$ppp.jsonl") -PassThru
+            Start-Sleep -Seconds 5
+            Wake-Cursor
+            Save-Shot "3$($ppp.Replace('.', ''))-ppp.png"
+            Wait-Process -Id $p3.Id -Timeout 40 -ErrorAction SilentlyContinue
+            if (-not $p3.HasExited) { Stop-Process -Id $p3.Id -Force }
           }
 
-          # Give the selftest timer time to close the app on its own.
-          Wait-Process -Id $proc.Id -Timeout 40 -ErrorAction SilentlyContinue
-          if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
-
-          Get-Content $diag | Select-Object -Last 4
+          Get-ChildItem "$tmp\diag-*.jsonl" | ForEach-Object {
+            Write-Host "--- $($_.Name) (last sample) ---"
+            Get-Content $_.FullName | Select-Object -Last 1
+          }
 
       - name: Verify recorded geometry and pointer alignment
         run: |
-          $diag = Join-Path $env:RUNNER_TEMP "airslice-selftest.jsonl"
-          $lines = Get-Content $diag
-          if (-not $lines) { throw "no diagnostics were recorded" }
           $failures = @()
-          foreach ($line in $lines) {
-            $s = $line | ConvertFrom-Json
-            $rect = $s.egui_screen_rect_points
-            if (-not $rect -or $rect[2] -le 0 -or $rect[3] -le 0) { $failures += "egui screen rect invalid: $line"; continue }
-            $cur = $s.os_cursor_pos_px
-            $ptr = $s.egui_pointer_pos_points
-            if ($cur -and $ptr) {
-              $ppp = [double]$s.egui_pixels_per_point
-              $inner = $s.viewport_inner_rect_points
-              # egui reports the pointer in client-relative points; the OS
-              # cursor is a screen-space physical position. The client origin
-              # inside the window (inner_rect.min, from winit) must be the
-              # only difference — anything else is the offset bug.
-              $dx = [math]::Abs($cur[0] - ($ptr[0] * $ppp + $inner[0]))
-              $dy = [math]::Abs($cur[1] - ($ptr[1] * $ppp + $inner[1]))
-              if ($dx -gt 3 -or $dy -gt 3) {
-                $failures += ("pointer mismatch: os=({0},{1}) egui=({2},{3}) inner_min=({4},{5})" -f $cur[0], $cur[1], $ptr[0], $ptr[1], $inner[0], $inner[1])
+          Get-ChildItem (Join-Path $env:RUNNER_TEMP "diag-*.jsonl") | ForEach-Object {
+            $lines = Get-Content $_.FullName
+            if (-not $lines) { $failures += "$($_.Name): no diagnostics recorded"; return }
+            foreach ($line in $lines) {
+              $s = $line | ConvertFrom-Json
+              $rect = $s.egui_screen_rect_points
+              if (-not $rect -or $rect[2] -le 0 -or $rect[3] -le 0) { $failures += "$($_.Name): egui screen rect invalid: $line"; continue }
+              $cur = $s.os_cursor_pos_px
+              $ptr = $s.egui_pointer_pos_points
+              if ($cur -and $ptr) {
+                $ppp = [double]$s.egui_pixels_per_point
+                $inner = $s.viewport_inner_rect_points
+                # egui reports the pointer in client-relative points; the OS
+                # cursor is screen-space physical. The client origin inside
+                # the window (inner_rect.min) must be the only difference —
+                # anything else is the offset bug, at any display scaling.
+                $dx = [math]::Abs($cur[0] - ($ptr[0] * $ppp + $inner[0]))
+                $dy = [math]::Abs($cur[1] - ($ptr[1] * $ppp + $inner[1]))
+                if ($dx -gt 3 -or $dy -gt 3) {
+                  $failures += ("{0}: pointer mismatch os=({1},{2}) egui=({3},{4}) inner_min=({5},{6})" -f $_.Name, $cur[0], $cur[1], $ptr[0], $ptr[1], $inner[0], $inner[1])
+                }
               }
             }
           }
@@ -117,7 +145,7 @@ jobs:
             $failures | ForEach-Object { Write-Host "FAIL: $_" }
             throw "$($failures.Count) geometry/pointer failures"
           }
-          Write-Host "geometry and pointer alignment verified against $($lines.Count) samples"
+          Write-Host "geometry and pointer alignment verified across all scenario logs"
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -125,5 +153,5 @@ jobs:
           name: desktop-screenshots
           path: |
             ${{ runner.temp }}/shots/*.png
-            ${{ runner.temp }}/airslice-selftest.jsonl
+            ${{ runner.temp }}/diag-*.jsonl
           if-no-files-found: error
