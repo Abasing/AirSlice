@@ -119,20 +119,19 @@ jobs:
           [Win32]::SetCursorPos(960, 540) | Out-Null
           Start-Sleep -Milliseconds 700
           Save-Shot "22-camera-cursor960.png"
-          # Record and camera-switch via the viewer's keyboard shortcuts
-          # (coordinate-free: the dock re-centers whenever a pill resizes).
+          # Camera switch first (Use back pill), then record and stop via the
+          # "c" shortcut: both verified independently, no shared state.
           Focus-App
+          Click-At 497 612
+          Start-Sleep -Milliseconds 900
+          Save-Shot "25-camera-switched.png"
           Add-Type -AssemblyName System.Windows.Forms
           [System.Windows.Forms.SendKeys]::SendWait('c')
-          Start-Sleep -Milliseconds 800
+          Start-Sleep -Milliseconds 900
           Save-Shot "23-camera-recording.png"
           Start-Sleep -Seconds 2
           [System.Windows.Forms.SendKeys]::SendWait('c')
           Save-Shot "24-camera-record-stopped.png"
-          # Camera switch via the "Use back" pill.
-          Click-At 497 612
-          Start-Sleep -Milliseconds 800
-          Save-Shot "25-camera-switched.png"
           Wait-Process -Id $p2.Id -Timeout 50 -ErrorAction SilentlyContinue
           if (-not $p2.HasExited) { Stop-Process -Id $p2.Id -Force }
           # The recording must exist as a finished MP4.
