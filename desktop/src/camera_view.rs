@@ -55,6 +55,10 @@ pub struct CameraView {
     pub fit_mode: FitMode,
     pub paused: bool,
     pub fullscreen: bool,
+    /// User-applied rotation offset (90° steps) on top of the phone's
+    /// reported rotation — the manual escape hatch when a device's tilt
+    /// mapping is ever wrong.
+    pub rotation_offset: u32,
     /// Reconnect parameters so a failed session can be retried in one click.
     base_url: String,
     cookie: Option<String>,
@@ -117,6 +121,7 @@ impl CameraView {
             fit_mode: FitMode::Fit,
             paused: false,
             fullscreen: false,
+            rotation_offset: 0,
             base_url: base_url.to_string(),
             cookie: cookie.map(|c| c.to_string()),
             egui_ctx: ctx,
@@ -138,6 +143,7 @@ impl CameraView {
             fit_mode: FitMode::Fit,
             paused: false,
             fullscreen: false,
+            rotation_offset: 0,
             base_url: String::new(),
             cookie: None,
             egui_ctx: ctx,
@@ -184,6 +190,9 @@ impl CameraView {
             }
             if i.key_pressed(egui::Key::Space) {
                 self.paused = !self.paused;
+            }
+            if i.key_pressed(egui::Key::R) {
+                self.rotation_offset = (self.rotation_offset + 90) % 360;
             }
         });
 
@@ -311,7 +320,7 @@ impl CameraView {
         }
         let Some(texture) = self.texture.as_ref() else { return };
 
-        let rotation = self.client.rotation();
+        let rotation = (self.client.rotation() + self.rotation_offset) % 360;
         let size = texture.size_vec2();
         let rotated = matches!(rotation, 90 | 270);
         let image_w = if rotated { size.y } else { size.x };
@@ -505,6 +514,12 @@ impl CameraView {
                             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(
                                 self.fullscreen,
                             ));
+                        }
+                        if self.rotation_offset != 0 && pill(ui, format!("↻ {}", self.rotation_offset).as_str()) {
+                            self.rotation_offset = 0;
+                        }
+                        if pill(ui, "Rotate") {
+                            self.rotation_offset = (self.rotation_offset + 90) % 360;
                         }
                         if pill(ui, "Disconnect") {
                             self.client.stop();

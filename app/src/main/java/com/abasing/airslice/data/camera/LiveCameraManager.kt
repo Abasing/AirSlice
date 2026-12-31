@@ -1029,10 +1029,16 @@ class LiveCameraManager @Inject constructor(
             ) {
                 override fun onOrientationChanged(orientation: Int) {
                     if (orientation == ORIENTATION_UNKNOWN) return
+                    // OrientationEventListener contract (framework javadoc):
+                    // 0 = natural, 90 = LEFT side up, 180 = upside down,
+                    // 270 = RIGHT side up. Display.getRotation() counts the
+                    // device's rotation COUNTERCLOCKWISE (ROTATION_90 = right
+                    // side up), so the sensor and display values are swapped:
+                    // 90 sensor -> 270 display, 270 sensor -> 90 display.
                     val displayEquivalent = when (orientation) {
-                        in 45..134 -> 90
+                        in 45..134 -> 270
                         in 135..224 -> 180
-                        in 225..314 -> 270
+                        in 225..314 -> 90
                         else -> 0
                     }
                     if (displayEquivalent == sensorDisplayRotation) return
