@@ -12,7 +12,7 @@
 // keyboard: F11 fullscreen, Esc exit, M mirror, F fit/fill, Space pause.
 
 use crate::camera::{CameraPhase, CameraStats, LiveCameraClient};
-use crate::theme::*;
+use crate::ui::tokens::*;
 use eframe::egui;
 use egui::{Color32, Mesh, Pos2, Rect, Sense, Shape, TextureHandle, TextureOptions, Ui, Vec2};
 use std::time::{Duration, Instant};
@@ -40,7 +40,7 @@ fn pill_accent(ui: &mut Ui, label: &str, accent: bool) -> bool {
         )
     };
     ui.add(
-        egui::Button::new(egui::RichText::new(label).size(11.5).strong().color(TEXT_MAIN))
+        egui::Button::new(egui::RichText::new(label).size(11.5).strong().color(TEXT_1))
             .fill(fill)
             .stroke(stroke)
             .corner_radius(egui::CornerRadius::same((18.0) as u8))
@@ -70,6 +70,9 @@ pub struct CameraView {
     picking_quality: bool,
     /// One-shot toast when a recording file is finished (path, shown-since).
     recording_toast: Option<(String, Instant)>,
+    /// The on-screen video rect from the last frame, so overlay controls
+    /// anchor to the video stage instead of the window edge.
+    stage_rect: Option<Rect>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -127,6 +130,7 @@ impl CameraView {
             egui_ctx: ctx,
             texture: None,
             texture_size: [0, 0],
+            stage_rect: None,
             last_mouse_move: Instant::now() - CONTROLS_HIDE_AFTER,
             controls_visible: true,
             picking_quality: false,
@@ -149,6 +153,7 @@ impl CameraView {
             egui_ctx: ctx,
             texture: None,
             texture_size: [0, 0],
+            stage_rect: None,
             last_mouse_move: Instant::now() - CONTROLS_HIDE_AFTER,
             controls_visible: true,
             picking_quality: false,
@@ -228,8 +233,11 @@ impl CameraView {
         // the auto-hiding timer fresh when it is idle.
         ctx.request_repaint_after(Duration::from_millis(120));
 
-        let panel = egui::CentralPanel::default()
-            .frame(egui::Frame::default().fill(BG_CANVAS).inner_margin(egui::Margin::same(0)));
+        let panel = egui::CentralPanel::default().frame(
+            egui::Frame::default()
+                .fill(BG_OLED)
+                .inner_margin(egui::Margin::same(0)),
+        );
         panel.show(ui, |ui| {
             let available = ui.available_rect_before_wrap();
             let phase = self.client.phase();
@@ -253,7 +261,11 @@ impl CameraView {
                         available,
                         "Reconnecting…",
                         "The camera link dropped. Retrying automatically.",
-                        if detail.is_empty() { None } else { Some(detail) },
+                        if detail.is_empty() {
+                            None
+                        } else {
+                            Some(detail)
+                        },
                         AMBER,
                     );
                 }
@@ -269,8 +281,12 @@ impl CameraView {
                         available,
                         title,
                         hint,
-                        if detail.is_empty() { None } else { Some(detail) },
-                        TEXT_DIM,
+                        if detail.is_empty() {
+                            None
+                        } else {
+                            Some(detail)
+                        },
+                        TEXT_2,
                     );
                 }
                 CameraPhase::Stopped => {
@@ -301,7 +317,7 @@ impl CameraView {
                 available,
                 "Starting the stream…",
                 "Waiting for the first frame.",
-                TEXT_DIM,
+                TEXT_2,
             );
             return;
         };
@@ -324,7 +340,9 @@ impl CameraView {
                 );
             }
         }
-        let Some(texture) = self.texture.as_ref() else { return };
+        let Some(texture) = self.texture.as_ref() else {
+            return;
+        };
 
         let rotation = (self.client.rotation() + self.rotation_offset) % 360;
         let size = texture.size_vec2();
@@ -344,6 +362,7 @@ impl CameraView {
             available.center().y - draw_h / 2.0,
         );
         let rect = Rect::from_min_size(min, Vec2::new(draw_w, draw_h));
+        self.stage_rect = Some(rect);
 
         // Display corners in the fixed order the mapping uses.
         let display = [
@@ -373,7 +392,14 @@ impl CameraView {
         ui.painter().add(Shape::mesh(mesh));
     }
 
-    fn paint_message(&self, ui: &mut Ui, available: Rect, title: &str, hint: &str, accent: Color32) {
+    fn paint_message(
+        &self,
+        ui: &mut Ui,
+        available: Rect,
+        title: &str,
+        hint: &str,
+        accent: Color32,
+    ) {
         self.paint_message_detail(ui, available, title, hint, None, accent);
     }
 
@@ -396,29 +422,21 @@ impl CameraView {
             egui::Align2::CENTER_CENTER,
             title,
             egui::FontId::proportional(20.0),
-            TEXT_MAIN,
+            TEXT_1,
         );
         painter.text(
             Pos2::new(center.x, center.y + 52.0),
             egui::Align2::CENTER_CENTER,
             hint,
             egui::FontId::proportional(13.0),
-            TEXT_DIM,
+            TEXT_2,
         );
         if let Some(detail) = detail {
             // Long transport errors wrap onto a couple of lines, centered.
             let max_w = (available.width() - 80.0).max(240.0);
-            let galley = painter.layout(
-                detail,
-                egui::FontId::proportional(11.5),
-                TEXT_FAINT,
-                max_w,
-            );
-            let galley_pos = Pos2::new(
-                center.x - galley.size().x / 2.0,
-                center.y + 70.0,
-            );
-            painter.galley(galley_pos, galley, TEXT_FAINT);
+            let galley = painter.layout(detail, egui::FontId::proportional(11.5), TEXT_3, max_w);
+            let galley_pos = Pos2::new(center.x - galley.size().x / 2.0, center.y + 70.0);
+            painter.galley(galley_pos, galley, TEXT_3);
         }
     }
 
@@ -454,9 +472,20 @@ impl CameraView {
         // Top-left: LIVE dot + stats.
         self.paint_status_pill(ui, &stats, phase.clone());
 
-        // Bottom control bar, centered above the window edge.
+        // Bottom control bar: pinned to the VIDEO stage's bottom edge (14pt
+        // inside it), not the window — letterboxing must not push it out of
+        // the picture.
+        let stage = self.stage_rect.unwrap_or_else(|| {
+            ui.ctx()
+                .input(|i| i.raw.screen_rect.unwrap_or(Rect::NOTHING))
+        });
+        let dock_pos = Pos2::new(
+            stage.center().x,
+            (stage.bottom() - 14.0).max(stage.top() + 40.0),
+        );
         let bar = egui::Area::new(egui::Id::new("camera-controls"))
-            .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -14.0))
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .fixed_pos(dock_pos)
             .order(egui::Order::Foreground);
         bar.show(ui.ctx(), |ui| {
             egui::Frame::default()
@@ -481,7 +510,14 @@ impl CameraView {
                         if pill_accent(ui, &rec_label, recording) {
                             self.client.toggle_recording();
                         }
-                        if pill(ui, if self.client.mirror() { "Mirror ✓" } else { "Mirror" }) {
+                        if pill(
+                            ui,
+                            if self.client.mirror() {
+                                "Mirror ✓"
+                            } else {
+                                "Mirror"
+                            },
+                        ) {
                             self.client.toggle_mirror();
                         }
                         let fit_label = match self.fit_mode {
@@ -498,7 +534,14 @@ impl CameraView {
                             self.paused = !self.paused;
                         }
                         if caps.torch_available
-                            && pill(ui, if self.client.torch_on() { "Torch ✓" } else { "Torch" })
+                            && pill(
+                                ui,
+                                if self.client.torch_on() {
+                                    "Torch ✓"
+                                } else {
+                                    "Torch"
+                                },
+                            )
                         {
                             self.client.toggle_torch();
                         }
@@ -517,9 +560,10 @@ impl CameraView {
                         }
                         if pill(ui, if self.fullscreen { "Exit full" } else { "Full" }) {
                             self.fullscreen = !self.fullscreen;
-                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(
-                                self.fullscreen,
-                            ));
+                            ui.ctx()
+                                .send_viewport_cmd(egui::ViewportCommand::Fullscreen(
+                                    self.fullscreen,
+                                ));
                         }
                         if self.rotation_offset != 0 && pill(ui, format!("↻ {}", self.rotation_offset).as_str()) {
                             self.rotation_offset = 0;
@@ -537,7 +581,11 @@ impl CameraView {
         // Quality / resolution picker above the bar.
         if self.picking_quality {
             let picker = egui::Area::new(egui::Id::new("camera-quality"))
-                .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -80.0))
+                .pivot(egui::Align2::CENTER_BOTTOM)
+                .fixed_pos(Pos2::new(
+                    stage.center().x,
+                    (stage.bottom() - 80.0).max(stage.top() + 40.0),
+                ))
                 .order(egui::Order::Foreground);
             picker.show(ui.ctx(), |ui| {
                 egui::Frame::default()
@@ -551,45 +599,45 @@ impl CameraView {
                         egui::ScrollArea::vertical()
                             .max_height(320.0)
                             .show(ui, |ui| {
-                            ui.set_min_width(280.0);
-                            ui.label(
-                                egui::RichText::new("Resolution").size(11.0).color(TEXT_FAINT),
-                            );
-                            for profile in &caps.profiles {
-                                let selected = profile.id == caps.current_profile;
-                                let label = format!(
-                                    "{} · {}×{} @ {}",
-                                    profile.label, profile.width, profile.height, profile.fps
+                                ui.set_min_width(280.0);
+                                ui.label(
+                                    egui::RichText::new("Resolution").size(11.0).color(TEXT_3),
                                 );
-                                if ui
-                                    .selectable_label(
-                                        selected,
-                                        egui::RichText::new(label)
-                                            .size(13.0)
-                                            .color(if selected { TEXT_MAIN } else { TEXT_DIM }),
-                                    )
-                                    .clicked()
-                                {
-                                    self.client.set_profile(&profile.id);
+                                for profile in &caps.profiles {
+                                    let selected = profile.id == caps.current_profile;
+                                    let label = format!(
+                                        "{} · {}×{} @ {}",
+                                        profile.label, profile.width, profile.height, profile.fps
+                                    );
+                                    if ui
+                                        .selectable_label(
+                                            selected,
+                                            egui::RichText::new(label)
+                                                .size(13.0)
+                                                .color(if selected { TEXT_1 } else { TEXT_2 }),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.client.set_profile(&profile.id);
+                                    }
                                 }
-                            }
-                            ui.add_space(6.0);
-                            ui.label(egui::RichText::new("Bitrate").size(11.0).color(TEXT_FAINT));
-                            for (id, label) in &caps.qualities {
-                                let selected = *id == caps.current_quality;
-                                if ui
-                                    .selectable_label(
-                                        selected,
-                                        egui::RichText::new(label.clone())
-                                            .size(13.0)
-                                            .color(if selected { TEXT_MAIN } else { TEXT_DIM }),
-                                    )
-                                    .clicked()
-                                {
-                                    self.client.set_quality(id);
+                                ui.add_space(6.0);
+                                ui.label(egui::RichText::new("Bitrate").size(11.0).color(TEXT_3));
+                                for (id, label) in &caps.qualities {
+                                    let selected = *id == caps.current_quality;
+                                    if ui
+                                        .selectable_label(
+                                            selected,
+                                            egui::RichText::new(label.clone())
+                                                .size(13.0)
+                                                .color(if selected { TEXT_1 } else { TEXT_2 }),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.client.set_quality(id);
+                                    }
                                 }
-                            }
-                        });
+                            });
                     });
             });
         }
@@ -626,7 +674,7 @@ impl CameraView {
                                     .strong()
                                     .color(ACCENT_LIVE),
                             );
-                            ui.label(egui::RichText::new("·").size(11.5).color(TEXT_FAINT));
+                            ui.label(egui::RichText::new("·").size(11.5).color(TEXT_3));
                         }
                         let facing = if self.client.camera_facing() == "front" {
                             "front"
@@ -642,7 +690,7 @@ impl CameraView {
                         } else {
                             format!("{device} · {facing} camera")
                         };
-                        ui.label(egui::RichText::new(text).size(11.5).strong().color(TEXT_MAIN));
+                        ui.label(egui::RichText::new(text).size(11.5).strong().color(TEXT_1));
                     });
                 });
         });
@@ -667,7 +715,7 @@ impl CameraView {
                     ui.label(
                         egui::RichText::new(format!("Recording saved — {}", short_path(&path)))
                             .size(11.5)
-                            .color(TEXT_MAIN),
+                            .color(TEXT_1),
                     );
                 });
         });
@@ -754,14 +802,36 @@ mod tests {
             "expected a painted mesh with the video texture"
         );
         let mesh = video_meshes[0];
-        let min_x = mesh.vertices.iter().map(|v| v.pos.x).fold(f32::INFINITY, f32::min);
-        let max_x = mesh.vertices.iter().map(|v| v.pos.x).fold(f32::NEG_INFINITY, f32::max);
-        let min_y = mesh.vertices.iter().map(|v| v.pos.y).fold(f32::INFINITY, f32::min);
-        let max_y = mesh.vertices.iter().map(|v| v.pos.y).fold(f32::NEG_INFINITY, f32::max);
+        let min_x = mesh
+            .vertices
+            .iter()
+            .map(|v| v.pos.x)
+            .fold(f32::INFINITY, f32::min);
+        let max_x = mesh
+            .vertices
+            .iter()
+            .map(|v| v.pos.x)
+            .fold(f32::NEG_INFINITY, f32::max);
+        let min_y = mesh
+            .vertices
+            .iter()
+            .map(|v| v.pos.y)
+            .fold(f32::INFINITY, f32::min);
+        let max_y = mesh
+            .vertices
+            .iter()
+            .map(|v| v.pos.y)
+            .fold(f32::NEG_INFINITY, f32::max);
         let drawn_w = max_x - min_x;
         let drawn_h = max_y - min_y;
-        assert!(drawn_w > 1800.0, "quad should span the screen width, got {drawn_w}");
-        assert!(drawn_h > 1000.0, "quad should span the screen height, got {drawn_h}");
+        assert!(
+            drawn_w > 1800.0,
+            "quad should span the screen width, got {drawn_w}"
+        );
+        assert!(
+            drawn_h > 1000.0,
+            "quad should span the screen height, got {drawn_h}"
+        );
         let aspect = drawn_w / drawn_h;
         assert!(
             (aspect - 16.0 / 9.0).abs() < 0.05,

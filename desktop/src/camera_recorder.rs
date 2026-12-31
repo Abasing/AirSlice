@@ -113,7 +113,11 @@ impl CameraRecorder {
         if let Some(pending) = self.pending.take() {
             self.write_sample(pending, pts_us)?;
         }
-        self.pending = Some(PendingSample { pts_us, bytes: avcc, is_sync });
+        self.pending = Some(PendingSample {
+            pts_us,
+            bytes: avcc,
+            is_sync,
+        });
         Ok(())
     }
 
@@ -134,7 +138,11 @@ impl CameraRecorder {
         Ok(self.path.clone())
     }
 
-    fn write_sample(&mut self, sample: PendingSample, next_pts_us: u64) -> Result<(), RecorderError> {
+    fn write_sample(
+        &mut self,
+        sample: PendingSample,
+        next_pts_us: u64,
+    ) -> Result<(), RecorderError> {
         let delta_us = if next_pts_us > sample.pts_us {
             next_pts_us - sample.pts_us
         } else {
@@ -230,7 +238,10 @@ pub fn annexb_nalus(data: &[u8]) -> Vec<&[u8]> {
     }
     for (idx, (sc_start, nal_start)) in starts.iter().enumerate() {
         let _ = sc_start;
-        let end = starts.get(idx + 1).map(|(next_sc, _)| *next_sc).unwrap_or(data.len());
+        let end = starts
+            .get(idx + 1)
+            .map(|(next_sc, _)| *next_sc)
+            .unwrap_or(data.len());
         let unit = &data[*nal_start..end];
         // Trailing zeros belong to the next start code; trim them.
         let trimmed = match unit.iter().rposition(|b| *b != 0) {
@@ -296,9 +307,8 @@ mod tests {
     #[test]
     fn extracts_sps_and_pps() {
         let data = [
-            0, 0, 0, 1, 0x67, 0x64, 0, 1,
-            0, 0, 0, 1, 0x68, 0xEB, 0xEC,
-            0, 0, 0, 1, 0x65, 0xFF, 0x01,
+            0, 0, 0, 1, 0x67, 0x64, 0, 1, 0, 0, 0, 1, 0x68, 0xEB, 0xEC, 0, 0, 0, 1, 0x65, 0xFF,
+            0x01,
         ];
         let (sps, pps) = extract_sps_pps(&data);
         assert_eq!(sps.unwrap(), vec![0x67, 0x64, 0, 1]);
@@ -310,10 +320,7 @@ mod tests {
         let data = [0, 0, 0, 1, 0x65, 1, 1, 0, 0, 1, 0x41, 2];
         let (avcc, keyframe) = annexb_to_avcc(&data);
         assert!(keyframe);
-        assert_eq!(
-            avcc,
-            vec![0, 0, 0, 3, 0x65, 1, 1, 0, 0, 0, 2, 0x41, 2]
-        );
+        assert_eq!(avcc, vec![0, 0, 0, 3, 0x65, 1, 1, 0, 0, 0, 2, 0x41, 2]);
     }
 
     #[test]
@@ -341,12 +348,23 @@ mod tests {
         assert_eq!(rec.frames_written, 9); // one sample still pending
         let written_before_finish = rec.frames_written;
         let path = rec.finish().unwrap();
-        assert_eq!(written_before_finish + 1, 10, "the pending sample must be written on finalize");
-        assert!(path.exists(), "recording file missing at {}", path.display());
+        assert_eq!(
+            written_before_finish + 1,
+            10,
+            "the pending sample must be written on finalize"
+        );
+        assert!(
+            path.exists(),
+            "recording file missing at {}",
+            path.display()
+        );
 
         let file = std::fs::File::open(&path).unwrap();
-        let reader = mp4::Mp4Reader::read_header(std::io::BufReader::new(file), std::fs::metadata(&path).unwrap().len() as u64)
-            .expect("recorded file must parse as MP4");
+        let reader = mp4::Mp4Reader::read_header(
+            std::io::BufReader::new(file),
+            std::fs::metadata(&path).unwrap().len() as u64,
+        )
+        .expect("recorded file must parse as MP4");
         let track = reader.tracks().values().next().expect("video track");
         assert_eq!(track.track_type().ok(), Some(mp4::TrackType::Video));
         assert_eq!(track.sample_count(), 10);
@@ -356,8 +374,16 @@ mod tests {
         }
         assert_eq!(track.width(), 160, "track width must match the stream");
         assert_eq!(track.height(), 120, "track height must match the stream");
-        assert_eq!(track.sequence_parameter_set().unwrap(), sps, "SPS must survive the mux");
-        assert_eq!(track.picture_parameter_set().unwrap(), pps, "PPS must survive the mux");
+        assert_eq!(
+            track.sequence_parameter_set().unwrap(),
+            sps,
+            "SPS must survive the mux"
+        );
+        assert_eq!(
+            track.picture_parameter_set().unwrap(),
+            pps,
+            "PPS must survive the mux"
+        );
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_dir(&dir);
     }

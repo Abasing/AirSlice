@@ -9,13 +9,13 @@
 // stream-start → Annex-B H.264), including the camera control messages.
 
 use crate::camera::{
-    encode_h264, encode_json, FrameReader, H264Sample, H264_CONFIG, H264_DELTA, H264_KEYFRAME,
-    FRAME_JSON,
+    encode_h264, encode_json, FrameReader, H264Sample, FRAME_JSON, H264_CONFIG, H264_DELTA,
+    H264_KEYFRAME,
 };
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 pub struct FakePhone {
@@ -37,25 +37,19 @@ const STREAM_H: usize = 270;
 
 fn folder_listing(path: &str) -> Vec<serde_json::Value> {
     if path.is_empty() || path == "/" {
-        ["Camera", "Movies", "Music", "Screenshots", "Download", "Documents"]
-            .iter()
-            .map(|label| {
-                serde_json::json!({
-                    "name": label,
-                    "path": format!("/{label}"),
-                    "isDirectory": true,
-                    "sizeBytes": 0,
-                    "formattedSize": "",
-                    "formattedDate": "2026-12-31 09:14",
-                    "mimeType": "directory",
-                    "isMediaImage": false,
-                    "isMediaVideo": false,
-                    "dirPath": format!("/{label}"),
-                })
-            })
-            .chain(std::iter::once(serde_json::json!({
-                "name": "Internal",
-                "path": "/Internal",
+        [
+            "Camera",
+            "Movies",
+            "Music",
+            "Screenshots",
+            "Download",
+            "Documents",
+        ]
+        .iter()
+        .map(|label| {
+            serde_json::json!({
+                "name": label,
+                "path": format!("/{label}"),
                 "isDirectory": true,
                 "sizeBytes": 0,
                 "formattedSize": "",
@@ -63,9 +57,22 @@ fn folder_listing(path: &str) -> Vec<serde_json::Value> {
                 "mimeType": "directory",
                 "isMediaImage": false,
                 "isMediaVideo": false,
-                "dirPath": "/Internal",
-            })))
-            .collect::<Vec<_>>()
+                "dirPath": format!("/{label}"),
+            })
+        })
+        .chain(std::iter::once(serde_json::json!({
+            "name": "Internal",
+            "path": "/Internal",
+            "isDirectory": true,
+            "sizeBytes": 0,
+            "formattedSize": "",
+            "formattedDate": "2026-12-31 09:14",
+            "mimeType": "directory",
+            "isMediaImage": false,
+            "isMediaVideo": false,
+            "dirPath": "/Internal",
+        })))
+        .collect::<Vec<_>>()
     } else {
         let base = path.trim_end_matches('/');
         (0..8)
@@ -166,7 +173,10 @@ fn thumbnail_png() -> Vec<u8> {
 }
 
 fn respond(stream: &mut TcpStream, status: &str, ctype: &str, body: &[u8], cookie: Option<&str>) {
-    let mut head = format!("HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\n", body.len());
+    let mut head = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\n",
+        body.len()
+    );
     if let Some(c) = cookie {
         head.push_str(&format!("Set-Cookie: {c}; Path=/\r\n"));
     }
@@ -216,7 +226,10 @@ fn serve_http(listener: TcpListener, pin: String, camera_port: u16, shutdown: Ar
             _ => continue,
         };
         let path = raw_path.split('?').next().unwrap_or("").to_string();
-        let query = raw_path.split_once('?').map(|(_, q)| q.to_string()).unwrap_or_default();
+        let query = raw_path
+            .split_once('?')
+            .map(|(_, q)| q.to_string())
+            .unwrap_or_default();
         // The desktop sends the pairing PIN as a form body (pin=...&client=...).
         let pin_ok = body_str
             .split('&')
@@ -225,7 +238,9 @@ fn serve_http(listener: TcpListener, pin: String, camera_port: u16, shutdown: Ar
 
         match (method.as_str(), path.as_str()) {
             ("GET", "/api/server-info") => respond(
-                &mut stream, "200 OK", "application/json",
+                &mut stream,
+                "200 OK",
+                "application/json",
                 serde_json::json!({
                     "connectionMode": "WIFI_ROUTER",
                     "deviceName": "Fake Phone",
@@ -242,15 +257,23 @@ fn serve_http(listener: TcpListener, pin: String, camera_port: u16, shutdown: Ar
                 None,
             ),
             ("POST", "/api/login") if pin_ok => respond(
-                &mut stream, "200 OK", "application/json",
+                &mut stream,
+                "200 OK",
+                "application/json",
                 br#"{"success": true}"#,
                 Some("airslice_session=fake-session-1"),
             ),
-            ("POST", "/api/login") => {
-                respond(&mut stream, "401 Unauthorized", "application/json", br#"{"error": "Wrong PIN"}"#, None)
-            }
+            ("POST", "/api/login") => respond(
+                &mut stream,
+                "401 Unauthorized",
+                "application/json",
+                br#"{"error": "Wrong PIN"}"#,
+                None,
+            ),
             ("GET", "/api/storage") => respond(
-                &mut stream, "200 OK", "application/json",
+                &mut stream,
+                "200 OK",
+                "application/json",
                 serde_json::json!({
                     "formattedFree": "81.6GB",
                     "formattedTotal": "461.6GB",
@@ -269,18 +292,28 @@ fn serve_http(listener: TcpListener, pin: String, camera_port: u16, shutdown: Ar
                             .map(|(_, v)| url_decode(v))
                     })
                     .unwrap_or_default();
-                respond(&mut stream, "200 OK", "application/x-ndjson", ndjson_listing(&target).as_bytes(), None)
+                respond(
+                    &mut stream,
+                    "200 OK",
+                    "application/x-ndjson",
+                    ndjson_listing(&target).as_bytes(),
+                    None,
+                )
             }
             ("GET", "/api/thumbnail") => {
                 respond(&mut stream, "200 OK", "image/png", &thumbnail_png(), None)
             }
             ("GET", "/api/camera/info") => respond(
-                &mut stream, "200 OK", "application/json",
+                &mut stream,
+                "200 OK",
+                "application/json",
                 serde_json::json!({ "active": true }).to_string().as_bytes(),
                 None,
             ),
             ("POST", "/api/camera/grant") => respond(
-                &mut stream, "200 OK", "application/json",
+                &mut stream,
+                "200 OK",
+                "application/json",
                 serde_json::json!({
                     "success": true,
                     "token": "fake-camera-token-1",
@@ -291,10 +324,20 @@ fn serve_http(listener: TcpListener, pin: String, camera_port: u16, shutdown: Ar
                 .as_bytes(),
                 None,
             ),
-            ("GET", "/api/download") | ("GET", "/api/stream") | ("GET", "/api/view") => {
-                respond(&mut stream, "200 OK", "application/octet-stream", &[0u8; 1024], None)
-            }
-            _ => respond(&mut stream, "404 Not Found", "application/json", br#"{"error": "not found"}"#, None),
+            ("GET", "/api/download") | ("GET", "/api/stream") | ("GET", "/api/view") => respond(
+                &mut stream,
+                "200 OK",
+                "application/octet-stream",
+                &[0u8; 1024],
+                None,
+            ),
+            _ => respond(
+                &mut stream,
+                "404 Not Found",
+                "application/json",
+                br#"{"error": "not found"}"#,
+                None,
+            ),
         }
     }
 }
@@ -305,7 +348,6 @@ fn serve_http(listener: TcpListener, pin: String, camera_port: u16, shutdown: Ar
 fn serve_camera_session(
     mut writer: TcpStream,
     reader_stream: TcpStream,
-    phone_flip: std::sync::Arc<std::sync::Mutex<Option<bool>>>,
     shutdown: Arc<AtomicBool>,
 ) {
     let _ = reader_stream.set_read_timeout(Some(Duration::from_millis(20)));
@@ -322,9 +364,12 @@ fn serve_camera_session(
         Err(_) => return,
     };
     if hello["type"] != "hello" || hello["token"] != "fake-camera-token-1" {
-        let _ = writer.write_all(&encode_json(&serde_json::json!({
-            "type": "error", "error": "Invalid or expired camera grant"
-        })).unwrap_or_default());
+        let _ = writer.write_all(
+            &encode_json(&serde_json::json!({
+                "type": "error", "error": "Invalid or expired camera grant"
+            }))
+            .unwrap_or_default(),
+        );
         let _ = writer.shutdown(std::net::Shutdown::Both);
         return;
     }
@@ -342,18 +387,24 @@ fn serve_camera_session(
         ],
         "qualities": [{"id": "balanced", "label": "Balanced"}],
     });
-    if writer.write_all(&encode_json(&welcome).unwrap_or_default()).is_err() {
+    if writer
+        .write_all(&encode_json(&welcome).unwrap_or_default())
+        .is_err()
+    {
         return;
     }
 
-    // The stream itself is a committed fixture (length-prefixed Annex-B
-    // access units, generated once on Linux): CI screenshots never depend on
-    // an MSVC encoder, and any decode fault is attributable to the decoder.
-    const FAKE_STREAM: &[u8] = include_bytes!("../fixtures/fake_camera_480x270.h264");
+    let mut encoder = match openh264::encoder::Encoder::new() {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+    use openh264::formats::{RgbSliceU8, YUVBuffer};
+    let mut frame_index = 0u64;
     let mut streaming = false;
     let mut config_sent = false;
     let mut mirror = true;
     let mut facing = "front".to_string();
+
     loop {
         if shutdown.load(Ordering::SeqCst) {
             return;
@@ -366,61 +417,52 @@ fn serve_camera_session(
                             "start" => {
                                 // Like LiveCameraManager: announce the stream
                                 // before the first frames flow.
-                                let _ = writer.write_all(&encode_json(
-                                    &serde_json::json!({
+                                let _ = writer.write_all(
+                                    &encode_json(&serde_json::json!({
                                         "type": "stream-start",
                                         "camera": facing, "width": STREAM_W,
                                         "height": STREAM_H, "fps": 30,
                                         "rotation": 0, "bitrate": 800_000,
                                         "mirrorPreview": mirror,
-                                    }),
-                                ).unwrap_or_default());
+                                    }))
+                                    .unwrap_or_default(),
+                                );
                                 streaming = true;
                             }
-                            // Faithful to LiveCameraManager: a camera switch
-                            // rebinds the encoder (fresh stream-start) and
-                            // keeps streaming.
+                            "ping" => {
+                                let _ = writer.write_all(
+                                    &encode_json(&serde_json::json!({"type": "pong"}))
+                                        .unwrap_or_default(),
+                                );
+                            }
                             "switch-camera" => {
                                 // A camera switch rebinds the encoder — fresh
                                 // stream-start AND a fresh codec-config frame
                                 // (a rebind creates a new MediaCodec whose
                                 // first output is SPS/PPS).
                                 facing = message["camera"].as_str().unwrap_or("back").to_string();
-                                let _ = writer.write_all(&encode_json(
-                                    &serde_json::json!({
+                                let _ = writer.write_all(
+                                    &encode_json(&serde_json::json!({
                                         "type": "stream-start",
                                         "camera": facing, "width": STREAM_W,
                                         "height": STREAM_H, "fps": 30,
                                         "rotation": 0, "bitrate": 800_000,
                                         "mirrorPreview": mirror,
-                                    }),
-                                ).unwrap_or_default());
+                                    }))
+                                    .unwrap_or_default(),
+                                );
                                 config_sent = false;
                             }
-                            // Faithful to setMirrorPreview: store and broadcast
-                            // the shared state.
                             "set-mirror" => {
                                 mirror = message["mirror"].as_bool().unwrap_or(true);
-                                let _ = writer.write_all(&encode_json(
-                                    &serde_json::json!({
+                                let _ = writer.write_all(
+                                    &encode_json(&serde_json::json!({
                                         "type": "mirror", "mirror": mirror
-                                    }),
-                                ).unwrap_or_default());
+                                    }))
+                                    .unwrap_or_default(),
+                                );
                             }
-                            "set-torch" => {
-                                // The fake phone has no flash unit; report the
-                                // state anyway so the roundtrip is observable.
-                                let _ = writer.write_all(&encode_json(
-                                    &serde_json::json!({
-                                        "type": "torch", "on": message["on"]
-                                    }),
-                                ).unwrap_or_default());
-                            }
-                            "ping" => {
-                                let _ = writer.write_all(&encode_json(
-                                    &serde_json::json!({"type": "pong"}),
-                                ).unwrap_or_default());
-                            }
+                            "request-keyframe" => {}
                             "stop" => return,
                             _ => {}
                         }
@@ -433,68 +475,71 @@ fn serve_camera_session(
                 }
             }
         }
-        // A pending phone-side flip (the phone's own Flip button) is broadcast
-        // to the desktop.
-        if let Some(mirror) = phone_flip.lock().unwrap().take() {
-            let _ = writer.write_all(&encode_json(
-                &serde_json::json!({"type": "mirror", "mirror": mirror}),
-            ).unwrap_or_default());
-        }
         if streaming {
-            // Cycle the fixture forever: config once per pass, then the
-            // length-prefixed access units.
-            if !config_sent {
-                let mut cursor = 0usize;
-                let mut config_frame = None;
-                while cursor + 4 <= FAKE_STREAM.len() {
-                    let len = u32::from_le_bytes(
-                        FAKE_STREAM[cursor..cursor + 4].try_into().unwrap(),
-                    ) as usize;
-                    let frame = &FAKE_STREAM[cursor + 4..cursor + 4 + len];
-                    if config_frame.is_none() {
-                        config_frame = Some(frame);
-                    }
-                    cursor += 4 + len;
-                }
-                if let Some(first) = config_frame {
-                    // The fixture's first access unit carries SPS/PPS in-band;
-                    // send it as codec config like MediaCodec does.
-                    let sample = H264Sample {
-                        kind: H264_CONFIG,
-                        pts_us: 0,
-                        data: first.to_vec(),
-                    };
-                    if let Ok(bytes) = encode_h264(&sample) {
-                        let _ = writer.write_all(&bytes);
-                        config_sent = true;
-                    }
+            let mut rgb = vec![0u8; STREAM_W * STREAM_H * 3];
+            let step = (frame_index % 90) as usize;
+            let (r, g, b) = match step / 30 {
+                0 => (230u8, 40u8, 40u8),
+                1 => (40u8, 200u8, 70u8),
+                _ => (60u8, 90u8, 230u8),
+            };
+            // Gradient stripe so motion is visible frame to frame. The math
+            // runs in u32: u8*u8 overflows (release wraps to near-black —
+            // which is exactly the black CI viewer this once produced).
+            let band = (step % 30) * STREAM_W / 30;
+            for y in 0..STREAM_H {
+                for x in 0..STREAM_W {
+                    let shade = if (x + band) % 48 < 24 { 255u32 } else { 160u32 };
+                    let idx = (y * STREAM_W + x) * 3;
+                    rgb[idx] = ((r as u32 * shade) / 255) as u8;
+                    rgb[idx + 1] = ((g as u32 * shade) / 255) as u8;
+                    rgb[idx + 2] = ((b as u32 * shade) / 255) as u8;
                 }
             }
-            if config_sent {
-                let mut cursor = 0usize;
-                let mut frame_index = 0u64;
-                while cursor + 4 <= FAKE_STREAM.len() {
-                    let len = u32::from_le_bytes(
-                        FAKE_STREAM[cursor..cursor + 4].try_into().unwrap(),
-                    ) as usize;
-                    let frame = &FAKE_STREAM[cursor + 4..cursor + 4 + len];
-                    let kind = if frame_index % 10 == 0 { H264_KEYFRAME } else { H264_DELTA };
-                    let sample = H264Sample {
-                        kind,
-                        pts_us: frame_index * 33_333,
-                        data: frame.to_vec(),
-                    };
-                    if let Ok(bytes) = encode_h264(&sample) {
-                        let _ = writer.write_all(&bytes);
+            let yuv = YUVBuffer::from_rgb8_source(RgbSliceU8::new(&rgb, (STREAM_W, STREAM_H)));
+            // Every frame an IDR: keeps the verification stream free of
+            // inter-frame paths so a screenshot always shows the pattern.
+            encoder.force_intra_frame();
+            if let Ok(encoded) = encoder.encode(&yuv) {
+                let mut bitstream = Vec::new();
+                let _ = encoded.write_vec(&mut bitstream);
+                if !config_sent {
+                    let (sps_opt, pps_opt) = crate::camera_recorder::extract_sps_pps(&bitstream);
+                    if let (Some(sps), Some(pps)) = (sps_opt, pps_opt) {
+                        let mut cfg = vec![0, 0, 0, 1];
+                        cfg.extend_from_slice(&sps);
+                        cfg.extend_from_slice(&[0, 0, 0, 1]);
+                        cfg.extend_from_slice(&pps);
+                        let sample = H264Sample {
+                            kind: H264_CONFIG,
+                            pts_us: frame_index * 33_333,
+                            data: cfg,
+                        };
+                        if let Ok(bytes) = encode_h264(&sample) {
+                            let _ = writer.write_all(&bytes);
+                            config_sent = true;
+                        }
                     }
-                    frame_index += 1;
-                    cursor += 4 + len;
-                    // Pace per frame so the viewer's fps stat reads like a
-                    // real 30 fps stream instead of a burst.
-                    std::thread::sleep(Duration::from_millis(33));
                 }
+                let kind = if frame_index % 30 == 0 {
+                    H264_KEYFRAME
+                } else {
+                    H264_DELTA
+                };
+                let sample = H264Sample {
+                    kind,
+                    pts_us: frame_index * 33_333,
+                    data: bitstream,
+                };
+                if let Ok(bytes) = encode_h264(&sample) {
+                    let _ = writer.write_all(&bytes);
+                }
+            }
+            frame_index += 1;
+            if frame_index % 10 == 0 {
                 let _ = writer.flush();
             }
+            std::thread::sleep(Duration::from_millis(33));
         }
     }
 }
@@ -506,9 +551,11 @@ impl FakePhone {
         let shutdown = Arc::new(AtomicBool::new(false));
         let http = TcpListener::bind("127.0.0.1:0").expect("bind http");
         let cam = TcpListener::bind("127.0.0.1:0").expect("bind camera");
-        let base_url = format!("http://127.0.0.1:{}", http.local_addr().expect("addr").port());
+        let base_url = format!(
+            "http://127.0.0.1:{}",
+            http.local_addr().expect("addr").port()
+        );
         let camera_port = cam.local_addr().expect("addr").port();
-        let phone_flip: Arc<std::sync::Mutex<Option<bool>>> = Arc::default();
 
         let http_shutdown = Arc::clone(&shutdown);
         let http_pin = pin.clone();
@@ -518,7 +565,6 @@ impl FakePhone {
             .expect("spawn http");
 
         let cam_shutdown = Arc::clone(&shutdown);
-        let cam_flip = Arc::clone(&phone_flip);
         std::thread::Builder::new()
             .name("airslice-fake-phone-camera".into())
             .spawn(move || {
@@ -527,17 +573,22 @@ impl FakePhone {
                         return;
                     }
                     let Ok(stream) = stream else { continue };
-                    let Ok(write_half) = stream.try_clone() else { continue };
+                    let Ok(write_half) = stream.try_clone() else {
+                        continue;
+                    };
                     let shutdown = Arc::clone(&cam_shutdown);
-                    let flip = Arc::clone(&cam_flip);
                     std::thread::Builder::new()
                         .name("airslice-fake-phone-session".into())
-                        .spawn(move || serve_camera_session(write_half, stream, flip, shutdown))
+                        .spawn(move || serve_camera_session(write_half, stream, shutdown))
                         .ok();
                 }
             })
             .expect("spawn camera");
 
-        Self { base_url, pin, shutdown }
+        Self {
+            base_url,
+            pin,
+            shutdown,
+        }
     }
 }
