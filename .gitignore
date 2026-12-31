@@ -41,3 +41,4 @@ Thumbs.db
 secrets.properties
 keystore.properties
 *.base64.txt
+core
