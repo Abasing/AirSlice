@@ -482,6 +482,11 @@ impl CameraView {
                         if pill(ui, if self.paused { "Resume" } else { "Pause" }) {
                             self.paused = !self.paused;
                         }
+                        if caps.torch_available
+                            && pill(ui, if self.client.torch_on() { "Torch ✓" } else { "Torch" })
+                        {
+                            self.client.toggle_torch();
+                        }
                         if caps.cameras.len() > 1 {
                             let label = if facing == "front" {
                                 "Use back"

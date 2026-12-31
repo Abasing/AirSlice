@@ -30,6 +30,8 @@ data class LiveCameraUiState(
     val cameraId: String = LiveCameraManager.CAMERA_FRONT,
     val availableCameras: List<String> = emptyList(),
     val mirrorPreview: Boolean = true,
+    val torchOn: Boolean = false,
+    val torchAvailable: Boolean = false,
     val profileId: String = "",
     val qualityId: String = "",
     val supportedProfiles: List<com.abasing.airslice.data.camera.LiveCameraProfiles.Profile> = emptyList(),
@@ -73,6 +75,8 @@ class LiveCameraViewModel @Inject constructor(
                     cameraId = camera.cameraId,
                     availableCameras = camera.availableCameras,
                     mirrorPreview = camera.mirrorPreview,
+                    torchOn = camera.torchOn,
+                    torchAvailable = camera.torchAvailable,
                     profileId = camera.profileId,
                     qualityId = camera.qualityId,
                     supportedProfiles = camera.supportedProfiles,
@@ -144,6 +148,9 @@ class LiveCameraViewModel @Inject constructor(
     }
 
     fun switchCamera() = liveCameraManager.switchCamera()
+
+    /** Torch for the active camera; available only when the lens has a flash. */
+    fun setTorch(on: Boolean) = liveCameraManager.setTorch(on)
 
     fun toggleMirror() = liveCameraManager.toggleMirrorPreview()
 

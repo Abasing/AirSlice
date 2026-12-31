@@ -38,6 +38,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.FlashOff
+import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material3.Icon
@@ -187,6 +189,7 @@ fun LiveCameraScreen(
                         uiState = uiState,
                         onSwitchCamera = { viewModel.switchCamera() },
                         onToggleMirror = { viewModel.toggleMirror() },
+                        onTorch = { viewModel.setTorch(!uiState.torchOn) },
                         onProfile = { viewModel.setProfile(it) },
                         onQuality = { viewModel.setQuality(it) }
                     )
@@ -494,6 +497,7 @@ private fun StreamControls(
     uiState: LiveCameraUiState,
     onSwitchCamera: () -> Unit,
     onToggleMirror: () -> Unit,
+    onTorch: () -> Unit,
     onProfile: (String) -> Unit,
     onQuality: (String) -> Unit
 ) {
@@ -512,6 +516,20 @@ private fun StreamControls(
                     if (uiState.mirrorPreview) " ✓" else "",
                 enabled = true,
                 onClick = onToggleMirror,
+                modifier = Modifier.weight(1f)
+            )
+            ControlTile(
+                icon = {
+                    Icon(
+                        if (uiState.torchOn) Icons.Filled.FlashOn else Icons.Filled.FlashOff,
+                        null,
+                        tint = AppColors.TextPrimary
+                    )
+                },
+                label = stringResource(id = R.string.live_camera_torch) +
+                    if (uiState.torchOn) " ✓" else "",
+                enabled = uiState.torchAvailable,
+                onClick = onTorch,
                 modifier = Modifier.weight(1f)
             )
         }

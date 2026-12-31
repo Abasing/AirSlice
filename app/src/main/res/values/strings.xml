@@ -390,6 +390,7 @@
     <string name="live_camera_permission_denied">Camera permission was denied. Enable it in system settings to use Live Camera.</string>
     <string name="live_camera_switch_camera">Switch camera</string>
     <string name="live_camera_mirror">Mirror preview</string>
+    <string name="live_camera_torch">Torch</string>
     <string name="live_camera_quality">Quality</string>
     <string name="live_camera_profile">Resolution</string>
     <string name="live_camera_stats_format">%1$s · %2$.1f fps · %3$.1f Mbps</string>

@@ -25,6 +25,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::camera_recorder::{annexb_to_avcc, extract_sps_pps, CameraRecorder};
+use openh264::formats::YUVSource;
 
 pub const FRAME_JSON: u8 = 0x01;
 pub const FRAME_H264: u8 = 0x02;
@@ -215,6 +216,8 @@ pub struct CameraCapabilities {
     pub qualities: Vec<(String, String)>,
     pub current_profile: String,
     pub current_quality: String,
+    /// The active lens has a flash unit, so the viewer may offer a torch.
+    pub torch_available: bool,
 }
 
 struct CameraInner {
@@ -231,6 +234,9 @@ struct CameraInner {
     /// changes made from either side) so flipping on the phone and flipping
     /// here cannot disagree.
     mirror: Mutex<bool>,
+    /// Torch of the phone's active camera; the phone owns this state the
+    /// same way it owns mirror, and broadcasts changes to both ends.
+    torch_on: Mutex<bool>,
     stop_flag: Arc<AtomicBool>,
     /// Outgoing control messages to the session writer.
     command_tx: Mutex<Option<Sender<serde_json::Value>>>,
@@ -273,6 +279,7 @@ impl LiveCameraClient {
                 rotation: AtomicU64::new(0),
                 camera_facing: Mutex::new("front".to_string()),
                 mirror: Mutex::new(true),
+                torch_on: Mutex::new(false),
                 pong_at: Mutex::new(None),
                 last_error: Mutex::new(None),
                 record_request: AtomicBool::new(false),
@@ -333,6 +340,21 @@ impl LiveCameraClient {
     /// Mirror of the displayed image; the phone is the source of truth.
     pub fn mirror(&self) -> bool {
         self.inner.mirror.lock().map(|m| *m).unwrap_or(true)
+    }
+
+    /// Torch of the phone's active camera.
+    pub fn torch_on(&self) -> bool {
+        self.inner.torch_on.lock().map(|t| *t).unwrap_or(false)
+    }
+
+    fn set_torch_state(&self, on: bool) {
+        if let Ok(mut guard) = self.inner.torch_on.lock() {
+            if *guard != on {
+                *guard = on;
+                self.inner.change_counter.fetch_add(1, Ordering::SeqCst);
+                self.egui_ctx.request_repaint();
+            }
+        }
     }
 
     fn set_mirror_state(&self, mirror: bool) {
@@ -429,6 +451,14 @@ impl LiveCameraClient {
         let next = !self.mirror();
         self.set_mirror_state(next);
         self.send_command(serde_json::json!({"type": "set-mirror", "mirror": next}));
+    }
+
+    /// Toggle the phone's torch. The phone stores the state and broadcasts
+    /// "torch" back, so the phone app's own torch button stays in sync.
+    pub fn toggle_torch(&self) {
+        let next = !self.torch_on();
+        self.set_torch_state(next);
+        self.send_command(serde_json::json!({"type": "set-torch", "on": next}));
     }
 
     // -- recording -----------------------------------------------------------
@@ -752,6 +782,27 @@ impl Drop for LiveCameraClient {
 // Reader + decoder
 // ---------------------------------------------------------------------------
 
+/// Packed-I420 (Y, U, V planes without stride padding) -> RGB8, BT.601
+/// full-range with the same coefficients openh264's own float converter
+/// uses, so colors match the previous in-place conversion.
+fn i420_to_rgb(w: usize, h: usize, yuv: &[u8], target: &mut [u8]) {
+    let (uw, uh) = (w / 2, h / 2);
+    let y_plane = &yuv[..w * h];
+    let u_plane = &yuv[w * h..w * h + uw * uh];
+    let v_plane = &yuv[w * h + uw * uh..];
+    for row in 0..h {
+        for col in 0..w {
+            let y = y_plane[row * w + col] as f32;
+            let u = u_plane[(row / 2) * uw + (col / 2)] as f32 - 128.0;
+            let v = v_plane[(row / 2) * uw + (col / 2)] as f32 - 128.0;
+            let i = (row * w + col) * 3;
+            target[i] = (y + 1.402 * v).clamp(0.0, 255.0) as u8;
+            target[i + 1] = (y - 0.344136 * u - 0.714136 * v).clamp(0.0, 255.0) as u8;
+            target[i + 2] = (y + 1.772 * u).clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
 struct SessionReader {
     client: LiveCameraClient,
     stop_flag: Arc<AtomicBool>,
@@ -763,14 +814,47 @@ impl SessionReader {
         // shutting the write half down makes its next send fail instead of
         // waiting out the full ping timeout on a dead session.
         let _wake_guard = ShutdownOnDrop(writer_wake_half);
+        // The YUV->RGB conversion runs off the read path: the reader copies
+        // the decoder's planes (cheap) and this worker does the expensive
+        // color conversion, so a slow conversion never backs up the socket.
+        let (conv_tx, conv_rx) = std::sync::mpsc::sync_channel::<(usize, usize, Vec<u8>)>(3);
+        let publish_client = self.client.clone();
+        let converter = std::thread::Builder::new()
+            .name("airslice-camera-convert".into())
+            .spawn(move || {
+                while let Ok(item) = conv_rx.recv() {
+                    // Drain to the newest frame; stale ones are never shown.
+                    let mut newest = item;
+                    while let Ok(next) = conv_rx.try_recv() {
+                        newest = next;
+                    }
+                    let (w, h, packed) = newest;
+                    if packed.len() != (3 * w * h) / 2 {
+                        continue;
+                    }
+                    let mut rgb = vec![0u8; w * h * 3];
+                    i420_to_rgb(w, h, &packed, &mut rgb);
+                    let frame = Arc::new(DecodedFrame { width: w, height: h, rgb });
+                    if let Ok(mut guard) = publish_client.inner.latest_frame.lock() {
+                        *guard = Some(frame);
+                    }
+                    publish_client.egui_ctx.request_repaint();
+                }
+            })
+            .ok();
         // Every exit path (EOF, error, stop) must finalize an in-progress
         // recording so the file is playable instead of truncated.
-        let outcome = self.run_session(stream);
+        // conv_tx drops when run_session returns; the converter drains what
+        // remains, then exits.
+        let outcome = self.run_session(stream, conv_tx);
+        if let Some(handle) = converter {
+            let _ = handle.join();
+        }
         self.client.finish_recording();
         outcome
     }
 
-    fn run_session(&self, stream: TcpStream) {
+    fn run_session(&self, stream: TcpStream, conv_tx: std::sync::mpsc::SyncSender<(usize, usize, Vec<u8>)>) {
         let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
         let mut reader = FrameReader::new(stream);
         let mut decoder = match Decoder::new() {
@@ -821,6 +905,9 @@ impl SessionReader {
                             if let Some(mirror) = message.get("mirrorPreview").and_then(|m| m.as_bool()) {
                                 self.client.set_mirror_state(mirror);
                             }
+                            if let Some(on) = message.get("torch").and_then(|t| t.as_bool()) {
+                                self.client.set_torch_state(on);
+                            }
                             // Ask for the stream with the phone's current
                             // selections (or defaults).
                             let profile = if caps.current_profile.is_empty() {
@@ -847,6 +934,9 @@ impl SessionReader {
                             if let Some(mirror) = message.get("mirrorPreview").and_then(|m| m.as_bool()) {
                                 self.client.set_mirror_state(mirror);
                             }
+                            if let Some(on) = message.get("torch").and_then(|t| t.as_bool()) {
+                                self.client.set_torch_state(on);
+                            }
                             config.clear();
                             // The phone rebinds its encoder for a camera or
                             // profile switch, producing a fresh SPS/PPS and a
@@ -866,6 +956,11 @@ impl SessionReader {
                             // either side; both ends share one state.
                             if let Some(mirror) = message.get("mirror").and_then(|m| m.as_bool()) {
                                 self.client.set_mirror_state(mirror);
+                            }
+                        }
+                        "torch" => {
+                            if let Some(on) = message.get("on").and_then(|t| t.as_bool()) {
+                                self.client.set_torch_state(on);
                             }
                         }
                         "rotation" => {
@@ -937,20 +1032,29 @@ impl SessionReader {
                             if let Ok(mut stats) = self.client.inner.stats.lock() {
                                 stats.frames_decoded += 1;
                             }
-                            self.feed_recorder(&config, &sample, w, h);
-                            let mut rgb = vec![0u8; w * h * 3];
-                            yuv.write_rgb8(&mut rgb);
-                            let frame = Arc::new(DecodedFrame {
-                                width: w,
-                                height: h,
-                                rgb,
-                            });
                             window.record_frame();
-                            if let Ok(mut guard) = self.client.inner.latest_frame.lock() {
-                                *guard = Some(frame);
+                            self.feed_recorder(&config, &sample, w, h);
+                            // Copy the decoder's planes out (cheap memcpys)
+                            // and hand the color conversion to the worker.
+                            let slices = yuv.split::<1>()[0];
+                            let (sy, su, sv) = slices.strides();
+                            let (y_plane, u_plane, v_plane) =
+                                (slices.y(), slices.u(), slices.v());
+                            let (uw, uh) = (w / 2, h / 2);
+                            let mut packed = Vec::with_capacity((3 * w * h) / 2);
+                            for row in 0..h {
+                                let start = row * sy;
+                                packed.extend_from_slice(&y_plane[start..start + w]);
                             }
-                            // Wake the UI for the new frame.
-                            self.client.egui_ctx.request_repaint();
+                            for row in 0..uh {
+                                let start = row * su;
+                                packed.extend_from_slice(&u_plane[start..start + uw]);
+                            }
+                            for row in 0..uh {
+                                let start = row * sv;
+                                packed.extend_from_slice(&v_plane[start..start + uw]);
+                            }
+                            let _ = conv_tx.try_send((w, h, packed));
                         }
                         Ok(None) => {}
                         Err(_) => {
@@ -1261,6 +1365,10 @@ fn parse_welcome(message: &serde_json::Value) -> CameraCapabilities {
             .and_then(|q| q.as_str())
             .unwrap_or("balanced")
             .to_string(),
+        torch_available: message
+            .get("torchAvailable")
+            .and_then(|t| t.as_bool())
+            .unwrap_or(false),
     }
 }
 

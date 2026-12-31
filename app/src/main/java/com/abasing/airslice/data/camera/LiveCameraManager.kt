@@ -5,6 +5,8 @@ import android.content.Context
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.display.DisplayManager
+import android.os.PowerManager
+import android.view.OrientationEventListener
 import android.util.Log
 import android.util.Range
 import android.util.Size
@@ -83,6 +85,8 @@ class LiveCameraManager @Inject constructor(
         val cameraId: String = CAMERA_FRONT,
         val availableCameras: List<String> = listOf(CAMERA_FRONT, CAMERA_BACK),
         val mirrorPreview: Boolean = true,
+        val torchOn: Boolean = false,
+        val torchAvailable: Boolean = false,
         val profileId: String = LiveCameraProfiles.DEFAULT_PROFILE_ID,
         val qualityId: String = LiveCameraProfiles.DEFAULT_QUALITY_ID,
         val supportedProfiles: List<LiveCameraProfiles.Profile> = emptyList(),
@@ -187,6 +191,7 @@ class LiveCameraManager @Inject constructor(
                     message.optString("quality").takeIf { it.isNotBlank() }?.let { setQuality(it) }
                 }
                 "set-mirror" -> setMirrorPreview(message.optBoolean("mirror", true))
+                "set-torch" -> setTorch(message.optBoolean("on", false))
                 "request-keyframe" -> encoder?.requestKeyframe()
             }
         }
@@ -265,8 +270,22 @@ class LiveCameraManager @Inject constructor(
     /** Horizontal flip applied to the guest JPEG stream at render time. */
     @Volatile
     private var guestMirror: Boolean = true
+
+    /** Torch state of the active camera; reset whenever the camera rebinds. */
+    @Volatile
+    private var torchOn: Boolean = false
     private var statsJob: Job? = null
     private var displayListener: DisplayManager.DisplayListener? = null
+    /**
+     * Physical device tilt as a display-rotation equivalent. The DisplayManager
+     * listener only fires when the system actually rotates the app (auto-rotate
+     * on); with the rotation lock off the physical orientation still changes, so
+     * the desktop view must follow the sensor instead.
+     */
+    private var orientationListener: OrientationEventListener? = null
+    @Volatile
+    private var sensorDisplayRotation: Int = -1
+    private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
 
     // Encoder output statistics window.
     private var statsWindowFrames = 0L
@@ -276,6 +295,9 @@ class LiveCameraManager @Inject constructor(
     /** Current adaptive bitrate scale relative to the profile base rate. */
     @Volatile
     private var adaptiveScale = 1.0
+    /** Thermal ceiling applied on top of [adaptiveScale]. */
+    @Volatile
+    private var thermalCap = 1.0
     private var lastDropEpisodeAt = 0L
 
     // ---------------------------------------------------------------------
@@ -322,6 +344,7 @@ class LiveCameraManager @Inject constructor(
             )
             bindCamera(includeEncoder = false)
             observeRotation()
+            observeThermalStatus()
             startStatsLoop()
             Log.i(TAG, "Live camera started on port $port")
         } catch (e: Exception) {
@@ -365,6 +388,7 @@ class LiveCameraManager @Inject constructor(
         statsJob?.cancel()
         statsJob = null
         unregisterRotationListener()
+        unregisterThermalListener()
         server.stop()
         grantManager.revokeAll()
         _state.value = LiveCameraState(deviceName = _state.value.deviceName)
@@ -443,6 +467,8 @@ class LiveCameraManager @Inject constructor(
                 put("cameras", JSONArray(s.availableCameras))
                 put("camera", s.cameraId)
                 put("guestMirror", guestMirror)
+                put("torchAvailable", torchAvailable())
+                put("torch", torchOn)
                 put("streamingToGuest", guestSink?.isOpen == true)
                 put("rotation", s.rotationDegrees)
                 put("profiles", profilesJsonArray(s.supportedProfiles))
@@ -506,6 +532,34 @@ class LiveCameraManager @Inject constructor(
     }
 
     fun guestMirror(): Boolean = guestMirror
+
+    /**
+     * Torch for the active camera, driven from the phone UI or the streaming
+     * desktop. Only meaningful when the active lens has a flash unit; the
+     * state is reset on every camera rebind (a new Camera instance starts
+     * dark) and broadcast to the viewer so both toggles agree.
+     */
+    fun setTorch(on: Boolean) {
+        val cam = camera ?: return
+        if (!cam.cameraInfo.hasFlashUnit()) return
+        if (torchOn == on) return
+        cam.cameraControl.enableTorch(on)
+        torchOn = on
+        transition { copy(torchOn = on) }
+        pushTorchToClients()
+    }
+
+    /** Torch availability of the currently bound camera. */
+    fun torchAvailable(): Boolean =
+        camera?.cameraInfo?.hasFlashUnit() == true
+
+    private fun pushTorchToClients() {
+        val session = activeSession ?: return
+        if (!session.isOpen) return
+        session.sendControl(
+            JSONObject().put("type", "torch").put("on", torchOn)
+        )
+    }
 
     // ---------------------------------------------------------------------
     // Camera binding
@@ -646,10 +700,14 @@ class LiveCameraManager @Inject constructor(
         displayPreview = display
         encoderPreview = encoderCase
         this.camera = camera
+        // A new Camera instance starts with the torch off.
+        torchOn = false
         transition {
             copy(
                 localPreviewAvailable = display != null && attachedPreviewView != null,
-                rotationDegrees = currentRotationDegrees()
+                rotationDegrees = currentRotationDegrees(),
+                torchOn = false,
+                torchAvailable = torchAvailable()
             )
         }
         pushRotationToClients()
@@ -801,6 +859,8 @@ class LiveCameraManager @Inject constructor(
             put("rotation", currentRotationDegrees())
             put("bitrate", bitrate)
             put("mirrorPreview", s.mirrorPreview)
+            put("torchAvailable", torchAvailable())
+            put("torch", torchOn)
         }
     }
 
@@ -816,10 +876,10 @@ class LiveCameraManager @Inject constructor(
         // are being dropped; the stats loop steps it back up when stable.
         if (session.sendQueue.isDropping()) {
             val now = System.currentTimeMillis()
-            if (now - lastDropEpisodeAt > 2_000) {
+            if (now - lastDropEpisodeAt > 1_000) {
                 lastDropEpisodeAt = now
-                if (adaptiveScale > 0.35) {
-                    adaptiveScale *= 0.7
+                if (adaptiveScale > 0.2) {
+                    adaptiveScale = (adaptiveScale * 0.7).coerceAtLeast(0.2)
                     applyEncoderBitrate()
                 }
             }
@@ -830,7 +890,8 @@ class LiveCameraManager @Inject constructor(
         val s = _state.value
         val profile = LiveCameraProfiles.profileByIdOrDefault(s.profileId)
         val quality = LiveCameraProfiles.qualityById(s.qualityId)
-        val target = (LiveCameraProfiles.bitrateFor(profile, quality) * adaptiveScale).toInt()
+        val scale = adaptiveScale.coerceAtMost(thermalCap)
+        val target = (LiveCameraProfiles.bitrateFor(profile, quality) * scale).toInt()
         encoder?.setBitrate(target)
     }
 
@@ -864,6 +925,8 @@ class LiveCameraManager @Inject constructor(
             put("profile", s.profileId)
             put("quality", s.qualityId)
             put("mirrorPreview", s.mirrorPreview)
+            put("torchAvailable", torchAvailable())
+            put("torch", torchOn)
             put("profiles", profilesJsonArray(s.supportedProfiles))
             put("qualities", qualitiesJsonArray())
         }
@@ -909,7 +972,14 @@ class LiveCameraManager @Inject constructor(
         }
     }
 
+    /**
+     * The rotation a landscape viewer needs to compensate. Prefers the
+     * sensor-derived tilt (works with the system rotation lock off); the
+     * display value is only a fallback until the first sensor reading.
+     */
     private fun displayRotationDegrees(): Int {
+        val sensor = sensorDisplayRotation
+        if (sensor >= 0) return sensor
         return try {
             val manager = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
             val display = manager.getDisplay(android.view.Display.DEFAULT_DISPLAY) ?: return 0
@@ -925,7 +995,7 @@ class LiveCameraManager @Inject constructor(
     }
 
     private fun observeRotation() {
-        if (displayListener != null) return
+        if (displayListener != null || orientationListener != null) return
         try {
             val manager = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
             val listener = object : DisplayManager.DisplayListener {
@@ -949,6 +1019,39 @@ class LiveCameraManager @Inject constructor(
             // Rotation updates are best effort; the stream still carries the
             // rotation captured at stream-start.
         }
+        // Physical tilt, independent of the system rotation lock: the viewer
+        // must rotate when the phone turns landscape even if the phone UI
+        // stays portrait. Debounced, and only pushed on an actual change.
+        try {
+            val listener = object : OrientationEventListener(
+                context.applicationContext,
+                android.hardware.SensorManager.SENSOR_DELAY_NORMAL
+            ) {
+                override fun onOrientationChanged(orientation: Int) {
+                    if (orientation == ORIENTATION_UNKNOWN) return
+                    val displayEquivalent = when (orientation) {
+                        in 45..134 -> 90
+                        in 135..224 -> 180
+                        in 225..314 -> 270
+                        else -> 0
+                    }
+                    if (displayEquivalent == sensorDisplayRotation) return
+                    sensorDisplayRotation = displayEquivalent
+                    scope.launch {
+                        delay(300) // Let the device settle before re-reading rotation.
+                        val rotation = currentRotationDegrees()
+                        if (rotation != _state.value.rotationDegrees) {
+                            transition { copy(rotationDegrees = rotation) }
+                            pushRotationToClients()
+                        }
+                    }
+                }
+            }
+            listener.enable()
+            orientationListener = listener
+        } catch (_: Exception) {
+            // Sensorless devices keep the display-based fallback above.
+        }
     }
 
     private fun unregisterRotationListener() {
@@ -961,6 +1064,57 @@ class LiveCameraManager @Inject constructor(
             }
         }
         displayListener = null
+        orientationListener?.let {
+            try {
+                it.disable()
+            } catch (_: Exception) {
+                // Already disabled.
+            }
+        }
+        orientationListener = null
+        sensorDisplayRotation = -1
+    }
+
+    /**
+     * Watches the device's thermal status. Prolonged camera + encode + AP
+     * work throttles the SoC within minutes; the honest mitigation is to
+     * spend fewer bits (buffers drain instead of filling) before the
+     * hardware governor cuts frame delivery anyway.
+     */
+    private fun observeThermalStatus() {
+        if (thermalListener != null) return
+        try {
+            val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            val listener = PowerManager.OnThermalStatusChangedListener { status ->
+                // Listener callbacks arrive on an arbitrary thread; touch only
+                // volatile state and let the stats loop apply the change.
+                thermalCap = when (status) {
+                    PowerManager.THERMAL_STATUS_SEVERE -> 0.6
+                    PowerManager.THERMAL_STATUS_CRITICAL -> 0.4
+                    PowerManager.THERMAL_STATUS_EMERGENCY,
+                    PowerManager.THERMAL_STATUS_SHUTDOWN -> 0.25
+                    else -> 1.0
+                }
+                applyEncoderBitrate()
+            }
+            power.addThermalStatusListener(listener)
+            thermalListener = listener
+        } catch (_: Exception) {
+            // Thermal signals are best effort.
+        }
+    }
+
+    private fun unregisterThermalListener() {
+        thermalListener?.let {
+            try {
+                val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+                power.removeThermalStatusListener(it)
+            } catch (_: Exception) {
+                // Already unregistered.
+            }
+        }
+        thermalListener = null
+        thermalCap = 1.0
     }
 
     private fun pushRotationToClients() {
