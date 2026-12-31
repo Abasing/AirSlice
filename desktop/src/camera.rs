@@ -453,6 +453,18 @@ impl LiveCameraClient {
         self.send_command(serde_json::json!({"type": "set-mirror", "mirror": next}));
     }
 
+    /// Recording state for the selftest diagnostics.
+    pub fn record_state(&self) -> (bool, bool) {
+        (
+            self.inner.record_request.load(Ordering::SeqCst),
+            self.inner
+                .recorder
+                .lock()
+                .map(|g| g.is_some())
+                .unwrap_or(false),
+        )
+    }
+
     /// Toggle the phone's torch. The phone stores the state and broadcasts
     /// "torch" back, so the phone app's own torch button stays in sync.
     pub fn toggle_torch(&self) {

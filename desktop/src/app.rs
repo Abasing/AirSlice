@@ -133,7 +133,7 @@ impl SelftestHarness {
             String,
             bool,
             bool,
-            Option<(String, String, Option<(usize, usize, Vec<u8>)>, u64, String)>,
+            Option<(String, String, Option<(usize, usize, Vec<u8>)>, u64, String, bool, bool)>,
         )>,
     ) {
         if self.last_sample.elapsed() < Duration::from_millis(500) {
@@ -175,11 +175,13 @@ impl SelftestHarness {
             sample["app_screen"] = serde_json::Value::String(screen);
             sample["open_camera_after_connect"] = serde_json::Value::Bool(open_cam_flag);
             sample["camera_viewer_open"] = serde_json::Value::Bool(viewer_open);
-            if let Some((phase, err, frame, decoded, facing)) = camera {
+            if let Some((phase, err, frame, decoded, facing, rec_req, rec_open)) = camera {
                 sample["camera_phase"] = serde_json::Value::String(phase);
                 sample["camera_error"] = serde_json::Value::String(err);
                 sample["camera_frames_decoded"] = serde_json::json!(decoded);
                 sample["camera_facing"] = serde_json::Value::String(facing);
+                sample["camera_record_requested"] = serde_json::Value::Bool(rec_req);
+                sample["camera_recorder_open"] = serde_json::Value::Bool(rec_open);
                 if let Some((w, h, px)) = frame {
                     sample["camera_frame"] =
                         serde_json::json!({"width": w, "height": h, "first_px": px});
@@ -1134,12 +1136,15 @@ impl eframe::App for AirSliceApp {
                     .client
                     .latest_frame()
                     .map(|f| (f.width, f.height, f.rgb[0..3.min(f.rgb.len())].to_vec()));
+                let (rec_req, rec_open) = v.client.record_state();
                 (
                     format!("{:?}", v.client.phase()),
                     v.client.last_error(),
                     frame_info,
                     v.client.stats().frames_decoded,
                     v.client.camera_facing(),
+                    rec_req,
+                    rec_open,
                 )
             });
             self.shared.lock().ok().map(|s| {
