@@ -184,7 +184,8 @@ fn local_timestamp(unix_secs: u64) -> String {
     #[cfg(windows)]
     {
         let _ = unix_secs;
-        use windows_sys::Win32::System::SystemInformation::{GetLocalTime, SYSTEMTIME};
+        use windows_sys::Win32::Foundation::SYSTEMTIME;
+        use windows_sys::Win32::System::SystemInformation::GetLocalTime;
         let mut st: SYSTEMTIME = unsafe { std::mem::zeroed() };
         unsafe { GetLocalTime(&mut st) };
         format!(
