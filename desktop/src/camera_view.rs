@@ -194,6 +194,12 @@ impl CameraView {
             if i.key_pressed(egui::Key::R) {
                 self.rotation_offset = (self.rotation_offset + 90) % 360;
             }
+            if i.key_pressed(egui::Key::C) {
+                self.client.toggle_recording();
+            }
+            if i.key_pressed(egui::Key::S) {
+                self.client.switch_camera();
+            }
         });
 
         // Mouse activity reveals the controls.
