@@ -2,9 +2,11 @@
 // camera feed edge-to-edge on a true black stage.
 //
 // Layout modes: Fit (letterbox, default) and Fill (center-crop). The phone
-// reports a clockwise rotation so the image stays upright; mirroring defaults
-// on for the front camera (the "check my appearance" mirror) and is a local
-// render-time transform — the stream itself is never re-encoded.
+// reports a clockwise rotation so the image stays upright; mirroring is a
+// render-time transform — the stream itself is never re-encoded. The mirror
+// state is owned by the phone (welcome/stream-start carry `mirrorPreview`,
+// and both ends' Flip buttons broadcast), so flipping on either device keeps
+// the desktop view in sync.
 //
 // Controls fade in on mouse movement and hide again after a few idle seconds;
 // keyboard: F11 fullscreen, Esc exit, M mirror, F fit/fill, Space pause.
@@ -21,10 +23,26 @@ const ACCENT_LIVE: Color32 = Color32::from_rgb(255, 69, 58);
 /// Compact pill button for the viewer's overlay controls. Returns true when
 /// clicked.
 fn pill(ui: &mut Ui, label: &str) -> bool {
+    pill_accent(ui, label, false)
+}
+
+/// Pill with an accent variant (red outline while a recording is live).
+fn pill_accent(ui: &mut Ui, label: &str, accent: bool) -> bool {
+    let (fill, stroke) = if accent {
+        (
+            Color32::from_rgba_unmultiplied(120, 20, 20, 190),
+            egui::Stroke::new(1.0_f32, ACCENT_LIVE),
+        )
+    } else {
+        (
+            Color32::from_rgba_unmultiplied(28, 28, 30, 190),
+            egui::Stroke::new(1.0_f32, HAIRLINE_STRONG),
+        )
+    };
     ui.add(
         egui::Button::new(egui::RichText::new(label).size(11.5).strong().color(TEXT_MAIN))
-            .fill(Color32::from_rgba_unmultiplied(28, 28, 30, 190))
-            .stroke(egui::Stroke::new(1.0_f32, HAIRLINE_STRONG))
+            .fill(fill)
+            .stroke(stroke)
             .corner_radius(egui::CornerRadius::same((18.0) as u8))
             .min_size(egui::vec2(0.0, 26.0)),
     )
@@ -35,7 +53,6 @@ fn pill(ui: &mut Ui, label: &str) -> bool {
 pub struct CameraView {
     pub client: LiveCameraClient,
     pub fit_mode: FitMode,
-    pub mirror: bool,
     pub paused: bool,
     pub fullscreen: bool,
     /// Reconnect parameters so a failed session can be retried in one click.
@@ -47,6 +64,8 @@ pub struct CameraView {
     last_mouse_move: Instant,
     controls_visible: bool,
     picking_quality: bool,
+    /// One-shot toast when a recording file is finished (path, shown-since).
+    recording_toast: Option<(String, Instant)>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -96,8 +115,6 @@ impl CameraView {
         Self {
             client: LiveCameraClient::start(base_url, cookie, ctx.clone()),
             fit_mode: FitMode::Fit,
-            // Front camera reads like a mirror by default (appearance check).
-            mirror: true,
             paused: false,
             fullscreen: false,
             base_url: base_url.to_string(),
@@ -108,6 +125,7 @@ impl CameraView {
             last_mouse_move: Instant::now() - CONTROLS_HIDE_AFTER,
             controls_visible: true,
             picking_quality: false,
+            recording_toast: None,
         }
     }
 
@@ -118,7 +136,6 @@ impl CameraView {
         Self {
             client,
             fit_mode: FitMode::Fit,
-            mirror: true,
             paused: false,
             fullscreen: false,
             base_url: String::new(),
@@ -129,6 +146,7 @@ impl CameraView {
             last_mouse_move: Instant::now() - CONTROLS_HIDE_AFTER,
             controls_visible: true,
             picking_quality: false,
+            recording_toast: None,
         }
     }
 
@@ -156,7 +174,7 @@ impl CameraView {
                 self.toggle_fullscreen(ctx);
             }
             if i.key_pressed(egui::Key::M) {
-                self.mirror = !self.mirror;
+                self.client.toggle_mirror();
             }
             if i.key_pressed(egui::Key::F) {
                 self.fit_mode = match self.fit_mode {
@@ -180,6 +198,16 @@ impl CameraView {
             self.last_mouse_move = Instant::now();
         }
         self.controls_visible = self.last_mouse_move.elapsed() < CONTROLS_HIDE_AFTER;
+
+        // A finished recording surfaces as a short toast (file path).
+        if let Some((_, at)) = &self.recording_toast {
+            if at.elapsed() > Duration::from_secs(8) {
+                self.recording_toast = None;
+            }
+        }
+        if let Some(path) = self.client.take_last_recording() {
+            self.recording_toast = Some((path, Instant::now()));
+        }
 
         // The decoder thread nudges repaints per frame; this keeps stats and
         // the auto-hiding timer fresh when it is idle.
@@ -237,6 +265,7 @@ impl CameraView {
 
             if self.controls_visible && phase != CameraPhase::Stopped {
                 self.paint_controls(ui, available);
+                self.paint_recording_toast(ui);
             }
         });
 
@@ -309,7 +338,7 @@ impl CameraView {
             Pos2::new(rect.right(), rect.top()),
         ];
         let mut uvs: [Pos2; 4] = corner_map(rotation % 360).map(|c| c.uv());
-        if self.mirror {
+        if self.client.mirror() {
             // Horizontal flip of the final image: swap left/right corners.
             uvs.swap(0, 3);
             uvs.swap(1, 2);
@@ -422,8 +451,23 @@ impl CameraView {
                 .inner_margin(egui::Margin::symmetric(14, 8))
                 .show(ui, |ui| {
                     ui.horizontal_centered(|ui| {
-                        if pill(ui, if self.mirror { "Mirror ✓" } else { "Mirror" }) {
-                            self.mirror = !self.mirror;
+                        let recording = self.client.recording_active();
+                        let rec_label = if recording {
+                            match self.client.recording_started_at() {
+                                Some(at) => {
+                                    let secs = at.elapsed().as_secs();
+                                    format!("● Rec {:02}:{:02}", secs / 60, secs % 60)
+                                }
+                                None => "● Rec…".to_string(),
+                            }
+                        } else {
+                            "Record".to_string()
+                        };
+                        if pill_accent(ui, &rec_label, recording) {
+                            self.client.toggle_recording();
+                        }
+                        if pill(ui, if self.client.mirror() { "Mirror ✓" } else { "Mirror" }) {
+                            self.client.toggle_mirror();
                         }
                         let fit_label = match self.fit_mode {
                             FitMode::Fit => "Fit",
@@ -538,9 +582,26 @@ impl CameraView {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         let live = phase == CameraPhase::Streaming;
-                        let dot_color = if live { ACCENT_LIVE } else { AMBER };
+                        // Recording state outranks the live dot visually.
+                        let recording = self.client.recording_active();
+                        let dot_color = if recording {
+                            ACCENT_LIVE
+                        } else if live {
+                            ACCENT_LIVE
+                        } else {
+                            AMBER
+                        };
                         let (dot, _) = ui.allocate_exact_size(Vec2::new(8.0, 8.0), Sense::hover());
                         ui.painter().circle_filled(dot.center(), 3.5, dot_color);
+                        if recording {
+                            ui.label(
+                                egui::RichText::new("REC")
+                                    .size(11.5)
+                                    .strong()
+                                    .color(ACCENT_LIVE),
+                            );
+                            ui.label(egui::RichText::new("·").size(11.5).color(TEXT_FAINT));
+                        }
                         let facing = if self.client.camera_facing() == "front" {
                             "front"
                         } else {
@@ -559,6 +620,42 @@ impl CameraView {
                     });
                 });
         });
+    }
+
+    /// Short-lived toast under the status pill telling the user where the
+    /// finished recording was saved.
+    fn paint_recording_toast(&mut self, ui: &mut Ui) {
+        let Some((path, _)) = self.recording_toast.clone() else {
+            return;
+        };
+        let area = egui::Area::new(egui::Id::new("camera-rec-toast"))
+            .anchor(egui::Align2::LEFT_TOP, egui::vec2(16.0, 56.0))
+            .order(egui::Order::Foreground);
+        area.show(ui.ctx(), |ui| {
+            egui::Frame::default()
+                .fill(Color32::from_rgba_unmultiplied(10, 10, 12, 220))
+                .stroke(egui::Stroke::new(1.0_f32, ACCENT_LIVE.gamma_multiply(0.6)))
+                .corner_radius(egui::CornerRadius::same((12.0) as u8))
+                .inner_margin(egui::Margin::symmetric(10, 6))
+                .show(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new(format!("Recording saved — {}", short_path(&path)))
+                            .size(11.5)
+                            .color(TEXT_MAIN),
+                    );
+                });
+        });
+    }
+}
+
+/// Collapses a path for the toast line: keeps the file name and the parent
+/// folder only.
+fn short_path(path: &str) -> String {
+    let parts: Vec<&str> = path.split(['\\', '/']).collect();
+    if parts.len() >= 2 {
+        format!("{}\\{}", parts[parts.len() - 2], parts[parts.len() - 1])
+    } else {
+        path.to_string()
     }
 }
 

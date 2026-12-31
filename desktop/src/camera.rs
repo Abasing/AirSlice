@@ -18,10 +18,13 @@ use openh264::decoder::Decoder;
 use serde::Deserialize;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+use crate::camera_recorder::{annexb_to_avcc, extract_sps_pps, CameraRecorder};
 
 pub const FRAME_JSON: u8 = 0x01;
 pub const FRAME_H264: u8 = 0x02;
@@ -223,6 +226,11 @@ struct CameraInner {
     rotation: AtomicU64,
     /// Facing of the active camera ("front"/"back").
     camera_facing: Mutex<String>,
+    /// Mirror of the displayed image. The phone owns this state (its welcome
+    /// and stream-start carry `mirrorPreview`, its "mirror" control echoes
+    /// changes made from either side) so flipping on the phone and flipping
+    /// here cannot disagree.
+    mirror: Mutex<bool>,
     stop_flag: Arc<AtomicBool>,
     /// Outgoing control messages to the session writer.
     command_tx: Mutex<Option<Sender<serde_json::Value>>>,
@@ -233,6 +241,18 @@ struct CameraInner {
     /// The most recent connection failure, surfaced in the viewer while
     /// retrying so a stuck session explains itself.
     last_error: Mutex<Option<String>>,
+    /// The user wants the session recorded (start/stop toggle).
+    record_request: AtomicBool,
+    /// When the current recording was requested (drives the REC timer even
+    /// before the first frame opens the file).
+    record_requested_at: Mutex<Option<Instant>>,
+    /// The active MP4 writer, opened once the first codec config and decoded
+    /// frame are available.
+    recorder: Mutex<Option<CameraRecorder>>,
+    /// Path of the last finished recording, surfaced as a one-shot toast.
+    last_recording: Mutex<Option<String>>,
+    /// Bumped whenever a recording finishes so the UI wakes for the toast.
+    recording_done: AtomicU64,
 }
 
 /// Handle to one Live Camera session; clone-cheap, stops on drop.
@@ -252,8 +272,14 @@ impl LiveCameraClient {
                 stats: Mutex::new(CameraStats::default()),
                 rotation: AtomicU64::new(0),
                 camera_facing: Mutex::new("front".to_string()),
+                mirror: Mutex::new(true),
                 pong_at: Mutex::new(None),
                 last_error: Mutex::new(None),
+                record_request: AtomicBool::new(false),
+                record_requested_at: Mutex::new(None),
+                recorder: Mutex::new(None),
+                last_recording: Mutex::new(None),
+                recording_done: AtomicU64::new(0),
                 stop_flag: Arc::new(AtomicBool::new(false)),
                 command_tx: Mutex::new(None),
                 change_counter: AtomicU64::new(0),
@@ -302,6 +328,21 @@ impl LiveCameraClient {
 
     pub fn camera_facing(&self) -> String {
         self.inner.camera_facing.lock().map(|f| f.clone()).unwrap_or_else(|_| "front".into())
+    }
+
+    /// Mirror of the displayed image; the phone is the source of truth.
+    pub fn mirror(&self) -> bool {
+        self.inner.mirror.lock().map(|m| *m).unwrap_or(true)
+    }
+
+    fn set_mirror_state(&self, mirror: bool) {
+        if let Ok(mut guard) = self.inner.mirror.lock() {
+            if *guard != mirror {
+                *guard = mirror;
+                self.inner.change_counter.fetch_add(1, Ordering::SeqCst);
+                self.egui_ctx.request_repaint();
+            }
+        }
     }
 
     /// The latest connection failure (empty when the session is healthy).
@@ -379,6 +420,92 @@ impl LiveCameraClient {
         let facing = self.camera_facing();
         let next = if facing == "front" { "back" } else { "front" };
         self.send_command(serde_json::json!({"type": "switch-camera", "camera": next}));
+    }
+
+    /// Flip the displayed image. Applied locally at once and mirrored to the
+    /// phone (`set-mirror`), which stores it and broadcasts "mirror" back —
+    /// the phone's own Flip button and the desktop button share one state.
+    pub fn toggle_mirror(&self) {
+        let next = !self.mirror();
+        self.set_mirror_state(next);
+        self.send_command(serde_json::json!({"type": "set-mirror", "mirror": next}));
+    }
+
+    // -- recording -----------------------------------------------------------
+
+    /// Toggles recording of the camera session into an MP4 file under the
+    /// user's Videos folder. The file is finalized when recording stops, the
+    /// session drops, or the phone re-encodes at a different resolution.
+    pub fn toggle_recording(&self) {
+        let next = !self.inner.record_request.load(Ordering::SeqCst);
+        self.inner.record_request.store(next, Ordering::SeqCst);
+        if let Ok(mut at) = self.inner.record_requested_at.lock() {
+            *at = if next { Some(Instant::now()) } else { None };
+        }
+        if !next {
+            self.finish_recording();
+        }
+        self.inner.change_counter.fetch_add(1, Ordering::SeqCst);
+        self.egui_ctx.request_repaint();
+    }
+
+    pub fn recording_active(&self) -> bool {
+        self.inner.record_request.load(Ordering::SeqCst)
+    }
+
+    /// When recording started (the toggle, not the file-open moment).
+    pub fn recording_started_at(&self) -> Option<Instant> {
+        self.inner
+            .record_requested_at
+            .lock()
+            .ok()
+            .and_then(|at| *at)
+    }
+
+    /// The pending first-sample gap is invisible to the user; the recorder's
+    /// start instant is the honest "REC" clock start.
+    pub fn take_last_recording(&self) -> Option<String> {
+        if self.inner.recording_done.load(Ordering::SeqCst) == 0 {
+            return None;
+        }
+        self.inner.recording_done.store(0, Ordering::SeqCst);
+        self.inner.last_recording.lock().ok()?.take()
+    }
+
+    /// Finalizes the current recording, if any. Safe from any thread.
+    fn finish_recording(&self) {
+        let mut guard = match self.inner.recorder.lock() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        if let Some(mut recorder) = guard.take() {
+            match recorder.finish() {
+                Ok(path) => {
+                    if let Ok(mut slot) = self.inner.last_recording.lock() {
+                        *slot = Some(path.display().to_string());
+                    }
+                    self.inner.recording_done.fetch_add(1, Ordering::SeqCst);
+                    self.egui_ctx.request_repaint();
+                }
+                Err(err) => self.set_last_error(&format!("Recording failed: {err}")),
+            }
+        }
+    }
+
+    /// Output directory for recordings: `%USERPROFILE%\Videos\AirSlice`,
+    /// falling back to the executable's folder when the profile redirect is
+    /// missing (portable installs, tests).
+    fn record_dir() -> PathBuf {
+        if let Ok(profile) = std::env::var("USERPROFILE") {
+            let videos = PathBuf::from(&profile).join("Videos").join("AirSlice");
+            if videos.parent().map(|p| p.exists()).unwrap_or(false) {
+                return videos;
+            }
+        }
+        std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|p| p.join("recordings")))
+            .unwrap_or_else(|| PathBuf::from("."))
     }
 
     pub fn set_profile(&self, profile_id: &str) {
@@ -530,6 +657,10 @@ impl LiveCameraClient {
 
         let mut last_ping = Instant::now() - Duration::from_secs(10);
         let mut pending_ping: Option<Instant> = None;
+        // A welcome without a following stream-start means the phone is stuck
+        // binding its camera; sit with a bounded watchdog instead of a blank
+        // "Starting the stream…" forever.
+        let mut session_up_since: Option<Instant> = None;
         let outcome = 'writer: loop {
             if self.inner.stop_flag.load(Ordering::SeqCst) {
                 break 'writer Ok(());
@@ -569,6 +700,16 @@ impl LiveCameraClient {
                 if sent_at.elapsed() > Duration::from_millis(SESSION_TIMEOUT_MS) {
                     break 'writer Err(WireError("camera stopped responding".into()));
                 }
+            }
+            if self.phase() == CameraPhase::SessionUp {
+                let since = session_up_since.get_or_insert_with(Instant::now);
+                if since.elapsed() > Duration::from_secs(15) {
+                    break 'writer Err(WireError(
+                        "The phone accepted the session but never started the stream. Restart Live Camera on the phone, then try again.".into(),
+                    ));
+                }
+            } else {
+                session_up_since = None;
             }
             std::thread::sleep(Duration::from_millis(50));
         };
@@ -622,6 +763,14 @@ impl SessionReader {
         // shutting the write half down makes its next send fail instead of
         // waiting out the full ping timeout on a dead session.
         let _wake_guard = ShutdownOnDrop(writer_wake_half);
+        // Every exit path (EOF, error, stop) must finalize an in-progress
+        // recording so the file is playable instead of truncated.
+        let outcome = self.run_session(stream);
+        self.client.finish_recording();
+        outcome
+    }
+
+    fn run_session(&self, stream: TcpStream) {
         let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
         let mut reader = FrameReader::new(stream);
         let mut decoder = match Decoder::new() {
@@ -669,6 +818,9 @@ impl SessionReader {
                             if let Ok(mut facing) = self.client.inner.camera_facing.lock() {
                                 *facing = caps.current_camera.clone();
                             }
+                            if let Some(mirror) = message.get("mirrorPreview").and_then(|m| m.as_bool()) {
+                                self.client.set_mirror_state(mirror);
+                            }
                             // Ask for the stream with the phone's current
                             // selections (or defaults).
                             let profile = if caps.current_profile.is_empty() {
@@ -692,8 +844,29 @@ impl SessionReader {
                             if let Some(rotation) = message.get("rotation").and_then(|r| r.as_u64()) {
                                 self.client.inner.rotation.store(rotation, Ordering::Relaxed);
                             }
+                            if let Some(mirror) = message.get("mirrorPreview").and_then(|m| m.as_bool()) {
+                                self.client.set_mirror_state(mirror);
+                            }
                             config.clear();
+                            // The phone rebinds its encoder for a camera or
+                            // profile switch, producing a fresh SPS/PPS and a
+                            // possibly different resolution; decoding that
+                            // into the old decoder context produces smeared
+                            // frames, so start from a clean decoder.
+                            match Decoder::new() {
+                                Ok(d) => decoder = d,
+                                Err(e) => {
+                                    self.client.set_last_error(&format!("H.264 decoder reinit failed: {e}"));
+                                }
+                            }
                             self.client.set_phase(CameraPhase::Streaming);
+                        }
+                        "mirror" => {
+                            // The phone broadcasts mirror changes made on
+                            // either side; both ends share one state.
+                            if let Some(mirror) = message.get("mirror").and_then(|m| m.as_bool()) {
+                                self.client.set_mirror_state(mirror);
+                            }
                         }
                         "rotation" => {
                             if let Some(rotation) = message.get("rotation").and_then(|r| r.as_u64()) {
@@ -737,6 +910,7 @@ impl SessionReader {
                     window.record(sample.data.len() as u64);
                     if sample.kind == H264_CONFIG {
                         config = sample.data.clone();
+                        self.roll_recording_on_new_config(&config);
                         continue;
                     }
                     // Feed config + frame to the decoder; a decoder without a
@@ -753,6 +927,7 @@ impl SessionReader {
                             if let Ok(mut stats) = self.client.inner.stats.lock() {
                                 stats.frames_decoded += 1;
                             }
+                            self.feed_recorder(&config, &sample, w, h);
                             let mut rgb = vec![0u8; w * h * 3];
                             yuv.write_rgb8(&mut rgb);
                             let frame = Arc::new(DecodedFrame {
@@ -783,6 +958,92 @@ impl SessionReader {
                     stats.stream_mbps = mbps;
                 }
             }
+        }
+    }
+
+    /// The phone re-encoded with a different SPS (camera or profile switch):
+    /// an MP4 video track cannot change resolution mid-file, so finish the
+    /// current recording; a new file opens on the first decoded frame of the
+    /// new stream if the user is still recording.
+    fn roll_recording_on_new_config(&self, config: &[u8]) {
+        if !self.client.inner.record_request.load(Ordering::SeqCst) {
+            return;
+        }
+        let (sps_opt, _pps) = extract_sps_pps(config);
+        let Some(sps) = sps_opt else {
+            return;
+        };
+        let mut guard = match self.client.inner.recorder.lock() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        let rollover = guard
+            .as_ref()
+            .map(|rec| rec.sps() != sps)
+            .unwrap_or(false);
+        if rollover {
+            if let Some(mut stale) = guard.take() {
+                drop(guard);
+                match stale.finish() {
+                    Ok(path) => {
+                        if let Ok(mut slot) = self.client.inner.last_recording.lock() {
+                            *slot = Some(path.display().to_string());
+                        }
+                        self.client.inner.recording_done.fetch_add(1, Ordering::SeqCst);
+                        self.client.egui_ctx.request_repaint();
+                    }
+                    Err(err) => self.client.set_last_error(&format!("Recording failed: {err}")),
+                }
+            }
+        }
+    }
+
+    /// Opens the MP4 writer on the first decoded frame (codec config plus
+    /// dimensions are both known by then) and feeds the current sample.
+    fn feed_recorder(&self, config: &[u8], sample: &H264Sample, w: usize, h: usize) {
+        if !self.client.inner.record_request.load(Ordering::SeqCst) {
+            return;
+        }
+        // Open the file lazily: SPS/PPS and the real dimensions are only
+        // complete once the first frame decoded.
+        let needs_open = self
+            .client
+            .inner
+            .recorder
+            .lock()
+            .map(|g| g.is_none())
+            .unwrap_or(false);
+        if needs_open {
+            let (Some(sps), Some(pps)) = extract_sps_pps(config) else {
+                return; // Config not seen yet; the next frame retries.
+            };
+            match CameraRecorder::create(
+                &LiveCameraClient::record_dir(),
+                &sps,
+                &pps,
+                w as u16,
+                h as u16,
+            ) {
+                Ok(recorder) => {
+                    if let Ok(mut guard) = self.client.inner.recorder.lock() {
+                        *guard = Some(recorder);
+                    }
+                }
+                Err(err) => {
+                    self.client.inner.record_request.store(false, Ordering::SeqCst);
+                    self.client.set_last_error(&format!("Recording failed: {err}"));
+                    return;
+                }
+            }
+        }
+        let (avcc, is_sync) = annexb_to_avcc(&sample.data);
+        let push_result = self.client.inner.recorder.lock().ok().and_then(|mut guard| {
+            guard.as_mut().map(|rec| rec.push(sample.pts_us, avcc, is_sync))
+        });
+        if let Some(Err(err)) = push_result {
+            self.client.inner.record_request.store(false, Ordering::SeqCst);
+            self.client.finish_recording();
+            self.client.set_last_error(&format!("Recording stopped: {err}"));
         }
     }
 }
@@ -1263,6 +1524,19 @@ mod tests {
         reject_next: Arc<std::sync::Mutex<Option<String>>>,
         /// One-shot silent rejection: close the next connection at once.
         close_next: Arc<AtomicBool>,
+        /// Last mirror state broadcast by "set-mirror"/its echo.
+        mirror_state: Arc<std::sync::Mutex<Option<bool>>>,
+        /// Last camera the session switched to via "switch-camera".
+        camera_state: Arc<std::sync::Mutex<String>>,
+        /// Simulates the phone's own Flip button: a pending mirror value to
+        /// broadcast (the phone pushes its state, the desktop follows).
+        phone_flip: Arc<std::sync::Mutex<Option<bool>>>,
+    }
+
+    impl FakePhone {
+        fn flip_from_phone(&self, mirror: bool) {
+            *self.phone_flip.lock().unwrap() = Some(mirror);
+        }
     }
 
     impl FakePhone {
@@ -1274,6 +1548,9 @@ mod tests {
             let issued: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
             let reject_next: Arc<std::sync::Mutex<Option<String>>> = Arc::default();
             let close_next = Arc::new(AtomicBool::new(false));
+            let mirror_state: Arc<std::sync::Mutex<Option<bool>>> = Arc::default();
+            let camera_state = Arc::new(std::sync::Mutex::new("front".to_string()));
+            let phone_flip: Arc<std::sync::Mutex<Option<bool>>> = Arc::default();
 
             // HTTP endpoint thread.
             let issued_http = Arc::clone(&issued);
@@ -1322,12 +1599,18 @@ mod tests {
             let issued_cam = Arc::clone(&issued);
             let reject_cam = Arc::clone(&reject_next);
             let close_cam = Arc::clone(&close_next);
+            let mirror_cam = Arc::clone(&mirror_state);
+            let camera_cam = Arc::clone(&camera_state);
+            let flip_cam = Arc::clone(&phone_flip);
             std::thread::spawn(move || {
                 for stream in cam.incoming() {
                     let Ok(stream) = stream else { continue };
                     let issued = Arc::clone(&issued_cam);
                     let reject_next = Arc::clone(&reject_cam);
                     let close_next = Arc::clone(&close_cam);
+                    let mirror_state = Arc::clone(&mirror_cam);
+                    let camera_state = Arc::clone(&camera_cam);
+                    let phone_flip = Arc::clone(&flip_cam);
                     std::thread::spawn(move || {
 
                         let Ok(write_half) = stream.try_clone() else { return };
@@ -1382,6 +1665,7 @@ mod tests {
                             "type": "welcome", "device": "Test Phone",
                             "cameras": ["front", "back"], "camera": "front",
                             "profile": "720p30", "quality": "balanced",
+                            "mirrorPreview": true,
                             "profiles": [
                                 {"id": "720p30", "label": "720p", "width": 160, "height": 120, "fps": 30}
                             ],
@@ -1394,6 +1678,7 @@ mod tests {
                         // encoder thread; answer pings until the socket dies.
                         let mut streaming = false;
                         let mut frame_index = 0u64;
+                        let mut config_sent = false;
                         let mut encoder = match openh264::encoder::Encoder::new() {
                             Ok(e) => e,
                             Err(_) => return,
@@ -1412,12 +1697,41 @@ mod tests {
                                                 let _ = writer.write_all(&encode_json(
                                                     &serde_json::json!({
                                                         "type": "stream-start",
-                                                        "camera": "front", "width": 160,
+                                                        "camera": message["camera"], "width": 160,
                                                         "height": 120, "fps": 30,
-                                                        "rotation": 0, "bitrate": 500_000
+                                                        "rotation": 0, "bitrate": 500_000,
+                                                        "mirrorPreview": true
                                                     }),
                                                 ).unwrap());
                                                 streaming = true;
+                                            }
+                                            // Faithful to LiveCameraManager: a
+                                            // camera switch rebinds the encoder
+                                            // (fresh stream-start) and keeps
+                                            // streaming.
+                                            "switch-camera" => {
+                                                let target = message["camera"].as_str().unwrap_or("back");
+                                                *camera_state.lock().unwrap() = target.to_string();
+                                                let _ = writer.write_all(&encode_json(
+                                                    &serde_json::json!({
+                                                        "type": "stream-start",
+                                                        "camera": target, "width": 160,
+                                                        "height": 120, "fps": 30,
+                                                        "rotation": 0, "bitrate": 500_000,
+                                                        "mirrorPreview": mirror_state.lock().unwrap().unwrap_or(true)
+                                                    }),
+                                                ).unwrap());
+                                            }
+                                            // Faithful to setMirrorPreview: store
+                                            // and broadcast the shared state.
+                                            "set-mirror" => {
+                                                let mirror = message["mirror"].as_bool().unwrap_or(true);
+                                                *mirror_state.lock().unwrap() = Some(mirror);
+                                                let _ = writer.write_all(&encode_json(
+                                                    &serde_json::json!({
+                                                        "type": "mirror", "mirror": mirror
+                                                    }),
+                                                ).unwrap());
                                             }
                                             "ping" => {
                                                 let _ = writer.write_all(&encode_json(
@@ -1437,8 +1751,34 @@ mod tests {
                                     }
                                 }
                             }
+                            // A pending phone-side flip (the phone's own
+                            // Flip button) is broadcast to the desktop.
+                            if let Some(mirror) = phone_flip.lock().unwrap().take() {
+                                let _ = writer.write_all(&encode_json(
+                                    &serde_json::json!({"type": "mirror", "mirror": mirror}),
+                                ).unwrap());
+                            }
                             if streaming && frame_index < 400 {
                                 if let Some(sample) = encode_test_frame(&mut encoder, frame_index) {
+                                    // The phone sends SPS/PPS as a separate
+                                    // kind-0 frame before the first keyframe.
+                                    if !config_sent {
+                                        let (sps_opt, pps_opt) = extract_sps_pps(&sample.data);
+                                        if let (Some(sps), Some(pps)) = (sps_opt, pps_opt) {
+                                            let mut cfg = vec![0, 0, 0, 1];
+                                            cfg.extend_from_slice(&sps);
+                                            cfg.extend_from_slice(&[0, 0, 0, 1]);
+                                            cfg.extend_from_slice(&pps);
+                                            let _ = writer.write_all(&encode_h264(
+                                                &H264Sample {
+                                                    kind: H264_CONFIG,
+                                                    pts_us: sample.pts_us,
+                                                    data: cfg,
+                                                },
+                                            ).unwrap());
+                                            config_sent = true;
+                                        }
+                                    }
                                     let _ = writer.write_all(&encode_h264(&sample).unwrap());
                                 }
                                 frame_index += 1;
@@ -1449,7 +1789,15 @@ mod tests {
                 }
             });
 
-            Self { base_url, issued, reject_next, close_next }
+            Self {
+                base_url,
+                issued,
+                reject_next,
+                close_next,
+                mirror_state,
+                camera_state,
+                phone_flip,
+            }
         }
     }
 
@@ -1547,6 +1895,122 @@ mod tests {
             "recovery took {:?} — the writer did not wake on reader exit",
             started.elapsed()
         );
+        client.stop();
+    }
+
+    /// Mirror must be one shared session state: the desktop's Mirror button
+    /// sends "set-mirror", the phone stores and broadcasts it back, and
+    /// flipping on the phone updates the desktop view as well.
+    #[test]
+    fn mirror_state_syncs_from_both_sides() {
+        let phone = FakePhone::start();
+        let client = LiveCameraClient::start(&phone.base_url, None, egui::Context::default());
+        wait_for_streaming(&client, 20);
+        assert!(client.mirror(), "welcome mirrorPreview=true must land as the initial state");
+
+        // Desktop side flip: command out, broadcast back, state applied.
+        client.toggle_mirror();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while client.mirror() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!client.mirror(), "desktop mirror state must follow its own toggle");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while phone.mirror_state.lock().unwrap().is_none() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(
+            *phone.mirror_state.lock().unwrap(),
+            Some(false),
+            "the phone must store the shared mirror state"
+        );
+
+        // Phone side flip: the phone broadcasts its new state; the desktop
+        // view must follow.
+        phone.flip_from_phone(true);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !client.mirror() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(client.mirror(), "desktop mirror must follow the phone's broadcast");
+        client.stop();
+    }
+
+    /// The desktop camera-switch button rebinds the phone's encoder: the
+    /// facing must update (stream-start), the decoder must reset and the
+    /// video must keep flowing.
+    #[test]
+    fn camera_switch_updates_facing_and_keeps_streaming() {
+        let phone = FakePhone::start();
+        let client = LiveCameraClient::start(&phone.base_url, None, egui::Context::default());
+        wait_for_streaming(&client, 20);
+        let before = client.stats().frames_decoded;
+
+        client.switch_camera();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while client.camera_facing() != "back" && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(client.camera_facing(), "back", "stream-start must update the facing");
+        assert_eq!(*phone.camera_state.lock().unwrap(), "back");
+
+        // The stream must continue after the rebind (frames keep arriving).
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while client.stats().frames_decoded < before + 5 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(
+            client.stats().frames_decoded >= before + 5,
+            "video must keep flowing after a camera switch"
+        );
+        assert_eq!(client.phase(), CameraPhase::Streaming);
+        client.stop();
+    }
+
+    /// The record button must produce a finished, playable MP4 file with the
+    /// session's samples, finalized when recording stops.
+    #[test]
+    fn recording_produces_a_playable_mp4() {
+        let phone = FakePhone::start();
+        let client = LiveCameraClient::start(&phone.base_url, None, egui::Context::default());
+        wait_for_streaming(&client, 20);
+
+        client.toggle_recording();
+        assert!(client.recording_active());
+        // Wait until the recorder has been fed 25 samples beyond the
+        // pre-recording baseline (frames keep decoding the whole time).
+        let baseline = client.stats().frames_decoded;
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while client.stats().frames_decoded < baseline + 25 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(
+            client.stats().frames_decoded >= baseline + 25,
+            "stream stalled during recording"
+        );
+
+        client.toggle_recording();
+        assert!(!client.recording_active());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let path = loop {
+            if let Some(path) = client.take_last_recording() {
+                break path;
+            }
+            assert!(Instant::now() < deadline, "finished recording was never reported");
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        assert!(std::path::Path::new(&path).exists(), "recording missing at {path}");
+
+        let file = std::fs::File::open(&path).unwrap();
+        let reader = mp4::Mp4Reader::read_header(
+            std::io::BufReader::new(file),
+            std::fs::metadata(&path).unwrap().len() as u64,
+        )
+        .expect("the recording must parse as MP4");
+        let track = reader.tracks().values().next().expect("video track");
+        assert_eq!(track.track_type().ok(), Some(mp4::TrackType::Video));
+        assert!(track.sample_count() >= 25, "every fed frame must be a stored sample");
+        assert!(matches!(track.media_type(), Ok(mp4::MediaType::H264)));
         client.stop();
     }
 }

@@ -16,11 +16,14 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # (BSD-2-Clause); decoding covers Baseline/Main/High profile, 8-bit 4:2:0 —
 # everything Android's AVC encoders emit.
 openh264 = "0.9"
+# MP4 muxing for the Live Camera record button: pure Rust, no codec runtime
+# (samples are the AVC stream the session already carries).
+mp4 = "0.14"
 
 
 [target.'cfg(windows)'.dependencies]
-# Only for GetSystemMetrics (dock-pill placement); zero runtime bloat.
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+# GetSystemMetrics (dock-pill placement) and GetLocalTime (recording names).
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_SystemInformation"] }
 
 [build-dependencies]
 winresource = "0.1"

@@ -355,9 +355,16 @@ class LiveCameraManager @Inject constructor(
         scope.launch { rebindForStreaming() }
     }
 
-    /** Mirrors the phone's own preview (the desktop stream is unaffected). */
+    /**
+     * Mirrors the phone's own preview and broadcasts the new state to the
+     * streaming desktop. Mirror is one shared session setting: flipping on
+     * either device (phone Flip button, desktop Mirror button) updates both
+     * views — the desktop applies it at render time, so the encoded stream
+     * itself is never re-encoded.
+     */
     fun setMirrorPreview(mirror: Boolean) {
         transition { copy(mirrorPreview = mirror) }
+        pushMirrorToClients()
     }
 
     fun toggleMirrorPreview() = setMirrorPreview(!_state.value.mirrorPreview)
@@ -777,6 +784,14 @@ class LiveCameraManager @Inject constructor(
         if (!session.isOpen) return
         session.sendControl(
             JSONObject().put("type", "rotation").put("rotation", _state.value.rotationDegrees)
+        )
+    }
+
+    private fun pushMirrorToClients() {
+        val session = activeSession ?: return
+        if (!session.isOpen) return
+        session.sendControl(
+            JSONObject().put("type", "mirror").put("mirror", _state.value.mirrorPreview)
         )
     }
 
