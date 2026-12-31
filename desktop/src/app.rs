@@ -156,9 +156,14 @@ impl SelftestHarness {
             sample["app_screen"] = serde_json::Value::String(screen);
             sample["open_camera_after_connect"] = serde_json::Value::Bool(open_cam_flag);
             sample["camera_viewer_open"] = serde_json::Value::Bool(viewer_open);
-            if let Some((phase, err)) = camera {
+            if let Some((phase, err, frame, decoded)) = camera {
                 sample["camera_phase"] = serde_json::Value::String(phase);
                 sample["camera_error"] = serde_json::Value::String(err);
+                sample["camera_frames_decoded"] = serde_json::json!(decoded);
+                if let Some((w, h, px)) = frame {
+                    sample["camera_frame"] =
+                        serde_json::json!({"width": w, "height": h, "first_px": px});
+                }
             }
         }
         if let Some(path) = &self.diag_path {
@@ -1095,10 +1100,18 @@ impl eframe::App for AirSliceApp {
             self.connect_clicked();
         }
         let diag_state = {
-            let camera = self
-                .camera
-                .as_ref()
-                .map(|v| (format!("{:?}", v.client.phase()), v.client.last_error()));
+            let camera = self.camera.as_ref().map(|v| {
+                let frame_info = v
+                    .client
+                    .latest_frame()
+                    .map(|f| (f.width, f.height, f.rgb[0..3.min(f.rgb.len())].to_vec()));
+                (
+                    format!("{:?}", v.client.phase()),
+                    v.client.last_error(),
+                    frame_info,
+                    v.client.stats().frames_decoded,
+                )
+            });
             self.shared.lock().ok().map(|s| {
                 (
                     match s.screen {
