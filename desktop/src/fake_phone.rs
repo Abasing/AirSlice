@@ -10,7 +10,7 @@
 
 use crate::camera::{
     encode_h264, encode_json, FrameReader, H264Sample, H264_CONFIG, H264_DELTA, H264_KEYFRAME,
-    FRAME_H264, FRAME_JSON,
+    FRAME_JSON,
 };
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -302,7 +302,12 @@ fn serve_http(listener: TcpListener, pin: String, camera_port: u16, shutdown: Ar
 /// One camera session thread, faithful to LiveCameraManager: grant redeem,
 /// welcome, start → stream-start → codec config + frames, ping/pong,
 /// switch-camera/set-mirror handling.
-fn serve_camera_session(mut writer: TcpStream, reader_stream: TcpStream, shutdown: Arc<AtomicBool>) {
+fn serve_camera_session(
+    mut writer: TcpStream,
+    reader_stream: TcpStream,
+    phone_flip: std::sync::Arc<std::sync::Mutex<Option<bool>>>,
+    shutdown: Arc<AtomicBool>,
+) {
     let _ = reader_stream.set_read_timeout(Some(Duration::from_millis(20)));
     let mut reader = FrameReader::new(reader_stream);
     let (frame_type, payload) = match reader.read_frame() {
@@ -341,17 +346,14 @@ fn serve_camera_session(mut writer: TcpStream, reader_stream: TcpStream, shutdow
         return;
     }
 
-    let mut encoder = match openh264::encoder::Encoder::new() {
-        Ok(e) => e,
-        Err(_) => return,
-    };
-    use openh264::formats::{RgbSliceU8, YUVBuffer};
-    let mut frame_index = 0u64;
+    // The stream itself is a committed fixture (length-prefixed Annex-B
+    // access units, generated once on Linux): CI screenshots never depend on
+    // an MSVC encoder, and any decode fault is attributable to the decoder.
+    const FAKE_STREAM: &[u8] = include_bytes!("../fixtures/fake_camera_480x270.h264");
     let mut streaming = false;
     let mut config_sent = false;
     let mut mirror = true;
     let mut facing = "front".to_string();
-
     loop {
         if shutdown.load(Ordering::SeqCst) {
             return;
@@ -375,26 +377,45 @@ fn serve_camera_session(mut writer: TcpStream, reader_stream: TcpStream, shutdow
                                 ).unwrap_or_default());
                                 streaming = true;
                             }
-                            "ping" => {
-                                let _ = writer.write_all(&encode_json(&serde_json::json!({"type": "pong"})).unwrap_or_default());
-                            }
+                            // Faithful to LiveCameraManager: a camera switch
+                            // rebinds the encoder (fresh stream-start) and
+                            // keeps streaming.
                             "switch-camera" => {
                                 facing = message["camera"].as_str().unwrap_or("back").to_string();
-                                let _ = writer.write_all(&encode_json(&serde_json::json!({
-                                    "type": "stream-start",
-                                    "camera": facing, "width": STREAM_W,
-                                    "height": STREAM_H, "fps": 30,
-                                    "rotation": 0, "bitrate": 800_000,
-                                    "mirrorPreview": mirror,
-                                })).unwrap_or_default());
+                                let _ = writer.write_all(&encode_json(
+                                    &serde_json::json!({
+                                        "type": "stream-start",
+                                        "camera": facing, "width": STREAM_W,
+                                        "height": STREAM_H, "fps": 30,
+                                        "rotation": 0, "bitrate": 800_000,
+                                        "mirrorPreview": mirror,
+                                    }),
+                                ).unwrap_or_default());
                             }
+                            // Faithful to setMirrorPreview: store and broadcast
+                            // the shared state.
                             "set-mirror" => {
                                 mirror = message["mirror"].as_bool().unwrap_or(true);
-                                let _ = writer.write_all(&encode_json(&serde_json::json!({
-                                    "type": "mirror", "mirror": mirror
-                                })).unwrap_or_default());
+                                let _ = writer.write_all(&encode_json(
+                                    &serde_json::json!({
+                                        "type": "mirror", "mirror": mirror
+                                    }),
+                                ).unwrap_or_default());
                             }
-                            "request-keyframe" => {}
+                            "set-torch" => {
+                                // The fake phone has no flash unit; report the
+                                // state anyway so the roundtrip is observable.
+                                let _ = writer.write_all(&encode_json(
+                                    &serde_json::json!({
+                                        "type": "torch", "on": message["on"]
+                                    }),
+                                ).unwrap_or_default());
+                            }
+                            "ping" => {
+                                let _ = writer.write_all(&encode_json(
+                                    &serde_json::json!({"type": "pong"}),
+                                ).unwrap_or_default());
+                            }
                             "stop" => return,
                             _ => {}
                         }
@@ -407,54 +428,63 @@ fn serve_camera_session(mut writer: TcpStream, reader_stream: TcpStream, shutdow
                 }
             }
         }
+        // A pending phone-side flip (the phone's own Flip button) is broadcast
+        // to the desktop.
+        if let Some(mirror) = phone_flip.lock().unwrap().take() {
+            let _ = writer.write_all(&encode_json(
+                &serde_json::json!({"type": "mirror", "mirror": mirror}),
+            ).unwrap_or_default());
+        }
         if streaming {
-            let mut rgb = vec![0u8; STREAM_W * STREAM_H * 3];
-            let step = (frame_index % 90) as usize;
-            let (r, g, b) = match step / 30 {
-                0 => (230u8, 40u8, 40u8),
-                1 => (40u8, 200u8, 70u8),
-                _ => (60u8, 90u8, 230u8),
-            };
-            // Gradient stripe so motion is visible frame to frame.
-            let band = (step % 30) * STREAM_W / 30;
-            for y in 0..STREAM_H {
-                for x in 0..STREAM_W {
-                    let shade = if (x + band) % 48 < 24 { 255 } else { 160 };
-                    let idx = (y * STREAM_W + x) * 3;
-                    rgb[idx] = r * shade / 255;
-                    rgb[idx + 1] = g * shade / 255;
-                    rgb[idx + 2] = b * shade / 255;
+            // Cycle the fixture forever: config once per pass, then the
+            // length-prefixed access units.
+            if !config_sent {
+                let mut cursor = 0usize;
+                let mut config_frame = None;
+                while cursor + 4 <= FAKE_STREAM.len() {
+                    let len = u32::from_le_bytes(
+                        FAKE_STREAM[cursor..cursor + 4].try_into().unwrap(),
+                    ) as usize;
+                    let frame = &FAKE_STREAM[cursor + 4..cursor + 4 + len];
+                    if config_frame.is_none() {
+                        config_frame = Some(frame);
+                    }
+                    cursor += 4 + len;
                 }
-            }
-            let yuv = YUVBuffer::from_rgb8_source(RgbSliceU8::new(&rgb, (STREAM_W, STREAM_H)));
-            // Every frame an IDR: keeps the verification stream free of
-            // inter-frame paths so a screenshot always shows the pattern.
-            encoder.force_intra_frame();
-            if let Ok(encoded) = encoder.encode(&yuv) {
-                let mut bitstream = Vec::new();
-                let _ = encoded.write_vec(&mut bitstream);
-                if !config_sent {
-                    let (sps_opt, pps_opt) = crate::camera_recorder::extract_sps_pps(&bitstream);
-                    if let (Some(sps), Some(pps)) = (sps_opt, pps_opt) {
-                        let mut cfg = vec![0, 0, 0, 1];
-                        cfg.extend_from_slice(&sps);
-                        cfg.extend_from_slice(&[0, 0, 0, 1]);
-                        cfg.extend_from_slice(&pps);
-                        let sample = H264Sample { kind: H264_CONFIG, pts_us: frame_index * 33_333, data: cfg };
-                        if let Ok(bytes) = encode_h264(&sample) {
-                            let _ = writer.write_all(&bytes);
-                            config_sent = true;
-                        }
+                if let Some(first) = config_frame {
+                    // The fixture's first access unit carries SPS/PPS in-band;
+                    // send it as codec config like MediaCodec does.
+                    let sample = H264Sample {
+                        kind: H264_CONFIG,
+                        pts_us: 0,
+                        data: first.to_vec(),
+                    };
+                    if let Ok(bytes) = encode_h264(&sample) {
+                        let _ = writer.write_all(&bytes);
+                        config_sent = true;
                     }
                 }
-                let kind = if frame_index % 30 == 0 { H264_KEYFRAME } else { H264_DELTA };
-                let sample = H264Sample { kind, pts_us: frame_index * 33_333, data: bitstream };
-                if let Ok(bytes) = encode_h264(&sample) {
-                    let _ = writer.write_all(&bytes);
-                }
             }
-            frame_index += 1;
-            if frame_index % 10 == 0 {
+            if config_sent {
+                let mut cursor = 0usize;
+                let mut frame_index = 0u64;
+                while cursor + 4 <= FAKE_STREAM.len() {
+                    let len = u32::from_le_bytes(
+                        FAKE_STREAM[cursor..cursor + 4].try_into().unwrap(),
+                    ) as usize;
+                    let frame = &FAKE_STREAM[cursor + 4..cursor + 4 + len];
+                    let kind = if frame_index % 10 == 0 { H264_KEYFRAME } else { H264_DELTA };
+                    let sample = H264Sample {
+                        kind,
+                        pts_us: frame_index * 33_333,
+                        data: frame.to_vec(),
+                    };
+                    if let Ok(bytes) = encode_h264(&sample) {
+                        let _ = writer.write_all(&bytes);
+                    }
+                    frame_index += 1;
+                    cursor += 4 + len;
+                }
                 let _ = writer.flush();
             }
             std::thread::sleep(Duration::from_millis(33));
@@ -471,6 +501,7 @@ impl FakePhone {
         let cam = TcpListener::bind("127.0.0.1:0").expect("bind camera");
         let base_url = format!("http://127.0.0.1:{}", http.local_addr().expect("addr").port());
         let camera_port = cam.local_addr().expect("addr").port();
+        let phone_flip: Arc<std::sync::Mutex<Option<bool>>> = Arc::default();
 
         let http_shutdown = Arc::clone(&shutdown);
         let http_pin = pin.clone();
@@ -480,6 +511,7 @@ impl FakePhone {
             .expect("spawn http");
 
         let cam_shutdown = Arc::clone(&shutdown);
+        let cam_flip = Arc::clone(&phone_flip);
         std::thread::Builder::new()
             .name("airslice-fake-phone-camera".into())
             .spawn(move || {
@@ -490,9 +522,10 @@ impl FakePhone {
                     let Ok(stream) = stream else { continue };
                     let Ok(write_half) = stream.try_clone() else { continue };
                     let shutdown = Arc::clone(&cam_shutdown);
+                    let flip = Arc::clone(&cam_flip);
                     std::thread::Builder::new()
                         .name("airslice-fake-phone-session".into())
-                        .spawn(move || serve_camera_session(write_half, stream, shutdown))
+                        .spawn(move || serve_camera_session(write_half, stream, flip, shutdown))
                         .ok();
                 }
             })
