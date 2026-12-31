@@ -129,8 +129,8 @@ jobs:
           Start-Sleep -Seconds 2
           [System.Windows.Forms.SendKeys]::SendWait('c')
           Save-Shot "24-camera-record-stopped.png"
-          # Camera switch via the "s" shortcut.
-          [System.Windows.Forms.SendKeys]::SendWait('s')
+          # Camera switch via the "Use back" pill.
+          Click-At 497 612
           Start-Sleep -Milliseconds 800
           Save-Shot "25-camera-switched.png"
           Wait-Process -Id $p2.Id -Timeout 50 -ErrorAction SilentlyContinue
