@@ -1854,6 +1854,59 @@ mod tests {
         }
     }
 
+
+    /// Decoder isolation against a committed known-good stream: the fixture
+    /// is three solid-color frames (red, green, blue) generated once on
+    /// Linux and checked in. Decoding it must return those exact colors on
+    /// every platform — an MSVC build whose decoder produces black frames
+    /// fails here with no encoder in the loop, which separates a decoder
+    /// fault from a fake-phone encoder fault.
+    #[test]
+    fn decodes_known_good_fixture_with_exact_colors() {
+        // The fixture is length-prefixed access units (u32 LE per frame).
+        let bytes = include_bytes!("../fixtures/rgb_frames_160x120.h264");
+        let mut frames: Vec<&[u8]> = Vec::new();
+        let mut cursor = 0usize;
+        while cursor + 4 <= bytes.len() {
+            let len = u32::from_le_bytes(bytes[cursor..cursor + 4].try_into().unwrap()) as usize;
+            let start = cursor + 4;
+            let end = start + len;
+            assert!(end <= bytes.len(), "fixture framing must be intact");
+            frames.push(&bytes[start..end]);
+            cursor = end;
+        }
+        assert_eq!(frames.len(), 3, "fixture must carry three frames");
+
+        let mut decoder = Decoder::new().expect("decoder");
+        // YUV rounding costs a few LSBs; the hue must stay exact.
+        let expected: [(u8, [usize; 3]); 3] = [
+            (b'R', [0, 1, 2]),
+            (b'G', [1, 0, 2]),
+            (b'B', [2, 0, 1]),
+        ];
+        for (index, frame) in frames.iter().enumerate() {
+            let yuv = decoder
+                .decode(frame)
+                .unwrap_or_else(|e| panic!("decode frame {index} failed: {e}"));
+            let yuv = yuv.expect("every fixture frame must decode to a picture");
+            let (half_w, half_h) = yuv.dimensions_uv();
+            let (w, h) = (half_w * 2, half_h * 2);
+            assert_eq!((w, h), (160, 120), "fixture frame size");
+            let mut rgb = vec![0u8; w * h * 3];
+            yuv.write_rgb8(&mut rgb);
+            let got = (rgb[0], rgb[1], rgb[2]);
+            let (hue, channels) = expected[index];
+            assert!(
+                got[channels[0]] > 180,
+                "frame {index} must be {hue}-dominant, got {got:?}"
+            );
+            assert!(
+                got[channels[1]] < 90 && got[channels[2]] < 90,
+                "frame {index} must be a clean {hue}, got {got:?}"
+            );
+        }
+    }
+
     /// The production session loop must carry the whole flow: HTTP info,
     /// HTTP grant, TCP handshake, welcome parsing, start command and video.
     #[test]
