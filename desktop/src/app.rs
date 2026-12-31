@@ -118,6 +118,7 @@ struct SelftestHarness {
     diag_path: Option<std::path::PathBuf>,
     last_sample: Instant,
     size_applied: bool,
+    last_os_cursor: Option<(i32, i32)>,
 }
 
 impl SelftestHarness {
@@ -134,7 +135,16 @@ impl SelftestHarness {
         if self.last_sample.elapsed() < Duration::from_millis(500) {
             return;
         }
-        self.last_sample = Instant::now();
+        // Scripted CI runs park the cursor at new positions between shots; a
+        // sample taken mid-move would pair the OS cursor with the previous
+        // egui pointer event and read as a false offset. Skip until settled.
+        let os_cursor = os_cursor_px();
+        if self.last_os_cursor == Some(os_cursor) {
+            self.last_sample = Instant::now();
+        } else {
+            self.last_os_cursor = Some(os_cursor);
+            return;
+        }
         let geometry = ctx.input(|i| {
             (
                 i.viewport().inner_rect,
@@ -314,6 +324,7 @@ impl AirSliceApp {
                 diag_path,
                 last_sample: Instant::now(),
                 size_applied: false,
+                last_os_cursor: None,
             }),
             fake_phone,
             player: None,
