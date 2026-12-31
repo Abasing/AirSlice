@@ -2774,7 +2774,7 @@ impl AirSliceApp {
             };
             if kind == "folder" {
                 // Guest .icon-folder: one big filled blue glyph, no chip.
-                draw_glyph(p, tile.center(), glyph, ACCENT);
+                draw_folder_glyph(p, tile.center(), ACCENT, 54.0);
             } else {
                 // Guest .icon-large: a 64px translucent chip with a white glyph.
                 let chip = egui::Rect::from_center_size(tile.center(), egui::vec2(64.0, 64.0));

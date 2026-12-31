@@ -366,32 +366,7 @@ pub fn draw_glyph(
             );
         }
         IconGlyph::Folder => {
-            // Guest .icon-folder: one big filled blue glyph (no chip).
-            let body = egui::Rect::from_min_size(
-                egui::pos2(center.x - 27.0, center.y - 9.0),
-                egui::vec2(54.0, 36.0),
-            );
-            // Tab: a wedge up to the top-left of the body.
-            let tab = [
-                egui::pos2(center.x - 27.0, center.y - 9.0),
-                egui::pos2(center.x - 14.0, center.y - 9.0),
-                egui::pos2(center.x - 9.0, center.y - 18.0),
-                egui::pos2(center.x - 27.0, center.y - 18.0),
-            ];
-            let mut tab_mesh = egui::Mesh::default();
-            tab_mesh.colored_vertex(tab[0], color);
-            tab_mesh.colored_vertex(tab[1], color);
-            tab_mesh.colored_vertex(tab[2], color);
-            tab_mesh.colored_vertex(tab[3], color);
-            tab_mesh.add_triangle(0, 1, 2);
-            tab_mesh.add_triangle(0, 2, 3);
-            p.add(tab_mesh);
-            p.rect_filled(body, 6.0, color);
-            // A hairline notch so the tab reads against the body.
-            p.line_segment(
-                [egui::pos2(center.x - 26.0, center.y - 8.5), egui::pos2(center.x + 26.0, center.y - 8.5)],
-                egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(0, 0, 0, 60)),
-            );
+            draw_folder_glyph(p, center, color, 18.0);
         }
         IconGlyph::Image => {
             p.rect_stroke(
@@ -578,6 +553,34 @@ pub fn draw_glyph(
 }
 
 /// Soft two-stop gradient tile used behind media cards without thumbnails.
+/// The Guest Web UI's filled folder glyph at an explicit width. The media
+/// card uses the big variant (54px, `--blue`); rail and chip slots use the
+/// small one — one glyph, two scales, like `.icon-folder` vs the card art.
+pub fn draw_folder_glyph(p: &egui::Painter, center: egui::Pos2, color: egui::Color32, body_w: f32) {
+    let scale = body_w / 54.0;
+    let body_w = body_w;
+    let body_h = 36.0 * scale;
+    let body = egui::Rect::from_min_size(
+        egui::pos2(center.x - body_w / 2.0, center.y - body_h * 0.25),
+        egui::vec2(body_w, body_h),
+    );
+    let tab = [
+        egui::pos2(body.left(), body.top()),
+        egui::pos2(body.left() + 13.0 * scale, body.top()),
+        egui::pos2(body.left() + 18.0 * scale, body.top() - 9.0 * scale),
+        egui::pos2(body.left(), body.top() - 9.0 * scale),
+    ];
+    let mut tab_mesh = egui::Mesh::default();
+    for vertex in tab {
+        tab_mesh.colored_vertex(vertex, color);
+    }
+    tab_mesh.add_triangle(0, 1, 2);
+    tab_mesh.add_triangle(0, 2, 3);
+    p.add(tab_mesh);
+    p.rect_filled(body, 4.0 * scale, color);
+    let _ = body_h;
+}
+
 pub fn paint_gradient_tile(
     p: &egui::Painter,
     rect: egui::Rect,
