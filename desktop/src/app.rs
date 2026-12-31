@@ -150,6 +150,11 @@ pub struct AirSliceApp {
 impl AirSliceApp {
     pub fn new(cc: &eframe::CreationContext<'_>, launch: LaunchOptions) -> Self {
         configure_theme(&cc.egui_ctx);
+        // The native frame must match the in-app dark surfaces on both theme
+        // settings; otherwise a light-mode Windows caption sits above a black
+        // canvas.
+        cc.egui_ctx
+            .send_viewport_cmd(egui::ViewportCommand::SetTheme(egui::SystemTheme::Dark));
         let settings = Settings::load();
         let volume = settings.volume.clamp(0.0, 1.0);
         let mut app = Self {
@@ -850,10 +855,14 @@ impl AirSliceApp {
         self.docked = true;
         self.ctx
             .send_viewport_cmd(egui::ViewportCommand::Resizable(false));
+        // ViewportCommand::InnerSize/OuterPosition take logical points; the
+        // pill geometry comes from GetSystemMetrics (physical pixels), so it
+        // must be divided by the native scale or the pill lands past the
+        // screen edge on every monitor above 100%.
         self.ctx
-            .send_viewport_cmd(egui::ViewportCommand::InnerSize(pill_size));
+            .send_viewport_cmd(egui::ViewportCommand::InnerSize(pill_size / ppp));
         self.ctx
-            .send_viewport_cmd(egui::ViewportCommand::OuterPosition(pill_pos));
+            .send_viewport_cmd(egui::ViewportCommand::OuterPosition(pill_pos / ppp));
         self.ctx
             .send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         self.ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -1234,31 +1243,6 @@ impl AirSliceApp {
             )
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    // Whole-bar drag surface, registered FIRST so every
-                    // widget added after it wins its own rect (egui resolves
-                    // overlap to the last registered click-sensing widget).
-                    // This keeps the draggable area the entire empty bar —
-                    // independent of how many status pills are visible —
-                    // instead of a hardcoded strip that shrinks as pills
-                    // appear. `drag_started()` fires once per gesture: the
-                    // native move loop takes over, and re-sending StartDrag
-                    // every frame would fight winit's synthetic button-up on
-                    // WM_EXITSIZEMOVE, leaving the pointer state stale and
-                    // clicks landing above their visual position.
-                    let bar_rect = ui.available_rect_before_wrap();
-                    let drag_response = ui.interact(
-                        bar_rect,
-                        egui::Id::new("title-bar-drag"),
-                        egui::Sense::click_and_drag(),
-                    );
-                    if drag_response.drag_started() {
-                        ui.ctx()
-                            .send_viewport_cmd(egui::ViewportCommand::StartDrag);
-                    }
-                    if drag_response.double_clicked() {
-                        toggle_maximize(ui);
-                    }
-
                     // Rail collapse toggle (mirrors the prototype).
                     if icon_button(ui, IconGlyph::Rail, 28.0) {
                         toggle_rail = true;
@@ -1433,20 +1417,11 @@ impl AirSliceApp {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                         }
 
-                        // Window controls: minimize, dock-to-island,
-                        // maximize/restore, close.
-                        if icon_button(ui, IconGlyph::Minus, 28.0) {
-                            ui.ctx()
-                                .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-                        }
+                        // Dock-to-island toggle: the only window control kept
+                        // in-app (minimize/maximize/close belong to the native
+                        // frame, where their hit-testing is OS-guaranteed).
                         if icon_button(ui, IconGlyph::Up, 28.0) {
                             dock_pressed = true;
-                        }
-                        if icon_button(ui, IconGlyph::Maximize, 28.0) {
-                            toggle_maximize(ui);
-                        }
-                        if icon_button(ui, IconGlyph::Close, 28.0) {
-                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                         }
                     });
                 });
@@ -3318,10 +3293,5 @@ fn pretty_connection(mode: &str) -> &'static str {
         "PC_HOST" => "PC share",
         _ => "Wi-Fi",
     }
-}
-
-fn toggle_maximize(ui: &egui::Ui) {
-    let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
-    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
 }
 

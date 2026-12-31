@@ -11,6 +11,7 @@
 mod api;
 mod app;
 mod camera;
+mod camera_recorder;
 mod camera_view;
 mod discovery;
 mod host;
@@ -68,9 +69,14 @@ fn main() {
     let viewport = egui::ViewportBuilder::default()
         .with_title("AirSlice")
         .with_inner_size([1120.0, 740.0])
-        .with_min_inner_size([860.0, 560.0])
-        // Seamless chrome: the app paints its own title bar in-theme.
-        .with_decorations(false);
+        .with_min_inner_size([860.0, 560.0]);
+    // Native window decorations, on purpose: the previous borderless window
+    // (custom in-app title bar) hit the unrepaired Windows winit bug where an
+    // undecorated window reports a client area that disagrees with the real
+    // one (emilk/egui #7108, #2770) — rendering sat below a phantom caption
+    // band and every click landed above its widget. Native chrome keeps the
+    // themed header inside the client and gives hit-testing, dragging,
+    // resizing, snapping and DPI handling to the OS.
     let viewport = match app_icon() {
         Some(icon) => viewport.with_icon(std::sync::Arc::new(icon)),
         None => viewport,
