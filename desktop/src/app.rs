@@ -121,7 +121,11 @@ struct SelftestHarness {
 }
 
 impl SelftestHarness {
-    fn sample(&mut self, ctx: &egui::Context) {
+    fn sample(
+        &mut self,
+        ctx: &egui::Context,
+        app_state: Option<(String, bool, bool, Option<(String, String)>)>,
+    ) {
         if self.last_sample.elapsed() < Duration::from_millis(500) {
             return;
         }
@@ -138,7 +142,7 @@ impl SelftestHarness {
         let rect_to_json = |r: Option<egui::Rect>| r.map(|r| {
             serde_json::json!([r.min.x, r.min.y, r.max.x, r.max.y])
         });
-        let sample = serde_json::json!({
+        let mut sample = serde_json::json!({
             "t_sec": self.started.elapsed().as_secs_f64(),
             "egui_pixels_per_point": ctx.pixels_per_point(),
             "native_pixels_per_point": native_ppp,
@@ -148,6 +152,15 @@ impl SelftestHarness {
             "egui_pointer_pos_points": pointer.map(|p| [p.x, p.y]),
             "os_cursor_pos_px": os_cursor_px(),
         });
+        if let Some((screen, open_cam_flag, viewer_open, camera)) = app_state {
+            sample["app_screen"] = serde_json::Value::String(screen);
+            sample["open_camera_after_connect"] = serde_json::Value::Bool(open_cam_flag);
+            sample["camera_viewer_open"] = serde_json::Value::Bool(viewer_open);
+            if let Some((phase, err)) = camera {
+                sample["camera_phase"] = serde_json::Value::String(phase);
+                sample["camera_error"] = serde_json::Value::String(err);
+            }
+        }
         if let Some(path) = &self.diag_path {
             if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
                 use std::io::Write as _;
@@ -1081,6 +1094,24 @@ impl eframe::App for AirSliceApp {
         if std::mem::take(&mut self.pending_auto_connect) {
             self.connect_clicked();
         }
+        let diag_state = {
+            let camera = self
+                .camera
+                .as_ref()
+                .map(|v| (format!("{:?}", v.client.phase()), v.client.last_error()));
+            self.shared.lock().ok().map(|s| {
+                (
+                    match s.screen {
+                        Screen::Connect => "Connect",
+                        Screen::Browse => "Browse",
+                    }
+                    .to_string(),
+                    s.open_camera_after_connect,
+                    self.camera.is_some(),
+                    camera,
+                )
+            })
+        };
         if let Some(harness) = self.selftest.as_mut() {
             if !harness.size_applied {
                 harness.size_applied = true;
@@ -1090,7 +1121,7 @@ impl eframe::App for AirSliceApp {
                     Pos2::new(20.0, 30.0),
                 ));
             }
-            harness.sample(ctx);
+            harness.sample(ctx, diag_state);
             if harness.expired() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 ctx.request_repaint();

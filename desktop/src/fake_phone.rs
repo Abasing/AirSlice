@@ -362,6 +362,17 @@ fn serve_camera_session(mut writer: TcpStream, reader_stream: TcpStream, shutdow
                     if let Ok(message) = serde_json::from_slice::<serde_json::Value>(&payload) {
                         match message["type"].as_str().unwrap_or("") {
                             "start" => {
+                                // Like LiveCameraManager: announce the stream
+                                // before the first frames flow.
+                                let _ = writer.write_all(&encode_json(
+                                    &serde_json::json!({
+                                        "type": "stream-start",
+                                        "camera": facing, "width": STREAM_W,
+                                        "height": STREAM_H, "fps": 30,
+                                        "rotation": 0, "bitrate": 800_000,
+                                        "mirrorPreview": mirror,
+                                    }),
+                                ).unwrap_or_default());
                                 streaming = true;
                             }
                             "ping" => {
