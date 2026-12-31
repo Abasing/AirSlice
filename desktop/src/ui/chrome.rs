@@ -69,16 +69,16 @@ mod dwm {
                 DwmSetWindowAttribute(hwnd, attr, value, 4) == 0
             };
             set(
-                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
                 &dark as *const _ as *const core::ffi::c_void,
             ) & set(
-                DWMWA_CAPTION_COLOR,
+                DWMWA_CAPTION_COLOR as u32,
                 &caption as *const _ as *const core::ffi::c_void,
             ) & set(
-                DWMWA_TEXT_COLOR,
+                DWMWA_TEXT_COLOR as u32,
                 &text as *const _ as *const core::ffi::c_void,
             ) & set(
-                DWMWA_BORDER_COLOR,
+                DWMWA_BORDER_COLOR as u32,
                 &none as *const _ as *const core::ffi::c_void,
             )
         }
