@@ -31,8 +31,8 @@ jobs:
 
       - name: Install software OpenGL (mesa llvmpipe)
         run: |
-          $url = "https://github.com/pal1000/mesa-dist-win/releases/download/24.2.5/mesa-dist-win-24.2.5-release-msvc.7z"
-          Invoke-WebRequest -Uri $url -OutFile mesa.7z
+          $url = "https://github.com/pal1000/mesa-dist-win/releases/download/24.2.5/mesa3d-24.2.5-release-msvc.7z"
+          curl.exe --retry 5 --retry-delay 3 --location --silent --show-error --fail $url --output mesa.7z
           & "C:\Program Files\7-Zip\7z.exe" x mesa.7z -omesa -y | Out-Null
           $exeDir = "desktop\target\release"
           Copy-Item mesa\x64\*.dll $exeDir -Force
