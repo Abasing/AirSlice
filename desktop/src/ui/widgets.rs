@@ -142,8 +142,8 @@ pub fn kbd_chip(ui: &mut egui::Ui) {
         });
 }
 
-/// `.search-input` (style.css 413-436): capsule, dark fill, hairline border,
-/// focus = surface-2 + blue border. Returns true on Enter.
+/// `.search-input` (style.css 404-436): capsule with a leading magnifier
+/// glyph, trailing kbd chip, hairline border; focus = surface-2 + blue ring.
 pub fn capsule_input(
     ui: &mut egui::Ui,
     text: &mut String,
@@ -151,35 +151,53 @@ pub fn capsule_input(
     width: f32,
     id: Option<egui::Id>,
 ) -> bool {
-    let saved = ui.visuals().clone();
-    {
-        let v = ui.visuals_mut();
-        for w in [
-            &mut v.widgets.inactive,
-            &mut v.widgets.hovered,
-            &mut v.widgets.active,
-        ] {
-            w.bg_fill = Color32::from_rgba_unmultiplied(28, 28, 30, 230);
-            w.bg_stroke = Stroke::new(0.5, HAIRLINE);
-            w.fg_stroke = Stroke::new(1.0, TEXT_1);
-            w.corner_radius = pill_radius(SEARCH_MIN_H);
-        }
-        v.widgets.hovered.bg_fill = SURFACE_2;
-        v.widgets.active.bg_fill = SURFACE_2;
-        v.widgets.active.bg_stroke =
-            Stroke::new(0.5, Color32::from_rgba_unmultiplied(10, 132, 255, 153));
+    let height = SEARCH_MIN_H;
+    let response = egui::Frame::default()
+        .fill(Color32::from_rgba_unmultiplied(28, 28, 30, 230))
+        .stroke(Stroke::new(0.5, HAIRLINE))
+        .corner_radius(pill_radius(height))
+        .inner_margin(egui::Margin::symmetric(14, 5))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.style_mut().spacing.item_spacing = egui::vec2(10.0, 0.0);
+                let (glyph_rect, _) =
+                    ui.allocate_exact_size(egui::vec2(15.0, 15.0), egui::Sense::hover());
+                Icon::draw(
+                    Icon::Search,
+                    ui.painter(),
+                    glyph_rect.center(),
+                    15.0,
+                    TEXT_2,
+                );
+                let mut edit = egui::TextEdit::singleline(text)
+                    .hint_text(hint)
+                    .desired_width(width - 100.0)
+                    .frame(egui::Frame::new())
+                    .font(egui::TextStyle::Body);
+                if let Some(id) = id {
+                    edit = edit.id(id);
+                }
+                let edit_response = edit.show(ui).response;
+                kbd_chip(ui);
+                edit_response
+            })
+            .inner
+        })
+        .response;
+    // Focus ring painted on top of the finished frame (the guest's blue focus border).
+    let focused = id
+        .map(|id| ui.memory(|m| m.focused() == Some(id)))
+        .unwrap_or(false);
+    if focused {
+        let rect = response.rect;
+        ui.painter_at(rect).rect_stroke(
+            rect,
+            pill_radius(height),
+            Stroke::new(1.0, Color32::from_rgba_unmultiplied(10, 132, 255, 153)),
+            egui::StrokeKind::Inside,
+        );
     }
-    let mut edit = egui::TextEdit::singleline(text)
-        .hint_text(hint)
-        .desired_width(width)
-        .min_size(egui::vec2(0.0, SEARCH_MIN_H))
-        .font(egui::TextStyle::Body);
-    if let Some(id) = id {
-        edit = edit.id(id);
-    }
-    let entered = edit.show(ui);
-    *ui.visuals_mut() = saved;
-    entered.response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+    ui.input(|i| i.key_pressed(egui::Key::Enter)) && focused
 }
 
 /// `.btn-primary-ios` (style.css 284-314): blue 44px pill.

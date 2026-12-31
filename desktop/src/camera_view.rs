@@ -66,6 +66,9 @@ pub struct CameraView {
     picking_quality: bool,
     /// One-shot toast when a recording file is finished (path, shown-since).
     recording_toast: Option<(String, Instant)>,
+    /// The on-screen video rect from the last frame, so overlay controls
+    /// anchor to the video stage instead of the window edge.
+    stage_rect: Option<Rect>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -122,6 +125,7 @@ impl CameraView {
             egui_ctx: ctx,
             texture: None,
             texture_size: [0, 0],
+            stage_rect: None,
             last_mouse_move: Instant::now() - CONTROLS_HIDE_AFTER,
             controls_visible: true,
             picking_quality: false,
@@ -143,6 +147,7 @@ impl CameraView {
             egui_ctx: ctx,
             texture: None,
             texture_size: [0, 0],
+            stage_rect: None,
             last_mouse_move: Instant::now() - CONTROLS_HIDE_AFTER,
             controls_visible: true,
             picking_quality: false,
@@ -342,6 +347,7 @@ impl CameraView {
             available.center().y - draw_h / 2.0,
         );
         let rect = Rect::from_min_size(min, Vec2::new(draw_w, draw_h));
+        self.stage_rect = Some(rect);
 
         // Display corners in the fixed order the mapping uses.
         let display = [
@@ -451,9 +457,20 @@ impl CameraView {
         // Top-left: LIVE dot + stats.
         self.paint_status_pill(ui, &stats, phase.clone());
 
-        // Bottom control bar, centered above the window edge.
+        // Bottom control bar: pinned to the VIDEO stage's bottom edge (14pt
+        // inside it), not the window — letterboxing must not push it out of
+        // the picture.
+        let stage = self.stage_rect.unwrap_or_else(|| {
+            ui.ctx()
+                .input(|i| i.raw.screen_rect.unwrap_or(Rect::NOTHING))
+        });
+        let dock_pos = Pos2::new(
+            stage.center().x,
+            (stage.bottom() - 14.0).max(stage.top() + 40.0),
+        );
         let bar = egui::Area::new(egui::Id::new("camera-controls"))
-            .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -14.0))
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .fixed_pos(dock_pos)
             .order(egui::Order::Foreground);
         bar.show(ui.ctx(), |ui| {
             egui::Frame::default()
@@ -543,7 +560,11 @@ impl CameraView {
         // Quality / resolution picker above the bar.
         if self.picking_quality {
             let picker = egui::Area::new(egui::Id::new("camera-quality"))
-                .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -80.0))
+                .pivot(egui::Align2::CENTER_BOTTOM)
+                .fixed_pos(Pos2::new(
+                    stage.center().x,
+                    (stage.bottom() - 80.0).max(stage.top() + 40.0),
+                ))
                 .order(egui::Order::Foreground);
             picker.show(ui.ctx(), |ui| {
                 egui::Frame::default()

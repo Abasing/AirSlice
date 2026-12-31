@@ -192,7 +192,8 @@ pub fn navbar(app: &mut AirSliceApp, ui: &mut egui::Ui) -> bool {
 
     // ---- Row 1 -------------------------------------------------------------
     egui::Panel::top("navbar-row1")
-        .exact_size(56.0)
+        .exact_size(58.0)
+        .show_separator_line(false)
         .frame(
             egui::Frame::default()
                 .fill(NAVBAR_BG)
@@ -255,6 +256,7 @@ pub fn navbar(app: &mut AirSliceApp, ui: &mut egui::Ui) -> bool {
     // ---- Row 2 -------------------------------------------------------------
     egui::Panel::top("navbar-row2")
         .exact_size(44.0)
+        .show_separator_line(false)
         .frame(
             egui::Frame::default()
                 .fill(NAVBAR_BG)

@@ -538,7 +538,6 @@ fn media_card(app: &mut AirSliceApp, ui: &mut egui::Ui, item: &FileItem, cell_wi
     if response.clicked() {
         app.open_or_play(item);
     }
-    response.on_hover_text(&item.path);
 }
 
 /// The whole browsing surface: breadcrumb card, status rows, grid.
