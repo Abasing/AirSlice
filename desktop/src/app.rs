@@ -1514,6 +1514,24 @@ impl AirSliceApp {
         self.open_url(&url);
     }
 
+    pub(crate) fn copy_text(&self, ui: &egui::Ui, text: String) {
+        ui.ctx().copy_text(text);
+        self.set_status("Copied to clipboard");
+    }
+
+    pub(crate) fn direct_link_for(&self, item: &FileItem) -> Option<String> {
+        self.shared.lock().ok().and_then(|s| {
+            s.client
+                .as_ref()
+                .map(|c| c.media_url(&item.path, item.is_media_video))
+        })
+    }
+
+    pub(crate) fn zip_download_for(&self, path: &str) {
+        let url = self.zip_url_for(&[path.to_string()]);
+        self.open_url(&url);
+    }
+
     pub(crate) fn open_url(&self, url: &str) {
         if !url.is_empty() {
             open_in_browser(url);

@@ -181,6 +181,14 @@ pub fn navbar(app: &mut AirSliceApp, ui: &mut egui::Ui) -> bool {
         .ok()
         .map(|s| s.search_input.clone())
         .unwrap_or_default();
+    // Guest's search-kbd affordance: Ctrl+K focuses the search field.
+    let search_id = egui::Id::new("navbar-search");
+    if ui
+        .ctx()
+        .input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::K))
+    {
+        ui.ctx().memory_mut(|m| m.request_focus(search_id));
+    }
 
     // ---- Row 1 -------------------------------------------------------------
     egui::Panel::top("navbar-row1")
@@ -235,6 +243,7 @@ pub fn navbar(app: &mut AirSliceApp, ui: &mut egui::Ui) -> bool {
                         &mut search,
                         "Search media & files…",
                         search_width,
+                        Some(search_id),
                     ) {
                         app.start_search();
                     }

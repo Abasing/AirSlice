@@ -2439,11 +2439,8 @@ mod fixture_repro {
         let mut decoder = Decoder::new().expect("decoder");
         let mut cursor = 0usize;
         let mut index = 0usize;
-        let expected: [(u8, [usize; 3]); 3] = [
-            (b'R', [0, 1, 2]),
-            (b'G', [1, 0, 2]),
-            (b'B', [2, 0, 1]),
-        ];
+        let expected: [(u8, [usize; 3]); 3] =
+            [(b'R', [0, 1, 2]), (b'G', [1, 0, 2]), (b'B', [2, 0, 1])];
         while cursor + 4 <= bytes.len() {
             let len = u32::from_le_bytes(bytes[cursor..cursor + 4].try_into().unwrap()) as usize;
             let frame = &bytes[cursor + 4..cursor + 4 + len];

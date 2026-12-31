@@ -122,9 +122,35 @@ pub fn round_icon_button(ui: &mut egui::Ui, icon: Icon, live: bool) -> bool {
     response.clicked()
 }
 
+/// `.search-kbd` chip (style.css 238-250): small "Ctrl K" hint.
+pub fn kbd_chip(ui: &mut egui::Ui) {
+    egui::Frame::default()
+        .fill(Color32::from_rgba_unmultiplied(255, 255, 255, 15))
+        .stroke(Stroke::new(
+            0.5,
+            Color32::from_rgba_unmultiplied(255, 255, 255, 26),
+        ))
+        .corner_radius(egui::CornerRadius::same(6))
+        .inner_margin(egui::Margin::symmetric(6, 2))
+        .show(ui, |ui| {
+            ui.label(
+                egui::RichText::new("Ctrl K")
+                    .size(10.0)
+                    .strong()
+                    .color(TEXT_2),
+            );
+        });
+}
+
 /// `.search-input` (style.css 413-436): capsule, dark fill, hairline border,
-/// focus = surface-2 + blue border. Returns Some(()) on Enter.
-pub fn capsule_input(ui: &mut egui::Ui, text: &mut String, hint: &str, width: f32) -> bool {
+/// focus = surface-2 + blue border. Returns true on Enter.
+pub fn capsule_input(
+    ui: &mut egui::Ui,
+    text: &mut String,
+    hint: &str,
+    width: f32,
+    id: Option<egui::Id>,
+) -> bool {
     let saved = ui.visuals().clone();
     {
         let v = ui.visuals_mut();
@@ -143,12 +169,15 @@ pub fn capsule_input(ui: &mut egui::Ui, text: &mut String, hint: &str, width: f3
         v.widgets.active.bg_stroke =
             Stroke::new(0.5, Color32::from_rgba_unmultiplied(10, 132, 255, 153));
     }
-    let entered = egui::TextEdit::singleline(text)
+    let mut edit = egui::TextEdit::singleline(text)
         .hint_text(hint)
         .desired_width(width)
         .min_size(egui::vec2(0.0, SEARCH_MIN_H))
-        .font(egui::TextStyle::Body)
-        .show(ui);
+        .font(egui::TextStyle::Body);
+    if let Some(id) = id {
+        edit = edit.id(id);
+    }
+    let entered = edit.show(ui);
     *ui.visuals_mut() = saved;
     entered.response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
 }

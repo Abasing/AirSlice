@@ -495,6 +495,45 @@ fn media_card(app: &mut AirSliceApp, ui: &mut egui::Ui, item: &FileItem, cell_wi
         }
     }
 
+    // Guest context menu (app.js CTX_TEXTS): Open/Play, copy, download, ZIP.
+    response.context_menu(|ui| {
+        ui.set_min_width(232.0);
+        let open_label = if item.is_media_video { "Play" } else { "Open" };
+        if ui.button(open_label).clicked() {
+            ui.close();
+            app.open_or_play(item);
+        }
+        if !item.is_directory {
+            if ui.button("Copy direct link").clicked() {
+                ui.close();
+                if let Some(link) = app.direct_link_for(item) {
+                    app.copy_text(ui, link);
+                }
+            }
+        }
+        if ui.button("Copy path").clicked() {
+            ui.close();
+            app.copy_text(ui, item.path.clone());
+        }
+        if !item.is_directory && ui.button("Download").clicked() {
+            ui.close();
+            app.download_file(item);
+        }
+        if ui.button("Download as ZIP").clicked() {
+            ui.close();
+            app.zip_download_for(&item.path);
+        }
+        ui.separator();
+        if ui.button("Select all").clicked() {
+            ui.close();
+            app.select_all_selectable();
+        }
+        if ui.button("Clear selection").clicked() {
+            ui.close();
+            app.clear_selection();
+        }
+    });
+
     // Actions on click: navigate folders, play/open files.
     if response.clicked() {
         app.open_or_play(item);
