@@ -266,11 +266,20 @@ pub fn navbar(app: &mut AirSliceApp, ui: &mut egui::Ui) -> bool {
                     if widgets::sort_dir_button(ui, app.sort_asc) {
                         app.sort_asc = !app.sort_asc;
                     }
-                    if let Some(picked) =
-                        widgets::sort_segmented(ui, &["Name", "Modified", "Size"], app.sort_mode)
-                    {
-                        app.sort_mode = picked;
-                    }
+                    // The outer row flows right-to-left; the segmented keeps
+                    // its guest order (Name | Modified | Size) via an inner
+                    // left-to-right layout.
+                    ui.allocate_ui(egui::vec2(290.0, 34.0), |ui| {
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            if let Some(picked) = widgets::sort_segmented(
+                                ui,
+                                &["Name", "Modified", "Size"],
+                                app.sort_mode,
+                            ) {
+                                app.sort_mode = picked;
+                            }
+                        });
+                    });
                 });
             });
             // .navbar bottom hairline (style.css 90).

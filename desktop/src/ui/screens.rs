@@ -31,10 +31,13 @@ pub fn connect_screen(app: &mut AirSliceApp, ui: &mut egui::Ui) {
     egui::CentralPanel::default()
         .frame(egui::Frame::default().fill(BG_OLED))
         .show(ui, |ui| {
-            ui.vertical_centered(|ui| {
-                ui.add_space(ui.available_height() * 0.14);
-                widgets::modal_frame()
-                    .show(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(ui.available_height() * 0.08);
+                        widgets::modal_frame()
+                            .show(ui, |ui| {
                         ui.set_min_width(420.0);
                         ui.set_max_width(420.0);
                         ui.vertical(|ui| {
@@ -225,7 +228,8 @@ pub fn connect_screen(app: &mut AirSliceApp, ui: &mut egui::Ui) {
                             }
                         });
                     });
-            });
+                        });
+                    });
         });
 
     // Persist the edit buffers and submit.
