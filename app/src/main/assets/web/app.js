@@ -14,6 +14,7 @@
             cameraFill: 'Fill',
             cameraUseBack: 'Use back',
             cameraUseFront: 'Use front',
+            cameraTorch: 'Torch',
             cameraConnecting: 'Connecting…',
             cameraConnectingHint: 'Asking the phone for the camera stream.',
             cameraDisconnectedTitle: 'Camera disconnected',
@@ -187,6 +188,7 @@
             cameraFill: 'ملء',
             cameraUseBack: 'الخلفية',
             cameraUseFront: 'الأمامية',
+            cameraTorch: 'مصباح',
             cameraConnecting: 'جارٍ الاتصال…',
             cameraConnectingHint: 'يطلب الكاميرا من الهاتف.',
             cameraDisconnectedTitle: 'انقطع اتصال الكاميرا',
@@ -591,6 +593,12 @@
                 switchBtn.textContent = cameraState.facing === 'front' ? t.cameraUseBack : t.cameraUseFront;
                 switchBtn.classList.toggle('hidden', !Array.isArray(info.cameras) || info.cameras.length < 2);
             }
+            const torchBtn = document.getElementById('camera-torch');
+            if (torchBtn && info.active) {
+                torchBtn.classList.toggle('hidden', !info.torchAvailable);
+                torchBtn.textContent = `${t.cameraTorch}${info.torch ? ' ✓' : ''}`;
+                cameraState.torch = !!info.torch;
+            }
             if (!info.active && cameraState.open) {
                 cameraSetMessage(t.cameraStoppedTitle, t.cameraOffHint, false);
                 stopCameraViewer(true);
@@ -676,6 +684,13 @@
         document.getElementById('camera-switch').addEventListener('click', async () => {
             try {
                 await fetch('/api/camera/switch', { method: 'POST' });
+                cameraRefreshInfo();
+            } catch (err) { /* status poll reflects reality */ }
+        });
+        document.getElementById('camera-torch').addEventListener('click', async () => {
+            const next = !cameraState.torch;
+            try {
+                await fetch(`/api/camera/torch?on=${next}`, { method: 'POST' });
                 cameraRefreshInfo();
             } catch (err) { /* status poll reflects reality */ }
         });

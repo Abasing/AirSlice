@@ -111,7 +111,7 @@ def thumbnail_png():
 
 
 import threading
-MOCK_STATE = {"camera": "front", "mirror": False, "streaming": False}
+MOCK_STATE = {"camera": "front", "mirror": False, "streaming": False, "torch": False}
 
 def frame_jpeg(index: int, mirror: bool) -> bytes:
     """Rotating test-pattern frame so the guest preview visibly moves."""
@@ -185,6 +185,8 @@ class Handler(BaseHTTPRequestHandler):
                 "deviceName": "SM-S908U1",
                 "cameras": ["front", "back"],
                 "camera": MOCK_STATE["camera"],
+                "torchAvailable": True,
+                "torch": MOCK_STATE["torch"],
                 "guestMirror": MOCK_STATE["mirror"],
                 "streamingToGuest": MOCK_STATE["streaming"],
                 "rotation": 0,
@@ -199,6 +201,9 @@ class Handler(BaseHTTPRequestHandler):
         elif route == "/api/camera/guest-mirror" and self.command == "POST":
             MOCK_STATE["mirror"] = parse_qs(parsed.query).get("mirror", ["true"])[0].lower() == "true"
             self._json({"success": True, "mirror": MOCK_STATE["mirror"]})
+        elif route == "/api/camera/torch" and self.command == "POST":
+            MOCK_STATE["torch"] = parse_qs(parsed.query).get("on", ["false"])[0].lower() == "true"
+            self._json({"success": True, "torch": MOCK_STATE["torch"]})
         elif route == "/api/thumbnail":
             self._send(200, "image/png", thumbnail_png())
         elif route in ("/api/download", "/api/stream", "/api/view"):
@@ -242,13 +247,22 @@ class Handler(BaseHTTPRequestHandler):
             MOCK_STATE["streaming"] = False
 
     def do_POST(self):
-        route = urlparse(self.path).path
-        length = int(self.headers.get("Content-Length", 0))
-        body = self.rfile.read(length)
+        parsed = urlparse(self.path)
+        route = parsed.path
+        query = parse_qs(parsed.query)
         if route == "/api/login":
             self._json({"success": True}, 200)
         elif route == "/api/upload-request":
             self._json({"uploadId": "mock-1", "accepted": True})
+        elif route == "/api/camera/switch":
+            MOCK_STATE["camera"] = "back" if MOCK_STATE["camera"] == "front" else "front"
+            self._json({"success": True, "camera": MOCK_STATE["camera"]})
+        elif route == "/api/camera/guest-mirror":
+            MOCK_STATE["mirror"] = query.get("mirror", ["true"])[0].lower() == "true"
+            self._json({"success": True, "mirror": MOCK_STATE["mirror"]})
+        elif route == "/api/camera/torch":
+            MOCK_STATE["torch"] = query.get("on", ["false"])[0].lower() == "true"
+            self._json({"success": True, "torch": MOCK_STATE["torch"]})
         else:
             self._json({"ok": True})
 

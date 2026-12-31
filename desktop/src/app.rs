@@ -128,7 +128,7 @@ impl SelftestHarness {
             String,
             bool,
             bool,
-            Option<(String, String, Option<(usize, usize, Vec<u8>)>, u64)>,
+            Option<(String, String, Option<(usize, usize, Vec<u8>)>, u64, String)>,
         )>,
     ) {
         if self.last_sample.elapsed() < Duration::from_millis(500) {
@@ -161,10 +161,11 @@ impl SelftestHarness {
             sample["app_screen"] = serde_json::Value::String(screen);
             sample["open_camera_after_connect"] = serde_json::Value::Bool(open_cam_flag);
             sample["camera_viewer_open"] = serde_json::Value::Bool(viewer_open);
-            if let Some((phase, err, frame, decoded)) = camera {
+            if let Some((phase, err, frame, decoded, facing)) = camera {
                 sample["camera_phase"] = serde_json::Value::String(phase);
                 sample["camera_error"] = serde_json::Value::String(err);
                 sample["camera_frames_decoded"] = serde_json::json!(decoded);
+                sample["camera_facing"] = serde_json::Value::String(facing);
                 if let Some((w, h, px)) = frame {
                     sample["camera_frame"] =
                         serde_json::json!({"width": w, "height": h, "first_px": px});
@@ -1115,6 +1116,7 @@ impl eframe::App for AirSliceApp {
                     v.client.last_error(),
                     frame_info,
                     v.client.stats().frames_decoded,
+                    v.client.camera_facing(),
                 )
             });
             self.shared.lock().ok().map(|s| {
