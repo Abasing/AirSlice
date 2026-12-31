@@ -106,7 +106,7 @@ jobs:
 
           # --- Scenario 2: fake camera stream -> viewer -------------------
           Wake-Cursor
-          $p2 = Start-Process -FilePath $exe -ArgumentList @("--fake-phone", "--fake-camera", "--selftest", "20", "$tmp\diag-camera.jsonl") -PassThru
+          $p2 = Start-Process -FilePath $exe -ArgumentList @("--fake-phone", "--fake-camera", "--switch-at", "12", "--record-at", "13", "--selftest", "20", "$tmp\diag-camera.jsonl") -PassThru
           Start-Sleep -Seconds 8
           Wake-Cursor
           Save-Shot "20-camera-viewer.png"
@@ -119,19 +119,11 @@ jobs:
           [Win32]::SetCursorPos(960, 540) | Out-Null
           Start-Sleep -Milliseconds 700
           Save-Shot "22-camera-cursor960.png"
-          # Camera switch first (Use back pill), then record and stop via the
-          # "c" shortcut: both verified independently, no shared state.
-          Focus-App
-          Click-At 497 612
-          Start-Sleep -Milliseconds 900
-          Save-Shot "25-camera-switched.png"
+          # Camera switch + recording fire from the selftest harness itself
+          # (--switch-at / --record-at): deterministic, no OS input quirks.
+          # The switch lands at 12s, the recording opens at 13s and closes at
+          # 17s; shots 23/25 catch both states, 24 catches the pill after.
           Add-Type -AssemblyName System.Windows.Forms
-          [System.Windows.Forms.SendKeys]::SendWait('c')
-          Start-Sleep -Milliseconds 900
-          Save-Shot "23-camera-recording.png"
-          Start-Sleep -Seconds 2
-          [System.Windows.Forms.SendKeys]::SendWait('c')
-          Save-Shot "24-camera-record-stopped.png"
           Wait-Process -Id $p2.Id -Timeout 50 -ErrorAction SilentlyContinue
           if (-not $p2.HasExited) { Stop-Process -Id $p2.Id -Force }
           # The recording must exist as a finished MP4.

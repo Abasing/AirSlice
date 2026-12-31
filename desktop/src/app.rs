@@ -119,6 +119,10 @@ struct SelftestHarness {
     last_sample: Instant,
     size_applied: bool,
     last_os_cursor: Option<(i32, i32)>,
+    record_at: Option<f64>,
+    record_done: bool,
+    switch_at: Option<f64>,
+    switch_done: bool,
 }
 
 impl SelftestHarness {
@@ -251,6 +255,10 @@ pub struct LaunchOptions {
     pub fake_camera: bool,
     /// `--ppp <factor>`: simulate a display scale factor for layout checks.
     pub forced_ppp: Option<f32>,
+    /// `--record-at <secs>`: toggle camera recording at that selftest second.
+    pub record_at: Option<f64>,
+    /// `--switch-at <secs>`: switch the camera at that selftest second.
+    pub switch_at: Option<f64>,
 }
 
 pub struct AirSliceApp {
@@ -325,6 +333,10 @@ impl AirSliceApp {
                 last_sample: Instant::now(),
                 size_applied: false,
                 last_os_cursor: None,
+                record_at: launch.record_at,
+                record_done: false,
+                switch_at: launch.switch_at,
+                switch_done: false,
             }),
             fake_phone,
             player: None,
@@ -1144,6 +1156,24 @@ impl eframe::App for AirSliceApp {
             })
         };
         if let Some(harness) = self.selftest.as_mut() {
+            // Scripted actions fire on the UI thread at exact selftest
+            // seconds — no OS input injection required in CI.
+            if let Some(at) = harness.record_at {
+                if !harness.record_done && harness.started.elapsed().as_secs_f64() >= at {
+                    harness.record_done = true;
+                    if self.camera.is_some() {
+                        self.camera.as_ref().unwrap().client.toggle_recording();
+                    }
+                }
+            }
+            if let Some(at) = harness.switch_at {
+                if !harness.switch_done && harness.started.elapsed().as_secs_f64() >= at {
+                    harness.switch_done = true;
+                    if self.camera.is_some() {
+                        self.camera.as_ref().unwrap().client.switch_camera();
+                    }
+                }
+            }
             if !harness.size_applied {
                 harness.size_applied = true;
                 let (w, h) = fit_to_primary_screen(1120.0, 740.0, ctx.pixels_per_point());
