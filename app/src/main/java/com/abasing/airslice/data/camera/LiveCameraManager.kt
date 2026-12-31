@@ -220,6 +220,11 @@ class LiveCameraManager @Inject constructor(
     private val encoderExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
         Thread(r, "AirSliceCameraEncoderSetup").apply { isDaemon = true }
     }
+    // Guest JPEG conversion runs here: compressing frames on the main thread
+    // would jank the phone UI at stream frame rates.
+    private val guestFrameExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "AirSliceCameraGuestFrames").apply { isDaemon = true }
+    }
 
     private var lifecycleOwner: LifecycleOwner? = null
     private var cameraProvider: ProcessCameraProvider? = null
@@ -685,8 +690,9 @@ class LiveCameraManager @Inject constructor(
             .setTargetResolution(android.util.Size(640, 480))
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .build()
-        val executor = mainExecutor
-        analysis.setAnalyzer(executor) { image ->
+        // KEEP_ONLY_LATEST already drops backlog; the dedicated thread keeps
+        // the conversion off the main loop.
+        analysis.setAnalyzer(guestFrameExecutor) { image ->
             try {
                 deliverGuestFrame(image)
             } catch (e: Exception) {

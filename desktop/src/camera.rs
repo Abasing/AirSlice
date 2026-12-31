@@ -915,7 +915,17 @@ impl SessionReader {
                     }
                     // Feed config + frame to the decoder; a decoder without a
                     // keyframe first produces nothing (normal startup).
-                    let mut packet = config.clone();
+                    // Encoders that repeat SPS in-band (some MediaCodec
+                    // devices) must not get the config prepended twice.
+                    let sample_has_params = crate::camera_recorder::annexb_nalus(&sample.data)
+                        .first()
+                        .map(|nal| matches!(nal.first().map(|b| b & 0x1F), Some(7) | Some(8)))
+                        .unwrap_or(false);
+                    let mut packet = if sample_has_params {
+                        Vec::new()
+                    } else {
+                        config.clone()
+                    };
                     packet.extend_from_slice(&sample.data);
                     match decoder.decode(&packet) {
                         Ok(Some(yuv)) => {
@@ -2079,5 +2089,48 @@ mod tests {
         assert!(track.sample_count() >= 25, "every fed frame must be a stored sample");
         assert!(matches!(track.media_type(), Ok(mp4::MediaType::H264)));
         client.stop();
+    }
+}
+
+#[cfg(test)]
+mod config_repro {
+    use super::*;
+
+    /// Reproduces the CI black-frame pattern locally: the viewer prepends the
+    /// phone's codec-config (SPS/PPS) to every sample. Feeding the same
+    /// SPS+PPS+IDR packet repeatedly must keep decoding the same picture.
+    #[test]
+    fn repeated_config_packets_stay_colorful() {
+        let bytes = include_bytes!("../fixtures/rgb_frames_160x120.h264");
+        let mut frames: Vec<&[u8]> = Vec::new();
+        let mut cursor = 0usize;
+        while cursor + 4 <= bytes.len() {
+            let len = u32::from_le_bytes(bytes[cursor..cursor + 4].try_into().unwrap()) as usize;
+            frames.push(&bytes[cursor + 4..cursor + 4 + len]);
+            cursor += 4 + len;
+        }
+        assert_eq!(frames.len(), 3);
+
+        // The desktop's config = the first frame's SPS+PPS NALs.
+        let nals = crate::camera_recorder::annexb_nalus(frames[0]);
+        let sps = nals.iter().find(|n| n.first().map(|b| b & 0x1F) == Some(7)).unwrap();
+        let pps = nals.iter().find(|n| n.first().map(|b| b & 0x1F) == Some(8)).unwrap();
+        let mut config = vec![0, 0, 0, 1];
+        config.extend_from_slice(sps);
+        config.extend_from_slice(&[0, 0, 0, 1]);
+        config.extend_from_slice(pps);
+
+        let mut decoder = Decoder::new().expect("decoder");
+        for round in 0..5 {
+            let mut packet = config.clone();
+            packet.extend_from_slice(frames[0]);
+            let yuv = decoder.decode(&packet).expect("decode").expect("picture");
+            let (half_w, half_h) = yuv.dimensions_uv();
+            let (w, h) = (half_w * 2, half_h * 2);
+            let mut rgb = vec![0u8; w * h * 3];
+            yuv.write_rgb8(&mut rgb);
+            println!("round {round}: {}x{} px {:?}", w, h, &rgb[0..3]);
+            assert!(rgb[0] > 180, "round {round} must stay red, got {:?}", &rgb[0..3]);
+        }
     }
 }

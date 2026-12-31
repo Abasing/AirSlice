@@ -427,6 +427,9 @@ fn serve_camera_session(mut writer: TcpStream, reader_stream: TcpStream, shutdow
                 }
             }
             let yuv = YUVBuffer::from_rgb8_source(RgbSliceU8::new(&rgb, (STREAM_W, STREAM_H)));
+            // Every frame an IDR: keeps the verification stream free of
+            // inter-frame paths so a screenshot always shows the pattern.
+            encoder.force_intra_frame();
             if let Ok(encoded) = encoder.encode(&yuv) {
                 let mut bitstream = Vec::new();
                 let _ = encoded.write_vec(&mut bitstream);
