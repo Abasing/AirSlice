@@ -124,6 +124,12 @@ jobs:
           # The switch lands at 12s, the recording opens at 13s and closes at
           # 17s; shots 23/25 catch both states, 24 catches the pill after.
           Add-Type -AssemblyName System.Windows.Forms
+          Start-Sleep -Seconds 4
+          Save-Shot "25-camera-switched.png"
+          Start-Sleep -Milliseconds 1600
+          Save-Shot "23-camera-recording.png"
+          Start-Sleep -Seconds 5
+          Save-Shot "24-camera-record-stopped.png"
           Wait-Process -Id $p2.Id -Timeout 50 -ErrorAction SilentlyContinue
           if (-not $p2.HasExited) { Stop-Process -Id $p2.Id -Force }
           # The recording must exist as a finished MP4.
