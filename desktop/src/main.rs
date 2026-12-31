@@ -75,7 +75,9 @@ fn main() {
             // End-to-end UI runs without hardware: stand in for the Android
             // server (pairing, listings, a real Live Camera H.264 stream).
             "--fake-phone" => {
-                fake_phone = Some(args.next().unwrap_or_else(|| "1234".to_string()));
+                // Optional PIN argument; never eat a following flag.
+                let next = args.next().filter(|v| !v.starts_with("--"));
+                fake_phone = Some(next.unwrap_or_else(|| "1234".to_string()));
             }
             // With --fake-phone: open the Live Camera viewer as soon as the
             // fake pairing completes.

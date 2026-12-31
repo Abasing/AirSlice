@@ -203,10 +203,12 @@ fn serve_http(listener: TcpListener, pin: String, camera_port: u16, shutdown: Ar
                 Err(_) => break,
             }
         }
+        let mut body = Vec::new();
         if content_length > 0 {
-            let mut body = vec![0u8; content_length];
+            body.resize(content_length, 0);
             let _ = reader.read_exact(&mut body);
         }
+        let body_str = String::from_utf8_lossy(&body).into_owned();
 
         let parts: Vec<&str> = request_line.split_whitespace().collect();
         let (method, raw_path) = match parts.as_slice() {
@@ -215,7 +217,11 @@ fn serve_http(listener: TcpListener, pin: String, camera_port: u16, shutdown: Ar
         };
         let path = raw_path.split('?').next().unwrap_or("").to_string();
         let query = raw_path.split_once('?').map(|(_, q)| q.to_string()).unwrap_or_default();
-        let pin_ok = query.split('&').any(|kv| kv == format!("pin={pin}"));
+        // The desktop sends the pairing PIN as a form body (pin=...&client=...).
+        let pin_ok = body_str
+            .split('&')
+            .chain(query.split('&'))
+            .any(|kv| kv == format!("pin={pin}"));
 
         match (method.as_str(), path.as_str()) {
             ("GET", "/api/server-info") => respond(
