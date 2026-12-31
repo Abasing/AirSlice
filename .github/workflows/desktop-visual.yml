@@ -121,13 +121,13 @@ jobs:
           Save-Shot "22-camera-cursor960.png"
           # Record: click the Record pill, let frames land in the file, stop.
           Focus-App
-          Click-At 319 612
+          Click-At 291 612
           Save-Shot "23-camera-recording.png"
           Start-Sleep -Seconds 2
-          Click-At 319 612
+          Click-At 291 612
           Save-Shot "24-camera-record-stopped.png"
           # Camera switch via the "Use back" pill.
-          Click-At 582 612
+          Click-At 554 612
           Start-Sleep -Milliseconds 800
           Save-Shot "25-camera-switched.png"
           Wait-Process -Id $p2.Id -Timeout 50 -ErrorAction SilentlyContinue
