@@ -2242,3 +2242,45 @@ mod config_repro {
         }
     }
 }
+
+#[cfg(test)]
+mod fixture_repro {
+    use super::*;
+
+    /// The committed fake-camera stream (solid-color frames, one per access
+    /// unit) must decode to saturated primaries on every platform: CI
+    /// screenshots show this exact bitstream, so a decoder fault shows up
+    /// here first. Patterned (multi-slice) frames from the test encoder
+    /// decode to black in the loopback and must never be committed.
+    #[test]
+    fn fake_camera_fixture_decodes_saturated_primaries() {
+        let bytes = include_bytes!("../fixtures/fake_camera_480x270.h264");
+        let mut decoder = Decoder::new().expect("decoder");
+        let mut cursor = 0usize;
+        let mut index = 0usize;
+        let expected: [(u8, [usize; 3]); 3] = [
+            (b'R', [0, 1, 2]),
+            (b'G', [1, 0, 2]),
+            (b'B', [2, 0, 1]),
+        ];
+        while cursor + 4 <= bytes.len() {
+            let len = u32::from_le_bytes(bytes[cursor..cursor + 4].try_into().unwrap()) as usize;
+            let frame = &bytes[cursor + 4..cursor + 4 + len];
+            cursor += 4 + len;
+            let yuv = decoder.decode(frame).expect("decode").expect("picture");
+            let (half_w, half_h) = yuv.dimensions_uv();
+            let (w, h) = (half_w * 2, half_h * 2);
+            assert_eq!((w, h), (480, 270), "fixture frame size");
+            let mut rgb = vec![0u8; w * h * 3];
+            yuv.write_rgb8(&mut rgb);
+            let got = [rgb[0], rgb[1], rgb[2]];
+            let (hue, channels) = expected[(index / 5) % 3];
+            assert!(
+                got[channels[0]] > 180 && got[channels[1]] < 100 && got[channels[2]] < 100,
+                "frame {index} must be a clean {hue}, got {got:?}"
+            );
+            index += 1;
+        }
+        assert!(index >= 30, "fixture must carry 30 frames, got {index}");
+    }
+}
