@@ -439,19 +439,26 @@ fn serve_camera_session(
                                 // A camera switch rebinds the encoder — fresh
                                 // stream-start AND a fresh codec-config frame
                                 // (a rebind creates a new MediaCodec whose
-                                // first output is SPS/PPS).
+                                // first output is SPS/PPS). Faithful to
+                                // LiveCameraManager: the rebind only happens
+                                // while a stream is actually running, and a
+                                // stream-start sent while the phone is not
+                                // streaming would mask the desktop's watchdog
+                                // on a lost "start".
                                 facing = message["camera"].as_str().unwrap_or("back").to_string();
-                                let _ = writer.write_all(
-                                    &encode_json(&serde_json::json!({
-                                        "type": "stream-start",
-                                        "camera": facing, "width": STREAM_W,
-                                        "height": STREAM_H, "fps": 30,
-                                        "rotation": 0, "bitrate": 800_000,
-                                        "mirrorPreview": mirror,
-                                    }))
-                                    .unwrap_or_default(),
-                                );
-                                config_sent = false;
+                                if streaming {
+                                    let _ = writer.write_all(
+                                        &encode_json(&serde_json::json!({
+                                            "type": "stream-start",
+                                            "camera": facing, "width": STREAM_W,
+                                            "height": STREAM_H, "fps": 30,
+                                            "rotation": 0, "bitrate": 800_000,
+                                            "mirrorPreview": mirror,
+                                        }))
+                                        .unwrap_or_default(),
+                                    );
+                                    config_sent = false;
+                                }
                             }
                             "set-mirror" => {
                                 mirror = message["mirror"].as_bool().unwrap_or(true);
