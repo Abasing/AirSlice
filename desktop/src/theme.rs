@@ -366,14 +366,32 @@ pub fn draw_glyph(
             );
         }
         IconGlyph::Folder => {
-            p.rect_stroke(
-                egui::Rect::from_min_size(egui::pos2(center.x - 7.0, center.y - 4.5), egui::vec2(14.0, 9.0)),
-                2.5,
-                s,
-            egui::StrokeKind::Middle,
+            // Guest .icon-folder: one big filled blue glyph (no chip).
+            let body = egui::Rect::from_min_size(
+                egui::pos2(center.x - 27.0, center.y - 9.0),
+                egui::vec2(54.0, 36.0),
             );
-            l(-4.5, -4.5, -2.5, -7.0);
-            l(-2.5, -7.0, 3.0, -7.0);
+            // Tab: a wedge up to the top-left of the body.
+            let tab = [
+                egui::pos2(center.x - 27.0, center.y - 9.0),
+                egui::pos2(center.x - 14.0, center.y - 9.0),
+                egui::pos2(center.x - 9.0, center.y - 18.0),
+                egui::pos2(center.x - 27.0, center.y - 18.0),
+            ];
+            let mut tab_mesh = egui::Mesh::default();
+            tab_mesh.colored_vertex(tab[0], color);
+            tab_mesh.colored_vertex(tab[1], color);
+            tab_mesh.colored_vertex(tab[2], color);
+            tab_mesh.colored_vertex(tab[3], color);
+            tab_mesh.add_triangle(0, 1, 2);
+            tab_mesh.add_triangle(0, 2, 3);
+            p.add(tab_mesh);
+            p.rect_filled(body, 6.0, color);
+            // A hairline notch so the tab reads against the body.
+            p.line_segment(
+                [egui::pos2(center.x - 26.0, center.y - 8.5), egui::pos2(center.x + 26.0, center.y - 8.5)],
+                egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(0, 0, 0, 60)),
+            );
         }
         IconGlyph::Image => {
             p.rect_stroke(
@@ -565,8 +583,11 @@ pub fn paint_gradient_tile(
     rect: egui::Rect,
     tint: egui::Color32,
 ) {
-    let a = tint.gamma_multiply(0.32);
-    let b = egui::Color32::from_rgba_unmultiplied(12, 12, 14, 255);
+    // Guest .thumb-wrapper: linear-gradient(180deg, #26262A, #151517) — a
+    // neutral dark stage; the kind tint colors only the glyph.
+    let _ = tint;
+    let a = egui::Color32::from_rgb(0x26, 0x26, 0x2A);
+    let b = egui::Color32::from_rgb(0x15, 0x15, 0x17);
     // egui has no rect gradients on Shape; fake it with layered translucent
     // bands from tint to dark.
     let bands = 6;

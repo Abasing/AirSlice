@@ -265,7 +265,7 @@ pub struct AirSliceApp {
     nav: NavTab,
     rail_collapsed: bool,
     filter: usize, // 0 all / 1 videos / 2 photos / 3 audio
-    sort_mode: usize, // 0 name / 1 size
+    sort_mode: usize, // 0 name / 1 modified / 2 size
     sort_asc: bool,
     selection: HashSet<String>,
     // Resume toast ("Resumed at 24:18 • Start Over").
@@ -2153,7 +2153,10 @@ impl AirSliceApp {
                 return if b.is_directory { std::cmp::Ordering::Greater } else { std::cmp::Ordering::Less };
             }
             let ordering = match self.sort_mode {
-                1 => b.size_bytes.cmp(&a.size_bytes),
+                // The phone formats dates consistently, so the display string
+                // orders chronologically.
+                1 => a.formatted_date.cmp(&b.formatted_date),
+                2 => b.size_bytes.cmp(&a.size_bytes),
                 _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
             };
             if self.sort_asc { ordering } else { ordering.reverse() }
@@ -2304,11 +2307,20 @@ impl AirSliceApp {
                                 }
                             }
                         } else {
-                            // Sort controls.
-                            if segmented(ui, &["Name", "Size"], self.sort_mode) == Some(1) {
-                                self.sort_mode = 1;
+                            // Sort controls (guest keys: name/modified/size).
+                            match segmented(ui, &["Name", "Modified", "Size"], self.sort_mode) {
+                                Some(1) => self.sort_mode = 1,
+                                Some(2) => self.sort_mode = 2,
+                                _ => {}
                             }
-                            let dir_label = if self.sort_asc { "A → Z / small → large" } else { "Z → A / large → small" };
+                            let dir_label = match (self.sort_mode, self.sort_asc) {
+                                (1, true) => "oldest → newest",
+                                (1, false) => "newest → oldest",
+                                (2, true) => "small → large",
+                                (2, false) => "large → small",
+                                (_, true) => "A → Z",
+                                _ => "Z → A",
+                            };
                             if ui
                                 .add(
                                     egui::Button::new(egui::RichText::new(dir_label).size(11.0).color(TEXT_DIM))
@@ -2760,7 +2772,16 @@ impl AirSliceApp {
                 "audio" => IconGlyph::Audio,
                 _ => IconGlyph::Folder,
             };
-            draw_glyph(p, tile.center(), glyph, tint.gamma_multiply(1.35));
+            if kind == "folder" {
+                // Guest .icon-folder: one big filled blue glyph, no chip.
+                draw_glyph(p, tile.center(), glyph, ACCENT);
+            } else {
+                // Guest .icon-large: a 64px translucent chip with a white glyph.
+                let chip = egui::Rect::from_center_size(tile.center(), egui::vec2(64.0, 64.0));
+                p.rect_filled(chip, 19.0, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 18));
+                p.rect_stroke(chip, 19.0, egui::Stroke::new(0.5, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 31)), egui::StrokeKind::Middle);
+                draw_glyph(p, tile.center(), glyph, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 235));
+            }
         }
 
         // Tile frame — Guest --radius-card 16, border brightens on hover.
@@ -2778,10 +2799,10 @@ impl AirSliceApp {
             egui::StrokeKind::Middle,
         );
 
-        // Kind chip (top-left inside the tile).
+        // Kind badge (top-right inside the tile, guest position).
         if kind != "folder" {
             let chip = egui::Rect::from_min_size(
-                egui::pos2(tile.left() + 8.0, tile.top() + 8.0),
+                egui::pos2(tile.right() - 8.0 - 52.0, tile.top() + 8.0),
                 egui::vec2(52.0, 18.0),
             );
             p.rect_filled(chip, 9.0, egui::Color32::from_rgba_unmultiplied(0, 0, 0, 150));
