@@ -648,7 +648,8 @@ class LocalServerEngine @Inject constructor(
                         language = langTag,
                         isRtl = isRtl,
                         uploadAllowed = uploadAllowed,
-                        uploadTrusted = uploadTrusted
+                        uploadTrusted = uploadTrusted,
+                        cameraAvailable = liveCameraManager.isRunning
                     ).toString()
                     sendJsonResponse(outputStream, json, acceptEncoding = acceptEncoding)
                     return true
@@ -936,6 +937,77 @@ class LocalServerEngine @Inject constructor(
                         sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Method not allowed\"}", 405, "Method Not Allowed", acceptEncoding)
                     }
                     return true
+                }
+
+
+                // Browser-guest Live Camera: an MJPEG stream straight from the
+                // camera's analysis surface. WebCodecs is not an option here —
+                // the phone serves plain HTTP and browsers gate that API to
+                // secure contexts — so the guest renders a JPEG preview while
+                // the desktop keeps the full-quality H.264 path. One client
+                // streams at a time; the attach call refuses while a desktop
+                // session owns the camera.
+                "/api/camera/stream" -> withContext(serverDispatchers.heavyTransferDispatcher) {
+                    if (!method.equals("GET", ignoreCase = true)) {
+                        sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Method not allowed\"}", 405, "Method Not Allowed", acceptEncoding)
+                        return@withContext
+                    }
+                    if (!liveCameraManager.isRunning) {
+                        sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Live Camera is not running on this device\"}", 409, "Conflict", acceptEncoding)
+                        return@withContext
+                    }
+                    val sink = GuestMjpegSink(outputStream)
+                    if (!liveCameraManager.attachGuestSink(sink, clientIp)) {
+                        sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Camera is already streaming to another device\"}", 409, "Conflict", acceptEncoding)
+                        return@withContext
+                    }
+                    connectedSessionManager.updateClientActivity(
+                        clientIp,
+                        ClientActivityType.STREAMING_VIDEO,
+                        "Live Camera"
+                    )
+                    try {
+                        val head = "HTTP/1.1 200 OK\r\n" +
+                            "Content-Type: multipart/x-mixed-replace; boundary=airslicecam\r\n" +
+                            "Cache-Control: no-cache, no-store, must-revalidate\r\n" +
+                            "Connection: close\r\n\r\n"
+                        outputStream.write(head.toByteArray())
+                        outputStream.flush()
+                        sink.start()
+                        // Keep the connection (and the guest's camera claim)
+                        // alive until the client leaves or the camera stops.
+                        while (sink.isOpen && liveCameraManager.isRunning) {
+                            Thread.sleep(250)
+                        }
+                    } catch (_: Exception) {
+                        // Socket died: fall through to cleanup.
+                    } finally {
+                        liveCameraManager.detachGuestSink(sink)
+                    }
+                    return@withContext
+                }
+
+                // Guest viewer controls: switch camera, flip the guest stream.
+                "/api/camera/switch" -> withContext(serverDispatchers.fastUiDispatcher) {
+                    if (method.equals("POST", ignoreCase = true) && liveCameraManager.isRunning) {
+                        val target = queryParams["camera"]
+                        liveCameraManager.switchCamera(target)
+                        sendJsonResponse(outputStream, liveCameraManager.infoJson().toString(), acceptEncoding = acceptEncoding)
+                    } else {
+                        sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Live Camera is not running\"}", 409, "Conflict", acceptEncoding)
+                    }
+                    return@withContext
+                }
+
+                "/api/camera/guest-mirror" -> withContext(serverDispatchers.fastUiDispatcher) {
+                    if (method.equals("POST", ignoreCase = true)) {
+                        val mirror = queryParams["mirror"]?.toBooleanStrictOrNull() ?: true
+                        liveCameraManager.setGuestMirror(mirror)
+                        sendJsonResponse(outputStream, "{\"success\":true,\"mirror\":$mirror}", acceptEncoding = acceptEncoding)
+                    } else {
+                        sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Method not allowed\"}", 405, "Method Not Allowed", acceptEncoding)
+                    }
+                    return@withContext
                 }
 
                 // NDJSON folder listing: header line, one item per line, final done line.
@@ -2442,6 +2514,39 @@ class LocalServerEngine @Inject constructor(
 
     private val loginRateLimiter = LoginRateLimiter()
 
+    /**
+     * Bridges Live Camera frames into the guest's MJPEG HTTP response.
+     * Frames arrive on the camera analysis thread; a single lock keeps the
+     * multipart stream coherent. A dropped connection flips [isOpen] so the
+     * manager releases the camera claim.
+     */
+    private class GuestMjpegSink(private val out: OutputStream) : LiveCameraManager.GuestCameraSink {
+        private val started = java.util.concurrent.atomic.AtomicBoolean(false)
+        @Volatile
+        private var open = true
+
+        override val isOpen: Boolean
+            get() = open
+
+        fun start() {
+            started.set(true)
+        }
+
+        override fun onJpeg(bytes: ByteArray) {
+            if (!open || !started.get()) return
+            try {
+                synchronized(this) {
+                    out.write("--airslicecam\r\nContent-Type: image/jpeg\r\nContent-Length: ${bytes.size}\r\n\r\n".toByteArray())
+                    out.write(bytes)
+                    out.write("\r\n\r\n".toByteArray())
+                    out.flush()
+                }
+            } catch (_: Exception) {
+                open = false
+            }
+        }
+    }
+
     companion object {
         private const val MAX_REQUEST_HEADERS = 100
         private const val MAX_HEADER_LINE_BYTES = 8 * 1024
@@ -2470,7 +2575,8 @@ class LocalServerEngine @Inject constructor(
             language: String,
             isRtl: Boolean,
             uploadAllowed: Boolean,
-            uploadTrusted: Boolean
+            uploadTrusted: Boolean,
+            cameraAvailable: Boolean = false
         ): JSONObject = JSONObject()
             .put("connectionMode", connectionMode)
             .put("deviceName", deviceName)
@@ -2480,6 +2586,7 @@ class LocalServerEngine @Inject constructor(
             .put("isRtl", isRtl)
             .put("uploadAllowed", uploadAllowed)
             .put("uploadTrusted", uploadTrusted)
+            .put("cameraAvailable", cameraAvailable)
             .put("platform", "android")
     }
 }

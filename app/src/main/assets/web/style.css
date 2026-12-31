@@ -2518,3 +2518,155 @@ body.selection-active .floating-dock {
         animation: none;
     }
 }
+
+/* ==========================================================================
+   Live Camera (guest web client)
+   A true-black stage with the feed edge-to-edge, a restrained top-left
+   status pill and a floating bottom dock — the same visual language as the
+   desktop viewer.
+   ========================================================================== */
+
+.camera-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-modal);
+    background: #000000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.camera-overlay.hidden {
+    display: none;
+}
+
+.camera-frame {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background: #000000;
+}
+
+.camera-frame.camera-frame-fill {
+    object-fit: cover;
+}
+
+.camera-status {
+    position: absolute;
+    top: calc(14px + env(safe-area-inset-top, 0px));
+    left: calc(16px + env(safe-area-inset-left, 0px));
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 14px;
+    border-radius: 999px;
+    background: rgba(10, 10, 12, 0.78);
+    border: 1px solid var(--hairline-strong);
+    color: var(--text-1);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+}
+
+.camera-live-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--amber);
+    flex: none;
+}
+
+.camera-live-dot.live {
+    background: var(--red);
+    animation: camera-live-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes camera-live-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
+}
+
+.camera-message {
+    position: relative;
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    text-align: center;
+    max-width: min(420px, 86vw);
+    padding: 22px;
+    border-radius: var(--radius-card);
+    background: rgba(10, 10, 12, 0.82);
+    border: 1px solid var(--hairline-strong);
+}
+
+.camera-message.hidden { display: none; }
+
+.camera-message-title {
+    color: var(--text-1);
+    font-size: 17px;
+    font-weight: 700;
+}
+
+.camera-message-hint {
+    color: var(--text-2);
+    font-size: 13px;
+    line-height: 1.45;
+}
+
+.camera-dock {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    z-index: 3;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    border-radius: 999px;
+    background: rgba(10, 10, 12, 0.78);
+    border: 1px solid var(--hairline-strong);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    max-width: calc(100vw - 24px);
+    flex-wrap: wrap;
+    justify-content: center;
+}
+
+.camera-dock-btn {
+    appearance: none;
+    border: 1px solid var(--hairline-strong);
+    background: rgba(28, 28, 30, 0.75);
+    color: var(--text-1);
+    font-size: 13px;
+    font-weight: 600;
+    padding: 8px 16px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background 0.15s var(--ease-spring), transform 0.15s var(--ease-spring);
+}
+
+.camera-dock-btn:hover {
+    background: var(--surface-3);
+}
+
+.camera-dock-btn:active {
+    transform: scale(0.96);
+}
+
+.camera-dock-btn.camera-dock-danger {
+    color: var(--red);
+    border-color: rgba(255, 69, 58, 0.5);
+}
+
+#btn-live-camera.live {
+    color: var(--green);
+    border-color: rgba(48, 209, 88, 0.5);
+}

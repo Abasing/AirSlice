@@ -11,6 +11,8 @@ import android.util.Size
 import android.view.Surface
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.core.SurfaceRequest
 import androidx.camera.core.resolutionselector.ResolutionSelector
@@ -137,6 +139,11 @@ class LiveCameraManager @Inject constructor(
                 Log.i(TAG, "Preempting stalled session from ${current.clientAddress}")
                 current.close()
             }
+            if (guestSink?.isOpen == true) {
+                return LiveCameraSession.WelcomeResult.reject(
+                    "Camera is already streaming to another device"
+                )
+            }
             activeSession = session
             session.authenticated = true
             _state.value = s.copy(
@@ -219,6 +226,8 @@ class LiveCameraManager @Inject constructor(
     private var camera: Camera? = null
     private var displayPreview: Preview? = null
     private var encoderPreview: Preview? = null
+    @Volatile
+    private var analysis: ImageAnalysis? = null
     private var attachedPreviewView: PreviewView? = null
     // Encoder and session are touched from the session IO threads, the
     // encoder executor and the main thread; reads are identity-checked so a
@@ -229,6 +238,28 @@ class LiveCameraManager @Inject constructor(
 
     @Volatile
     private var activeSession: LiveCameraSession? = null
+
+    /**
+     * Browser-guest viewer for Live Camera. The guest web UI cannot open the
+     * camera TCP port, so it consumes a JPEG preview instead: frames come
+     * from an ImageAnalysis use case on the same camera, encoded straight
+     * from the camera's own pixels (no H.264 decode/re-encode). WebCodecs is
+     * not usable here because the phone serves plain HTTP, and browsers gate
+     * that API to secure contexts.
+     */
+    interface GuestCameraSink {
+        /** True while the consumer still reads the stream. */
+        val isOpen: Boolean
+        /** One JPEG frame, already rotated upright for display. */
+        fun onJpeg(bytes: ByteArray)
+    }
+
+    @Volatile
+    private var guestSink: GuestCameraSink? = null
+
+    /** Horizontal flip applied to the guest JPEG stream at render time. */
+    @Volatile
+    private var guestMirror: Boolean = true
     private var statsJob: Job? = null
     private var displayListener: DisplayManager.DisplayListener? = null
 
@@ -300,6 +331,13 @@ class LiveCameraManager @Inject constructor(
         val session = activeSession
         activeSession = null
         session?.close()
+        val guest = guestSink
+        guestSink = null
+        guest?.let { _ ->
+            // The sink's socket is closed by its HTTP handler when it sees
+            // the connection refused on the next write; nothing to call here
+            // beyond dropping the reference so the analyzer stops.
+        }
         val provider = cameraProvider
         if (provider != null) {
             val owner = lifecycleOwner
@@ -399,6 +437,9 @@ class LiveCameraManager @Inject constructor(
                 put("deviceName", s.deviceName)
                 put("cameras", JSONArray(s.availableCameras))
                 put("camera", s.cameraId)
+                put("guestMirror", guestMirror)
+                put("streamingToGuest", guestSink?.isOpen == true)
+                put("rotation", s.rotationDegrees)
                 put("profiles", profilesJsonArray(s.supportedProfiles))
                 put("qualities", qualitiesJsonArray())
             }
@@ -407,6 +448,59 @@ class LiveCameraManager @Inject constructor(
 
     /** Issues a stream grant for an already-authenticated HTTP client. */
     fun issueGrant(): String? = if (isRunning) grantManager.issue() else null
+
+    /**
+     * Attaches a browser-guest JPEG viewer. Only one client streams at a
+     * time: the guest is refused while a desktop session (or another guest)
+     * owns the camera. Attaching rebinds the camera with an ImageAnalysis
+     * use case that feeds the sink.
+     */
+    fun attachGuestSink(sink: GuestCameraSink, clientIp: String): Boolean {
+        if (!isRunning) return false
+        synchronized(this) {
+            if (activeSession?.isOpen == true) return false
+            if (guestSink?.isOpen == true) return false
+            guestSink = sink
+        }
+        _state.value = _state.value.copy(
+            phase = Phase.STREAMING,
+            clientName = "Browser guest",
+            clientAddress = clientIp
+        )
+        try {
+            connectedSessionManager.updateClientActivity(
+                clientIp,
+                com.abasing.airslice.domain.model.ClientActivityType.STREAMING_VIDEO,
+                "Live Camera"
+            )
+        } catch (_: Exception) {
+            // Activity tracking is cosmetic; never block the stream.
+        }
+        scope.launch { bindCamera(includeEncoder = false, includeAnalysis = true) }
+        return true
+    }
+
+    /** Removes a finished guest viewer and rebinds back to preview-only. */
+    fun detachGuestSink(sink: GuestCameraSink) {
+        synchronized(this) {
+            if (guestSink === sink) {
+                guestSink = null
+            } else {
+                return
+            }
+        }
+        if (_state.value.phase == Phase.STREAMING) {
+            _state.value = _state.value.copy(phase = Phase.WAITING_FOR_CLIENT, clientName = null, clientAddress = null)
+        }
+        scope.launch { rebindForStreaming() }
+    }
+
+    /** Mirror state of the guest JPEG stream (flipped at render time). */
+    fun setGuestMirror(mirror: Boolean) {
+        guestMirror = mirror
+    }
+
+    fun guestMirror(): Boolean = guestMirror
 
     // ---------------------------------------------------------------------
     // Camera binding
@@ -444,9 +538,11 @@ class LiveCameraManager @Inject constructor(
 
     /**
      * Binds the camera with the requested use-case combination, falling back
-     * by priority: display+encoder -> encoder-only -> display-only.
+     * by priority. For a desktop session: display+encoder -> encoder-only ->
+     * display-only. For a browser guest: display+analysis -> analysis-only.
+     * Hardware that cannot serve both surfaces still streams.
      */
-    private suspend fun bindCamera(includeEncoder: Boolean) {
+    private suspend fun bindCamera(includeEncoder: Boolean, includeAnalysis: Boolean = false) {
         val provider = cameraProvider ?: return
         val owner = lifecycleOwner ?: return
         withContext(Dispatchers.Main) {
@@ -457,6 +553,35 @@ class LiveCameraManager @Inject constructor(
             provider.unbindAll()
             displayPreview = null
             encoderPreview = null
+            analysis = null
+
+            if (includeAnalysis) {
+                // Guest JPEG path: analysis + display, then analysis-only.
+                val display = newDisplayPreview()
+                val guestCase = newGuestAnalysis()
+                val first = runCatching {
+                    provider.bindToLifecycle(owner, selector, display, guestCase)
+                }
+                if (first.isSuccess) {
+                    acceptBinding(display, null, first.getOrThrow())
+                    return@withContext
+                }
+                Log.w(TAG, "Guest display+analysis bind failed (${first.exceptionOrNull()?.message}); analysis only")
+                provider.unbindAll()
+                val guestOnly = newGuestAnalysis()
+                val second = runCatching {
+                    provider.bindToLifecycle(owner, selector, guestOnly)
+                }
+                if (second.isSuccess) {
+                    acceptBinding(null, null, second.getOrThrow())
+                    return@withContext
+                }
+                _state.value = _state.value.copy(
+                    phase = Phase.ERROR,
+                    error = friendlyBindError(second.exceptionOrNull() ?: IllegalStateException("bind failed"))
+                )
+                return@withContext
+            }
 
             if (includeEncoder) {
                 // 1. Display + encoder.
@@ -539,14 +664,67 @@ class LiveCameraManager @Inject constructor(
         }
     }
 
-    /** Rebinds with the encoder attached iff a client is streaming. */
+    /** Rebinds with the encoder attached iff a desktop streams, or the
+     *  guest analysis attached iff a browser guest streams. */
     private suspend fun rebindForStreaming() {
-        bindCamera(includeEncoder = activeSession?.isOpen == true)
+        val guest = guestSink?.isOpen == true
+        bindCamera(
+            includeEncoder = !guest && activeSession?.isOpen == true,
+            includeAnalysis = guest
+        )
     }
 
     private fun selectorFor(cameraId: String): CameraSelector = when (cameraId) {
         CAMERA_BACK -> CameraSelector.DEFAULT_BACK_CAMERA
         else -> CameraSelector.DEFAULT_FRONT_CAMERA
+    }
+
+    /** Analysis use case feeding the browser-guest JPEG stream. */
+    private fun newGuestAnalysis(): ImageAnalysis {
+        val analysis = ImageAnalysis.Builder()
+            .setTargetResolution(android.util.Size(640, 480))
+            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            .build()
+        val executor = mainExecutor
+        analysis.setAnalyzer(executor) { image ->
+            try {
+                deliverGuestFrame(image)
+            } catch (e: Exception) {
+                Log.w(TAG, "Guest frame failed: ${e.message}")
+            } finally {
+                image.close()
+            }
+        }
+        this.analysis = analysis
+        return analysis
+    }
+
+    /**
+     * Converts the latest camera frame to an upright JPEG for the guest:
+     * CameraX gives a display-corrected bitmap, the manager's rotation makes
+     * it upright for a landscape viewer, and the guest mirror flips it at
+     * render time on the browser side (the sink carries an upright image).
+     */
+    private fun deliverGuestFrame(image: ImageProxy) {
+        val sink = guestSink ?: return
+        if (!sink.isOpen) return
+        val bitmap = image.toBitmap()
+        val rotation = currentRotationDegrees()
+        val matrix = android.graphics.Matrix()
+        if (rotation != 0) matrix.postRotate(rotation.toFloat())
+        if (guestMirror) {
+            matrix.postScale(-1f, 1f)
+        }
+        val upright = if (rotation != 0 || guestMirror) {
+            android.graphics.Bitmap.createBitmap(
+                bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true
+            )
+        } else {
+            bitmap
+        }
+        val buffer = java.io.ByteArrayOutputStream()
+        upright.compress(android.graphics.Bitmap.CompressFormat.JPEG, 72, buffer)
+        sink.onJpeg(buffer.toByteArray())
     }
 
     /**

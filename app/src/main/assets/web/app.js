@@ -6,6 +6,20 @@
             hotspotTurbo: 'Hotspot',
             usbTethering: 'USB Tethering',
             checking: 'Checking…',
+            cameraFront: 'front',
+            cameraBack: 'back',
+            cameraStarting: 'Starting the camera…',
+            cameraMirror: 'Mirror',
+            cameraFit: 'Fit',
+            cameraFill: 'Fill',
+            cameraUseBack: 'Use back',
+            cameraUseFront: 'Use front',
+            cameraConnecting: 'Connecting…',
+            cameraConnectingHint: 'Asking the phone for the camera stream.',
+            cameraDisconnectedTitle: 'Camera disconnected',
+            cameraDisconnectedHint: 'The camera stream ended. Check Live Camera on the phone, then retry.',
+            cameraStoppedTitle: 'Live Camera is off',
+            cameraOffHint: 'Tap Start Live Camera in the AirSlice app on your phone.',
             subtitleTrackLabel: 'Subtitle Track',
             subtitleOff: 'Off',
             subtitleLoadFile: 'Load subtitle file…',
@@ -165,6 +179,20 @@
             hotspotTurbo: 'نقطة اتصال',
             usbTethering: 'مشاركة عبر USB',
             checking: 'جارٍ الفحص…',
+            cameraFront: 'أمامية',
+            cameraBack: 'خلفية',
+            cameraStarting: 'جارٍ تشغيل الكاميرا…',
+            cameraMirror: 'انعكاس',
+            cameraFit: 'احتواء',
+            cameraFill: 'ملء',
+            cameraUseBack: 'الخلفية',
+            cameraUseFront: 'الأمامية',
+            cameraConnecting: 'جارٍ الاتصال…',
+            cameraConnectingHint: 'يطلب الكاميرا من الهاتف.',
+            cameraDisconnectedTitle: 'انقطع اتصال الكاميرا',
+            cameraDisconnectedHint: 'انتهى بث الكاميرا. تحقق من Live Camera في الهاتف ثم أعد المحاولة.',
+            cameraStoppedTitle: 'Live Camera غير مفعّلة',
+            cameraOffHint: 'اضغط بدء Live Camera في تطبيق AirSlice على هاتفك.',
             subtitleTrackLabel: 'مسار الترجمة',
             subtitleOff: 'إيقاف',
             subtitleLoadFile: 'تحميل ملف ترجمة…',
@@ -504,8 +532,158 @@
 
     }
 
+
+    // ---------------------------------------------------------------------
+    // Live Camera (browser guest)
+    //
+    // Consumes the phone's MJPEG endpoint from the camera's analysis
+    // surface. One viewer at a time; the phone refuses while a desktop
+    // streams, and the desktop is refused while this viewer is open. The
+    // stream ends when the image is removed from the DOM (socket close).
+    // ---------------------------------------------------------------------
+
+    const cameraState = {
+        open: false,
+        streamUrl: '',
+        infoTimer: null,
+        mirror: false,
+        facing: 'front',
+    };
+
+    function applyCameraAvailability(data) {
+        const btn = document.getElementById('btn-live-camera');
+        if (!btn) return;
+        const available = !!(data && data.cameraAvailable);
+        btn.classList.toggle('hidden', !available);
+        btn.classList.toggle('live', available && cameraState.open);
+    }
+
+    function cameraSetMessage(title, hint, retryable) {
+        const box = document.getElementById('camera-message');
+        const titleEl = document.getElementById('camera-message-title');
+        const hintEl = document.getElementById('camera-message-hint');
+        const retry = document.getElementById('camera-retry');
+        if (!box) return;
+        if (!title) {
+            box.classList.add('hidden');
+            return;
+        }
+        titleEl.textContent = title;
+        hintEl.textContent = hint || '';
+        retry.classList.toggle('hidden', !retryable);
+        box.classList.remove('hidden');
+    }
+
+    async function cameraRefreshInfo() {
+        try {
+            const res = await fetch('/api/camera/info');
+            if (!res.ok) return;
+            const info = await res.json();
+            const statusText = document.getElementById('camera-status-text');
+            const dot = document.getElementById('camera-live-dot');
+            if (statusText && info.active) {
+                cameraState.facing = info.camera || cameraState.facing;
+                statusText.textContent = `${info.deviceName || 'Phone'} · ${cameraState.facing === 'front' ? t.cameraFront : t.cameraBack} · ${info.streamToGuest ? (info.guestMirror ? 'LIVE · mirrored' : 'LIVE') : t.cameraStarting}`;
+            }
+            if (dot) dot.classList.toggle('live', !!(info.active && info.streamToGuest));
+            const switchBtn = document.getElementById('camera-switch');
+            if (switchBtn && info.active) {
+                switchBtn.textContent = cameraState.facing === 'front' ? t.cameraUseBack : t.cameraUseFront;
+                switchBtn.classList.toggle('hidden', !Array.isArray(info.cameras) || info.cameras.length < 2);
+            }
+            if (!info.active && cameraState.open) {
+                cameraSetMessage(t.cameraStoppedTitle, t.cameraOffHint, false);
+                stopCameraViewer(true);
+            }
+        } catch (err) {
+            // Transient poll failure: the stream itself reports disconnects.
+        }
+    }
+
+    function startCameraViewer() {
+        if (cameraState.open) return;
+        const overlay = document.getElementById('camera-overlay');
+        const frame = document.getElementById('camera-frame');
+        if (!overlay || !frame) return;
+        cameraState.open = true;
+        cameraState.mirror = false;
+        cameraState.streamUrl = '/api/camera/stream';
+        overlay.classList.remove('hidden');
+        cameraSetMessage(t.cameraConnecting, t.cameraConnectingHint, false);
+        // A cache-busting query keeps reused viewers from showing a stale
+        // frame; the browser reads until the socket closes.
+        frame.src = `${cameraState.streamUrl}?t=${Date.now()}`;
+        frame.onerror = () => {
+            if (!cameraState.open) return;
+            cameraSetMessage(t.cameraDisconnectedTitle, t.cameraDisconnectedHint, true);
+        };
+        frame.onload = () => {
+            // The MJPEG part arrived: real frames are flowing.
+            cameraSetMessage(null);
+        };
+        document.getElementById('camera-status-text').textContent = t.cameraStarting;
+        cameraState.infoTimer = setInterval(cameraRefreshInfo, 2000);
+        cameraRefreshInfo();
+        applyCameraAvailability({ cameraAvailable: true });
+    }
+
+    function stopCameraViewer(keepMessage) {
+        const overlay = document.getElementById('camera-overlay');
+        const frame = document.getElementById('camera-frame');
+        cameraState.open = false;
+        if (cameraState.infoTimer) {
+            clearInterval(cameraState.infoTimer);
+            cameraState.infoTimer = null;
+        }
+        if (frame) {
+            frame.onerror = null;
+            frame.onload = null;
+            frame.src = '';
+        }
+        if (overlay) overlay.classList.add('hidden');
+        if (!keepMessage) cameraSetMessage(null);
+        applyCameraAvailability({ cameraAvailable: true });
+    }
+
+    function initCameraViewer() {
+        const btn = document.getElementById('btn-live-camera');
+        if (!btn) return;
+        btn.addEventListener('click', () => {
+            if (cameraState.open) {
+                stopCameraViewer(false);
+            } else {
+                startCameraViewer();
+            }
+        });
+        document.getElementById('camera-close').addEventListener('click', () => stopCameraViewer(false));
+        document.getElementById('camera-retry').addEventListener('click', () => {
+            cameraSetMessage(null);
+            const frame = document.getElementById('camera-frame');
+            frame.src = `${cameraState.streamUrl}?t=${Date.now()}`;
+        });
+        document.getElementById('camera-mirror').addEventListener('click', async () => {
+            cameraState.mirror = !cameraState.mirror;
+            document.getElementById('camera-mirror').textContent = cameraState.mirror ? `${t.cameraMirror} ✓` : t.cameraMirror;
+            try {
+                await fetch(`/api/camera/guest-mirror?mirror=${cameraState.mirror}`, { method: 'POST' });
+            } catch (err) { /* status poll reflects reality */ }
+        });
+        document.getElementById('camera-fit').addEventListener('click', () => {
+            const frame = document.getElementById('camera-frame');
+            const fill = frame.classList.toggle('camera-frame-fill');
+            document.getElementById('camera-fit').textContent = fill ? t.cameraFit : t.cameraFill;
+        });
+        document.getElementById('camera-switch').addEventListener('click', async () => {
+            try {
+                await fetch('/api/camera/switch', { method: 'POST' });
+                cameraRefreshInfo();
+            } catch (err) { /* status poll reflects reality */ }
+        });
+    }
+
     document.addEventListener('DOMContentLoaded', () => {
         initEventListeners();
+        initCameraViewer();
         initHistoryNavigation();
         initSortControls();
         initLightbox();
@@ -1041,6 +1219,7 @@
                 serverRequirePin = !!data.requirePin;
                 if (data.deviceName) lastKnownDeviceName = data.deviceName;
                 applyUploadState(data);
+                applyCameraAvailability(data);
 
                 // Apply language and text direction from server/app preference
                 if (data.language) {
