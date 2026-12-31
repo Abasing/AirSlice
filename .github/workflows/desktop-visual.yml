@@ -136,7 +136,13 @@ jobs:
           if (-not $p2.HasExited) { Stop-Process -Id $p2.Id -Force }
           # The recording must exist as a finished MP4.
           $videos = Join-Path $env:USERPROFILE "Videos\AirSlice"
-          $rec = Get-ChildItem $videos -Filter *.mp4 -ErrorAction SilentlyContinue
+          # The finalize runs on a worker; poll briefly for the finished file.
+          $rec = $null
+          $deadline = (Get-Date).AddSeconds(15)
+          while ((Get-Date) -lt $deadline -and -not $rec) {
+            $rec = Get-ChildItem $videos -Filter *.mp4 -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $rec) { Start-Sleep -Milliseconds 500 }
+          }
           if ($rec) {
             Write-Host "recording landed: $($rec.FullName) ($($rec.Length) bytes)"
           } else {
