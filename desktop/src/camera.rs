@@ -1424,13 +1424,14 @@ mod tests {
                 let mut bitstream = Vec::new();
                 encoded.write_vec(&mut bitstream);
                 let kind = if frame_index % 5 == 0 { H264_KEYFRAME } else { H264_DELTA };
-                writer
-                    .write_all(&encode_h264(&H264Sample {
-                        kind,
-                        pts_us: frame_index * 33_333,
-                        data: bitstream,
-                    }).unwrap())
-                    .unwrap();
+                // The client may already be gone under parallel test load; a
+                // failed write just ends the stream instead of poisoning the
+                // whole suite.
+                let _ = writer.write_all(&encode_h264(&H264Sample {
+                    kind,
+                    pts_us: frame_index * 33_333,
+                    data: bitstream,
+                }).unwrap());
                 frame_index += 1;
             }
             // Answer pings briefly so the writer does not kill the session.
@@ -1894,7 +1895,7 @@ mod tests {
             assert_eq!((w, h), (160, 120), "fixture frame size");
             let mut rgb = vec![0u8; w * h * 3];
             yuv.write_rgb8(&mut rgb);
-            let got = (rgb[0], rgb[1], rgb[2]);
+            let got = [rgb[0], rgb[1], rgb[2]];
             let (hue, channels) = expected[index];
             assert!(
                 got[channels[0]] > 180,
