@@ -3909,7 +3909,7 @@
             previewHtml = fileIconSpan('folder');
         } else if (isMedia) {
             const thumbUrl = `/api/thumbnail?path=${encodeURIComponent(item.path)}`;
-            previewHtml = `<img class="thumb-img" src="${thumbUrl}" loading="lazy" decoding="async" alt="thumb" onerror="this.replaceWith(thumbFallbackIcon('${iconKind}'))">`;
+            previewHtml = `<img class="thumb-img" src="${thumbUrl}" loading="lazy" decoding="async" alt="${escapeHtml(item.name || 'thumb')}" onerror="this.replaceWith(thumbFallbackIcon('${iconKind}'))">`;
         } else {
             previewHtml = fileIconSpan(iconKind);
         }
@@ -4235,6 +4235,76 @@
     }
 
     // ==========================================================================
+    // --- Accessibility: dialog semantics, focus trap, focus restore ---
+    // One delegated layer over every .modal-overlay: opening any modal
+    // announces it as a dialog, traps Tab inside, and closing restores
+    // focus to the invoker. No open/close call site needs to remember it.
+    const modalOverlays = Array.from(document.querySelectorAll('.modal-overlay'));
+    let lastFocusedBeforeModal = null;
+
+    function focusablesIn(el) {
+        return Array.from(el.querySelectorAll(
+            'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), ' +
+            'select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )).filter(e => e.offsetWidth > 0 || e.offsetHeight > 0 || e.getClientRects().length > 0);
+    }
+
+    function focusFirstIn(el) {
+        const target = el.querySelector('[data-autofocus]')
+            || el.querySelector('input:not([disabled]):not([type="hidden"])')
+            || focusablesIn(el).find(x => x.classList.contains('modal-card-close') || x.classList.contains('btn-lb-close'))
+            || focusablesIn(el)[0];
+        if (target) {
+            try { target.focus(); } catch (_) {}
+        } else {
+            el.setAttribute('tabindex', '-1');
+            try { el.focus(); } catch (_) {}
+        }
+    }
+
+    if (modalOverlays.length && typeof MutationObserver === 'function') {
+        const overlayObserver = new MutationObserver((mutations) => {
+            for (const m of mutations) {
+                if (m.attributeName !== 'class') continue;
+                const el = m.target;
+                if (el.classList.contains('hidden')) {
+                    if (lastFocusedBeforeModal && document.contains(lastFocusedBeforeModal)) {
+                        try { lastFocusedBeforeModal.focus(); } catch (_) {}
+                    }
+                    lastFocusedBeforeModal = null;
+                } else {
+                    el.setAttribute('role', 'dialog');
+                    el.setAttribute('aria-modal', 'true');
+                    lastFocusedBeforeModal = document.activeElement;
+                    focusFirstIn(el);
+                }
+            }
+        });
+        modalOverlays.forEach(el => overlayObserver.observe(el, { attributes: true, attributeFilter: ['class'] }));
+
+        // Keep Tab cycling inside the topmost open overlay.
+        document.addEventListener('keydown', (e) => {
+            if (e.key !== 'Tab') return;
+            const open = modalOverlays.filter(el => !el.classList.contains('hidden'));
+            if (!open.length) return;
+            const el = open[open.length - 1];
+            const f = focusablesIn(el);
+            if (!f.length) { e.preventDefault(); return; }
+            const first = f[0];
+            const last = f[f.length - 1];
+            if (!el.contains(document.activeElement)) {
+                e.preventDefault();
+                first.focus();
+            } else if (e.shiftKey && document.activeElement === first) {
+                e.preventDefault();
+                last.focus();
+            } else if (!e.shiftKey && document.activeElement === last) {
+                e.preventDefault();
+                first.focus();
+            }
+        }, true);
+    }
+
     function escapeHtml(str) {
         if (!str) return '';
         return str.replace(/&/g, '&amp;')

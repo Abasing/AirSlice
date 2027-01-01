@@ -18,8 +18,8 @@ TOKENS = [
 ]
 
 FILES = [
-    "app/src/main/java/com/anasdev/airslice/presentation/ui/screens/HomeScreen.kt",
-    "app/src/main/java/com/anasdev/airslice/presentation/ui/screens/GuestActivity.kt",
+    "app/src/main/java/com/abasing/airslice/presentation/ui/screens/HomeScreen.kt",
+    "app/src/main/java/com/abasing/airslice/presentation/ui/screens/GuestActivity.kt",
 ]
 
 report = []
@@ -31,13 +31,13 @@ for path in FILES:
         src, n = pattern.subn("AppColors." + tok, src)
         total += n
     # import once, next to the other theme imports
-    if "import com.anasdev.airslice.presentation.ui.theme.AppColors" not in src:
+    if "import com.abasing.airslice.presentation.ui.theme.AppColors" not in src:
         m = re.search(r"(import com\.anasdev\.airslice\.presentation\.ui\.theme\.\w+\n)", src)
         if m:
-            src = src.replace(m.group(1), m.group(1) + "import com.anasdev.airslice.presentation.ui.theme.AppColors\n", 1)
+            src = src.replace(m.group(1), m.group(1) + "import com.abasing.airslice.presentation.ui.theme.AppColors\n", 1)
         else:
             # fall back: after the last existing import of the theme package
-            src = re.sub(r"(package [\w.]+\n)", r"\1\nimport com.anasdev.airslice.presentation.ui.theme.AppColors\n", src, count=1)
+            src = re.sub(r"(package [\w.]+\n)", r"\1\nimport com.abasing.airslice.presentation.ui.theme.AppColors\n", src, count=1)
     open(path, "w").write(src)
     report.append(f"{path}: {total} token usages themed")
 

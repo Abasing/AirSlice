@@ -1,12 +1,19 @@
 #!/usr/bin/env python3
-"""Second theme pass: flip Color.White/Black uses that must follow the theme.
+"""HISTORICAL (completed migration, do NOT run on current code).
+
+This was the second theme pass of an earlier session; its assertions and
+line numbers are pinned to the file state of that day. Running it on the
+evolved tree would mis-edit (its line-375 anchor no longer exists). Kept
+only as a record of the light-theme migration. See 01-design-system.md.
+
+Second theme pass: flip Color.White/Black uses that must follow the theme.
 
 Keeps true constants (QR card, text on accent buttons, video overlays,
 segmented-control thumb) and flips everything painted on the canvas/cards.
 Line numbers refer to the files as of the first theme pass.
 """
-HOME = "app/src/main/java/com/anasdev/airslice/presentation/ui/screens/HomeScreen.kt"
-GUEST = "app/src/main/java/com/anasdev/airslice/presentation/ui/screens/GuestActivity.kt"
+HOME = "app/src/main/java/com/abasing/airslice/presentation/ui/screens/HomeScreen.kt"
+GUEST = "app/src/main/java/com/abasing/airslice/presentation/ui/screens/GuestActivity.kt"
 
 # Global content replacements (HomeScreen) — safe because every occurrence flips.
 home_replacements = [

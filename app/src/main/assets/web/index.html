@@ -154,7 +154,7 @@
 
                 <!-- Video & image theater -->
                 <div class="media-theater-layout hidden" id="lb-theater-layout">
-                    <div class="codec-warning hidden" id="lb-codec-warning"></div>
+                    <div class="codec-warning hidden" id="lb-codec-warning" role="alert"></div>
                     <div class="media-viewport">
                         <button id="lb-btn-prev-img" class="btn-img-nav btn-img-prev hidden" title="Previous image (Left Arrow)">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
@@ -231,7 +231,7 @@
     </div>
 
     <!-- Status toast -->
-    <div class="info-toast hidden" id="info-toast">
+    <div class="info-toast hidden" id="info-toast" role="status" aria-live="polite">
         <span class="info-icon">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         </span>
@@ -276,7 +276,7 @@
             </div>
             <div class="modal-header">
                 <h2 id="login-modal-title">AirSlice Pairing</h2>
-                <p id="login-modal-subtitle">Request 1-Tap approval on the phone, or enter the 4-digit PIN shown on screen.</p>
+                <p id="login-modal-subtitle" aria-live="polite">Request 1-Tap approval on the phone, or enter the 4-digit PIN shown on screen.</p>
             </div>
             <div class="modal-body">
                 <button id="btn-request-approval" class="btn-primary-ios btn-approval">Request 1-Tap Approval</button>
@@ -314,7 +314,7 @@
 
 
     <script src="/vendor/artplayer.js"></script>
-    <script src="/app.js?v=980"></script>
+    <script src="/app.js?v=981"></script>
     <!-- Live Camera overlay: true-black stage, minimal dock -->
     <div id="camera-overlay" class="camera-overlay hidden">
         <div class="camera-status" id="camera-status">

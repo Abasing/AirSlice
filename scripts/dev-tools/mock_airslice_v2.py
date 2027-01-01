@@ -225,7 +225,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.serve_asset("icon-192.png")
         if path == "/api/view":
             import pathlib
-            media = pathlib.Path("/home/z/my-project/scripts/mock_media")
+            media = pathlib.Path(os.path.join(REPO, "scripts", "dev-tools", "mock_media"))
             imgs = sorted(media.glob("*.jpg")) or sorted(media.glob("*.png"))
             if imgs:
                 body = imgs[0].read_bytes()
@@ -239,7 +239,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/thumbnail":
             import pathlib
-            media = pathlib.Path("/home/z/my-project/scripts/mock_media")
+            media = pathlib.Path(os.path.join(REPO, "scripts", "dev-tools", "mock_media"))
             imgs = sorted(media.glob("*.jpg")) or sorted(media.glob("*.png"))
             if imgs:
                 body = imgs[0].read_bytes()
