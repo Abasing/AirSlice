@@ -1,0 +1,156 @@
+# Session state — read this first after an environment reset
+
+This file is the fast-restore point for any future working session. Read it
+top to bottom and you are back to work in minutes instead of an hour.
+
+## 1. Restore the workspace (5 steps)
+
+1. Clone to the **standard location** — every dev-tool below assumes it:
+
+   ```bash
+   git clone https://github.com/Abasing/AirSlice.git /home/z/my-project/AirSlice
+   ```
+
+2. Get the push token. It arrives with the user's message (or inside the
+   uploaded `agents.md`, field `github token`). Configure it:
+
+   ```bash
+   cd /home/z/my-project/AirSlice
+   git remote set-url origin https://<TOKEN>@github.com/Abasing/AirSlice.git
+   ```
+
+   Never write the token into a file inside the repo. `poll_run.sh`,
+   `watch_ci.sh` and `simulate_dev_plan.sh` read it from the remote URL at
+   runtime — no secrets live in `scripts/dev-tools/`.
+
+3. Set the commit identity (the repo-local config ships in `.git/config`
+   only for the original clone; set it globally for a fresh one):
+
+   ```bash
+   git config --global user.name "Abasing"
+   git config --global user.email "zaminpro2.0@gmail.com"
+   ```
+
+4. Sync and check CI before touching anything:
+
+   ```bash
+   git fetch origin && git checkout develop && git reset --hard origin/develop
+   python3 scripts/dev-tools/ci_poll.py          # last runs + conclusions
+   ```
+
+5. Working rules that were standing in every session so far:
+
+   - Surgical, minimal diffs. No rewrites of working subsystems.
+   - Commit + push immediately after every coherent milestone — never let
+     work pile up unpushed (a sandbox reset loses it).
+   - `develop` is the working branch; CI cuts `X.Y.Z-dev.N` prereleases on
+     every push. `main` is production; merges there cut formal releases.
+   - Do not reset or force-push. Do not touch release configuration without
+     a reason.
+
+## 2. Version scheme
+
+- Base version currently `1.4.1` (dev counter at `1.4.1-dev.30+`).
+- Dev versionCode: `MAJOR*10_000_000 + MINOR*100_000 + PATCH*100 + dev.N`.
+- Formal release: same formula, `+100` added. Verify any APK with
+  `python3 scripts/dev-tools/verify_apk_version.py <apk> <expected>`.
+
+## 3. CI map
+
+| Workflow | Trigger | What it does |
+| --- | --- | --- |
+| `dev_build.yml` | push to `develop` | unit tests, signed dev APK, `X.Y.Z-dev.N` prerelease |
+| `android_build.yml` | manual / release | signed release APK |
+| `desktop-visual.yml` | push to `develop` | builds the Windows app, runs the visual selftest harness, uploads screenshots |
+| `release.yml` / `main_release.yml` | push/PR to `main` | formal release cut |
+
+Poll a run end to end with `poll_run.sh <run-id>`; fetch logs with
+`ci_logs.py`. Kotlin edits must pass `kotlin_balance2.py <file>` (brace
+balance) before push — it catches the truncation mistakes that once ate
+several CI cycles.
+
+## 4. Tool inventory — `scripts/dev-tools/`
+
+Local verification stack (no Android SDK in the sandbox; builds happen in CI):
+
+- `mock_airslice_v2.py` — faithful Python mock of `LocalServerEngine`'s full
+  guest surface (PIN cookie handshake, NDJSON listings, uploads). Serves the
+  real `app/src/main/assets/web` so a headless browser drives the genuine UI.
+  Env: `MOCK_PORT`, `MOCK_PIN=on|off`, `MOCK_UPLOADS=on|off`,
+  `AIRSLICE_REPO` (defaults to the standard clone location).
+- `browser_sim_test.sh`, `test_guest_ui.js`, `test_ndjson_client.js`,
+  `verify_new_header.js`, `verify_new_header2.js`, `test_glue_recovery.js` —
+  headless-browser / node scenarios against the mock.
+- `gen_mock_media.py` — generates the mock media corpus.
+- `ci_poll.py`, `ci_logs.py`, `poll_run.sh`, `watch_ci.sh`,
+  `validate_ci_changes.py`, `validate_workflows.py` — GitHub Actions
+  status, logs and workflow linting.
+- `verify_apk_version.py` — versionCode/versionName verification of built
+  APKs against the formula above.
+- `kotlin_balance.py`, `kotlin_balance2.py`, `check_braces.py`,
+  `structural_check.py`, `check_elf_16kb.py` — static pre-push checks
+  (brace balance, ELF 16 KB alignment sanity).
+- `theme_token_pass.py`, `theme_white_pass.py` — design-token consistency
+  checks over the guest web assets.
+- `harness_hist.js`, `harness_raw_socket.js`, `harness_scope_root.js` —
+  HTTP keep-alive / NIO patcher byte-level harnesses (the CRLF-header
+  regression family).
+- `fuzz_get_directory_content.py` — fuzzes the desktop host engine's
+  directory resolution.
+- `simulate_device_listings.py`, `simulate_handover_logic.py`,
+  `simulate_dev_plan.sh` — device-listing and handover logic simulators;
+  release-slot planning.
+- `mock_airslice_server.py`, `mock_airslice_server.js` — older mocks kept
+  for reference (v2 supersedes them).
+
+## 5. Product state at the time of writing
+
+- All three surfaces share one design language: the guest web design system
+  is the source of truth; the Windows app was rebuilt 1:1 on it (PR #4).
+- Android: host + guest in one APK; NextPlayer engine (Media3 + NextLib
+  FFmpeg fallback), thumbnails, device limit, motion/haptics settings,
+  device audit history, QR + PIN + 1-tap approval pairing.
+- Windows: native Rust/egui with bundled mpv (HEVC/10-bit/DTS/TrueHD),
+  library browsing, search-across-roots, selective folder sharing,
+  two-way transfer host, Live Camera viewer (OpenH264 decode, mirror/torch/
+  fit/fill/rotate/record), installer + portable zip from CI.
+- Guest web: ArtPlayer, byte-range streaming, thumbnails, uploads with
+  host approval, ZIP/batch downloads, camera preview entry point while
+  Live Camera runs.
+- Live Camera end-to-end (CameraX → H.264 → desktop viewer) with a CI
+  fake-camera harness that drives the real UI via synthetic clicks
+  (`scripts/mock_phone.py`, `desktop/fixtures/`).
+- Visual proof screenshots live in `docs/screenshots/ui-rebuild/`.
+
+## 6. Engineering mandate status (the "overhaul" task)
+
+The governing prompt is the big AirSlice overhaul execution mandate
+(research → knowledge base → audit → design system → platform work →
+report). Status as of this file's last update:
+
+- [x] Unified design system across guest web / Windows / Android
+      (implemented in product code; see `docs/screenshots/ui-rebuild/`).
+- [x] Windows native rebuild on the guest design system (PR #4).
+- [x] Guest web design-system alignment, thumbnails, camera preview.
+- [x] Android thumbnails, device limit, motion/haptics settings,
+      device audit, keep-alive CRLF root-cause fix.
+- [x] Live Camera + fake-camera CI selftest harness.
+- [ ] `docs/research/environment-report.md` — sandbox/storage baseline.
+- [ ] `docs/research/airslice-reference/` — permanent knowledge base
+      (INDEX.md + datasets/ + patterns/), fed by the five Hugging Face
+      datasets, examined sequentially with streamed samples.
+- [ ] `docs/engineering/current-state-audit.md` — defect audit with file
+      references.
+- [ ] `docs/engineering/overhaul-report.md` — final report.
+
+Update this checklist whenever a phase lands. Commit + push right away.
+
+## 7. Repository documentation map
+
+- `README.md` — product overview, playback engine, known limits, releases.
+- `desktop/README.md` — Windows build notes.
+- `docs/SESSION-STATE.md` — this file.
+- `docs/research/` — environment report + AirSlice reference library
+  (grows as the mandate phases land).
+- `docs/engineering/` — audit + overhaul report (same).
+- `docs/screenshots/` — visual QA evidence.

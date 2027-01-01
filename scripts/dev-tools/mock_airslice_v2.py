@@ -1,0 +1,353 @@
+#!/usr/bin/env python3
+"""AirSlice mock v2 — faithful to LocalServerEngine after the dev-25 fixes.
+
+Simulates the FULL guest-facing surface so the real web assets can be driven
+in a headless browser:
+  /api/server-info    requirePin / allowUploads flags (env-switchable)
+  /auth/check-approval  PIN-off cookie handshake + 1-Tap approval polling
+  /api/login          idempotent re-pairing (valid cookie => success without PIN)
+  /api/storage        session-gated storage stats
+  /api/files          NDJSON listing incl. Arabic/emoji filenames
+  /api/search         NDJSON search
+  /api/upload/request + /api/upload/status + /api/upload  (approval gate)
+Env: MOCK_PORT, MOCK_PIN=on|off, MOCK_UPLOADS=on|off
+"""
+import json
+import os
+import sys
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs
+
+REPO = os.environ.get("AIRSLICE_REPO", "/home/z/my-project/AirSlice")
+WEB = os.path.join(REPO, "app/src/main/assets/web")
+PORT = int(os.environ.get("MOCK_PORT", "8778"))
+REQUIRE_PIN = os.environ.get("MOCK_PIN", "on") == "on"
+ALLOW_UPLOADS = os.environ.get("MOCK_UPLOADS", "off") == "off" and False or os.environ.get("MOCK_UPLOADS", "off") == "on"
+
+SESSION_TOKEN = uuid.uuid4().hex[:16]
+DEVICE_TOKEN = uuid.uuid4().hex  # remembered-device credential (Task 5.3)
+VALID_COOKIES = set()
+UPLOAD_REQUESTS = {}
+TRUSTED_IPS = set()
+SIM_LIMIT = os.environ.get("MOCK_LIMIT", "off") in ("on", "strict")   # DEVICE_LIMIT simulation
+SIM_BLOCK = os.environ.get("MOCK_BLOCK", "off") == "on"   # DEVICE_BLOCKED simulation
+import mimetypes
+
+ROOT = "/storage/emulated/0"
+
+
+def item(name, rel, is_dir=False, size=0, video=False, image=False):
+    return {
+        "name": name, "path": ROOT + rel, "isDirectory": is_dir,
+        "sizeBytes": size, "formattedSize": "Folder" if is_dir else f"{size} B",
+        "lastModified": 1735689600000, "formattedDate": "2025-01-01 10:00",
+        "lastAccessedMillis": 1735689600000, "formattedAccessDate": "2025-01-01 10:00",
+        "mimeType": "video/mp4" if video else ("image/jpeg" if image else ""),
+        "isMediaImage": image, "isMediaVideo": video,
+    }
+
+
+FOLDERS = [
+    item("DCIM", "/DCIM", is_dir=True),
+    item("Download", "/Download", is_dir=True),
+    item("Movies", "/Movies", is_dir=True),
+    item("Screenshots", "/Screenshots", is_dir=True),
+    item("مجلدات-الصور", "/مجلدات-الصور", is_dir=True),
+]
+FILES = [
+    item("Big Buck Bunny.mp4", "/Movies/Big Buck Bunny.mp4", size=1580036608, video=True),
+    item("S徒 IMG_2026.jpg", "/DCIM/IMG_2026.jpg", size=2411520, image=True),
+    item("IMG_2027.jpg", "/DCIM/IMG_2027.jpg", size=1811520, image=True),
+    item("IMG_2028.jpg", "/DCIM/IMG_2028.jpg", size=2211520, image=True),
+    item("song.mp3", "/Music/song.mp3", size=4211520),
+    item(".notes.txt", "/Documents/report.txt", size=42),
+]
+
+
+def header_for(path, total, limited=False, diag="ok"):
+    return {
+        "header": True, "currentPath": path or ROOT,
+        "parentPath": ROOT if (path and path != ROOT) else None,
+        "folderName": "Internal Storage" if not path else (path.rsplit("/", 1)[-1] or "Storage"),
+        "totalItems": total, "permissionLimited": limited, "diagnostic": diag,
+        "storageAccessGranted": True, "sharedFolderCount": 0,
+    }
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):
+        pass
+
+    @property
+    def client_ip(self):
+        return self.client_address[0]
+
+    def cookie_token(self):
+        raw = self.headers.get("Cookie", "")
+        for part in raw.split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == "airslice_session":
+                return v
+        return None
+
+    def device_token(self):
+        raw = self.headers.get("Cookie", "")
+        for part in raw.split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == "airslice_device":
+                return v
+        return None
+
+    def authenticated(self):
+        if not REQUIRE_PIN:
+            return True
+        tok = self.cookie_token()
+        return bool(tok and tok in VALID_COOKIES)
+
+    def _ndjson(self, records, code=200):
+        body = ("\n".join(json.dumps(r, separators=(",", ":")) for r in records) + "\n").encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/x-ndjson; charset=UTF-8")
+        self.send_header("Cache-Control", "no-cache, no-store, must-revalidate, max-age=0")
+        self.send_header("Connection", "close")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, obj, code=200, set_cookie=False, set_device=False):
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=UTF-8")
+        self.send_header("Content-Length", str(len(body)))
+        if set_cookie:
+            self.send_header("Set-Cookie", f"airslice_session={SESSION_TOKEN}; Path=/; SameSite=Lax")
+        if set_device:
+            self.send_header("Set-Cookie", f"airslice_device={DEVICE_TOKEN}; Path=/; SameSite=Lax; Max-Age=31536000")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        parsed = urlparse(self.path)
+        path, qs = parsed.path, parse_qs(parsed.query)
+
+        if path == "/api/login":
+            # Strict mode (MOCK_LIMIT=strict) also refuses loopback so the
+            # rejection card can be exercised from a local browser; the real
+            # engine always trusts its own preview.
+            if SIM_LIMIT and (os.environ.get("MOCK_LIMIT") == "strict"
+                              or self.client_ip not in ("127.0.0.1", "::1")):
+                return self._json({
+                    "success": False, "code": "DEVICE_LIMIT",
+                    "error": "The host's guest limit is reached — disconnect a device and try again",
+                }, 403)
+            if self.authenticated():
+                return self._json({"success": True, "message": "Already paired"}, set_cookie=True, set_device=True)
+            length = int(self.headers.get("Content-Length", 0) or 0)
+            body = self.rfile.read(length).decode() if length else ""
+            pin = parse_qs(body).get("pin", [""])[0]
+            if pin == "1234":
+                VALID_COOKIES.add(SESSION_TOKEN)
+                return self._json({"success": True, "message": "Pairing successful"}, set_cookie=True, set_device=True)
+            return self._json({"success": False, "error": "Invalid 4-digit PIN code"}, 401)
+
+        if path == "/auth/resume":
+            # Remembered-device resume (Task 5.3): device cookie => session.
+            if self.device_token() == DEVICE_TOKEN:
+                VALID_COOKIES.add(SESSION_TOKEN)
+                return self._json({"success": True, "resumed": True}, set_cookie=True)
+            return self._json({"success": False, "error": "No remembered session for this device — pair again"}, 401)
+
+        if path == "/auth/request-approval":
+            rid = uuid.uuid4().hex[:12]
+            UPLOAD_REQUESTS[rid] = {"ip": self.client_ip, "status": "PENDING", "kind": "conn"}
+            return self._json({"success": True, "requestId": rid})
+
+        if path == "/api/upload/request":
+            if not ALLOW_UPLOADS:
+                return self._json({"success": False, "error": "Uploads disabled"}, 403)
+            if self.client_ip in TRUSTED_IPS:
+                rid = uuid.uuid4().hex[:12]
+                UPLOAD_REQUESTS[rid] = {"ip": self.client_ip, "status": "APPROVED"}
+                return self._json({"success": True, "requestId": rid, "status": "APPROVED"})
+            rid = uuid.uuid4().hex[:12]
+            UPLOAD_REQUESTS[rid] = {"ip": self.client_ip, "status": "PENDING"}
+            return self._json({"success": True, "requestId": rid, "status": "PENDING"})
+
+        if path == "/api/upload":
+            if not ALLOW_UPLOADS:
+                return self._json({"success": False, "error": "The host is not accepting files from guests"}, 403)
+            rid = qs.get("approval", [None])[0]
+            approved = self.client_ip in TRUSTED_IPS or (
+                rid and UPLOAD_REQUESTS.get(rid, {}).get("ip") == self.client_ip
+                and UPLOAD_REQUESTS[rid]["status"] == "APPROVED")
+            if not approved:
+                return self._json({"success": False, "error": "The host declined or expired this transfer"}, 403)
+            length = int(self.headers.get("Content-Length", 0) or 0)
+            self.rfile.read(length)
+            return self._json({"success": True, "bytes": length})
+
+        self._json({"success": False, "error": "not found"}, 404)
+
+    def serve_asset(self, relpath):
+        import pathlib
+        f = pathlib.Path(WEB) / relpath
+        if not f.is_file():
+            return self._json({"success": False, "error": "Asset missing"}, 404)
+        ctype = mimetypes.guess_type(str(f))[0] or "application/octet-stream"
+        if relpath.endswith((".js", ".css", ".html")):
+            ctype += "; charset=UTF-8"
+        body = f.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache" if relpath.endswith((".html", ".js", ".css")) else "public, max-age=86400")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        path, qs = parsed.path, parse_qs(parsed.query)
+
+        if path in ("/", "/index.html"):
+            return self.serve_asset("index.html")
+        if path == "/app.js":
+            return self.serve_asset("app.js")
+        if path == "/style.css":
+            return self.serve_asset("style.css")
+        if path == "/favicon.png":
+            return self.serve_asset("favicon.png")
+        if path == "/apple-touch-icon.png":
+            return self.serve_asset("apple-touch-icon.png")
+        if path == "/icon-192.png":
+            return self.serve_asset("icon-192.png")
+        if path == "/api/view":
+            import pathlib
+            media = pathlib.Path("/home/z/my-project/scripts/mock_media")
+            imgs = sorted(media.glob("*.jpg")) or sorted(media.glob("*.png"))
+            if imgs:
+                body = imgs[0].read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            return self._json({"success": False, "error": "No media"}, 404)
+
+        if path == "/api/thumbnail":
+            import pathlib
+            media = pathlib.Path("/home/z/my-project/scripts/mock_media")
+            imgs = sorted(media.glob("*.jpg")) or sorted(media.glob("*.png"))
+            if imgs:
+                body = imgs[0].read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            return self._json({"success": False, "error": "No thumbnail"}, 404)
+
+        if path == "/api/server-info":
+            return self._json({
+                "connectionMode": "WIFI_ROUTER", "deviceName": "SM-S918B",
+                "requirePin": REQUIRE_PIN, "authenticated": True,
+                "language": "en", "isRtl": False, "allowUploads": ALLOW_UPLOADS,
+            })
+
+        if path == "/auth/check-approval":
+            if not REQUIRE_PIN:
+                VALID_COOKIES.add(SESSION_TOKEN)
+                return self._json({"status": "APPROVED", "requirePin": False}, set_cookie=True)
+            rid = qs.get("requestId", [None])[0]
+            st = UPLOAD_REQUESTS.get(rid, {}).get("status", "DENIED") if rid else "DENIED"
+            if st == "APPROVED":
+                VALID_COOKIES.add(SESSION_TOKEN)
+                return self._json({"status": "APPROVED"}, set_cookie=True)
+            return self._json({"status": st})
+
+        if path == "/api/upload/status":
+            rid = qs.get("requestId", [None])[0]
+            st = UPLOAD_REQUESTS.get(rid, {}).get("status", "DENIED") if rid else "DENIED"
+            return self._json({"status": st})
+
+        if path == "/api/storage":
+            if SIM_BLOCK:
+                return self._json({
+                    "success": False, "code": "DEVICE_BLOCKED",
+                    "error": "This device has been blocked by the host",
+                }, 403)
+            if not self.authenticated():
+                return self._json({"success": False, "error": "Authentication required"}, 401)
+            return self._json({"formattedFree": "20.4 GB", "formattedTotal": "64 GB", "usedPercentage": 68})
+
+        if path == "/api/files":
+            if SIM_BLOCK:
+                return self._json({
+                    "success": False, "code": "DEVICE_BLOCKED",
+                    "error": "This device has been blocked by the host",
+                }, 403)
+            if not self.authenticated():
+                return self._json({"success": False, "error": "Authentication required"}, 401)
+            p = qs.get("path", [None])[0]
+            if p and p != ROOT and not p.startswith(ROOT + "/"):
+                return self._json({"success": False, "error": "outside boundary"}, 403)
+            if p in (None, "", ROOT):
+                return self._ndjson([header_for(ROOT, len(FOLDERS))] + FOLDERS +
+                                    [{"done": True, "totalItems": len(FOLDERS)}])
+            if p == ROOT + "/EmptyFolder":
+                return self._ndjson([header_for(p, 0, diag="empty")] + [{"done": True, "totalItems": 0}])
+            matches = [f for f in FILES if f["path"].startswith(p + "/") and "/" not in f["path"][len(p) + 1:]]
+            return self._ndjson([header_for(p, len(matches))] + matches +
+                                [{"done": True, "totalItems": len(matches)}])
+
+        if path == "/api/search":
+            q = (qs.get("q", [""])[0] or "").lower()
+            mtype = (qs.get("type", [""])[0] or "").lower()
+            out = []
+            for f in FILES:
+                if q and q not in f["name"].lower():
+                    continue
+                if mtype == "video" and not f["isMediaVideo"]:
+                    continue
+                if mtype == "photo" and not f["isMediaImage"]:
+                    continue
+                out.append(f)
+            return self._ndjson([{"header": True, "query": q or None, "type": mtype or None, "basePath": ROOT}] +
+                                out + [{"done": True, "scannedDirs": 3, "matched": len(out)}])
+
+        if path.startswith("/api/thumbnail"):
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+
+        if path == "/api/clipboard/status":
+            return self._json({"mode": "OFF", "latestId": None})
+
+        # Static assets
+        rel = path.lstrip("/") or "index.html"
+        full = os.path.normpath(os.path.join(WEB, rel))
+        if not full.startswith(WEB) or not os.path.isfile(full):
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        ctype = ("text/html" if full.endswith(".html") else
+                 "application/javascript" if full.endswith(".js") else
+                 "text/css" if full.endswith(".css") else "application/octet-stream")
+        with open(full, "rb") as f:
+            body = f.read()
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+if __name__ == "__main__":
+    print(f"Mock AirSlice v2 on :{PORT} pin={REQUIRE_PIN} uploads={ALLOW_UPLOADS}")
+    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
