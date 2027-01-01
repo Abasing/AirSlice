@@ -135,13 +135,19 @@ report). Status as of this file's last update:
 - [x] Android thumbnails, device limit, motion/haptics settings,
       device audit, keep-alive CRLF root-cause fix.
 - [x] Live Camera + fake-camera CI selftest harness.
-- [ ] `docs/research/environment-report.md` — sandbox/storage baseline.
-- [ ] `docs/research/airslice-reference/` — permanent knowledge base
-      (INDEX.md + datasets/ + patterns/), fed by the five Hugging Face
-      datasets, examined sequentially with streamed samples.
-- [ ] `docs/engineering/current-state-audit.md` — defect audit with file
-      references.
-- [ ] `docs/engineering/overhaul-report.md` — final report.
+- [x] `docs/research/environment-report.md` — sandbox/storage baseline
+      (9.9 GB disk / 7.4 GB free, 2 cores, 3.9 GiB RAM; HCA-UI excluded
+      by storage policy, principles-only).
+- [x] `docs/research/airslice-reference/` — permanent knowledge base
+      (INDEX + 20 sections + 5 dataset reports + 10 pattern recipes),
+      fed by the five Hugging Face datasets probed via
+      `scripts/dev-tools/hf_probe.py` / `hf_samples.py`.
+- [x] `docs/engineering/current-state-audit.md` — two a11y defects
+      confirmed, risks documented, fix order stated.
+- [x] Audit fixes implemented + browser-verified: dialog semantics,
+      focus trap, focus restore, live regions, real alt text
+      (`test_a11y_dialogs.py` PASS; mock media corpus now in-repo).
+- [ ] `docs/engineering/overhaul-report.md` — final report (remaining).
 
 Update this checklist whenever a phase lands. Commit + push right away.
 
