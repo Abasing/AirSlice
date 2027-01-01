@@ -9,7 +9,7 @@
 // its encoder to a different SPS (camera/profile switch — an MP4 track cannot
 // change resolution mid-stream, so a new file continues the recording).
 
-use std::io::Write as _;
+use std::io::{Seek as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -17,6 +17,86 @@ const TIMESCALE: u32 = 90_000;
 /// Fallback duration for the final sample when the stream ends before a
 /// successor defines the delta (~30 fps).
 const LAST_SAMPLE_DURATION_US: u64 = 33_333;
+
+/// Rewrites the tkhd display matrix of a finished MP4 so players rotate the
+/// video by `rotation` degrees clockwise — the same transform the desktop
+/// viewer applies live. The mp4 crate exposes no rotation field, so the
+/// 36-byte matrix inside the tkhd box is patched in place (same size, same
+/// box layout; a v0 or v1 tkhd is detected by its version byte).
+fn patch_tkhd_rotation(path: &Path, rotation: u32, width: u16, height: u16) -> Result<(), String> {
+    const IDENTITY_W: u32 = 0x4000_0000;
+    let (a, b, c, d, tx, ty): (i32, i32, i32, i32, u32, u32) = match rotation {
+        90 => (0, 0x1_0000, -0x1_0000, 0, (height as u32) << 16, 0),
+        180 => (-0x1_0000, 0, 0, -0x1_0000, (width as u32) << 16, (height as u32) << 16),
+        270 => (0, -0x1_0000, 0x1_0000, 0, 0, (width as u32) << 16),
+        _ => (0x1_0000, 0, 0, 0x1_0000, 0, 0),
+    };
+    let entries: [u32; 9] = [a as u32, b as u32, 0, c as u32, d as u32, 0, tx, ty, IDENTITY_W];
+    let matrix: Vec<u8> = entries.iter().flat_map(|e| e.to_be_bytes()).collect();
+
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(|e| format!("could not reopen {}: {e}", path.display()))?;
+    // Scan for the tkhd fourcc; the matrix follows a version-dependent
+    // header, so read the version byte from the box.
+    let mut pos: u64 = 0;
+    let mut found: Option<u64> = None;
+    let mut chunk = [0u8; 4096];
+    loop {
+        file.seek(std::io::SeekFrom::Start(pos))
+            .map_err(|e| format!("seek failed: {e}"))?;
+        let read = std::io::Read::read(&mut file, &mut chunk)
+            .map_err(|e| format!("read failed: {e}"))?;
+        if read == 0 {
+            break;
+        }
+        for i in 0..read.saturating_sub(4) {
+            if &chunk[i..i + 4] == b"tkhd" {
+                found = Some(pos + i as u64 - 4); // box starts at the size field
+                break;
+            }
+        }
+        if found.is_some() {
+            break;
+        }
+        if read < chunk.len() {
+            break;
+        }
+        pos += (read - 4) as u64; // keep a fourcc-sized overlap
+    }
+    let box_start = found.ok_or("tkhd box not found in the recording")?;
+    let version = {
+        file.seek(std::io::SeekFrom::Start(box_start + 8))
+            .map_err(|e| format!("seek failed: {e}"))?;
+        let mut v = [0u8; 1];
+        std::io::Read::read_exact(&mut file, &mut v)
+            .map_err(|e| format!("tkhd version read failed: {e}"))?;
+        v[0]
+    };
+    // Fixed 16.16 matrix offset inside the tkhd box: 12-byte box header +
+    // version/flags(4) + times (v0: 4+4+4+4, v1: 8+8+4+4) + id/reserved/dur
+    // + 8 reserved + layer/alt/volume/reserved.
+    let matrix_offset = box_start
+        + 12
+        + 4
+        + if version == 1 { 28 } else { 16 }
+        + 4
+        + 4
+        + 4
+        + 8
+        + 2
+        + 2
+        + 2
+        + 2;
+    file.seek(std::io::SeekFrom::Start(matrix_offset))
+        .map_err(|e| format!("seek failed: {e}"))?;
+    std::io::Write::write_all(&mut file, &matrix)
+        .map_err(|e| format!("tkhd matrix write failed: {e}"))?;
+    file.sync_all().map_err(|e| format!("tkhd sync failed: {e}"))?;
+    Ok(())
+}
 
 #[derive(Debug)]
 pub struct RecorderError(pub String);
@@ -42,6 +122,12 @@ pub struct CameraRecorder {
     sps: Vec<u8>,
     pending: Option<PendingSample>,
     last_delta_us: u64,
+    /// Clockwise rotation the viewer must apply for an upright picture —
+    /// written into the finished file's tkhd display matrix so standard
+    /// players show the recording upright too.
+    rotation: u32,
+    width: u16,
+    height: u16,
     pub path: PathBuf,
     pub frames_written: u64,
     pub started_at: Instant,
@@ -56,6 +142,7 @@ impl CameraRecorder {
         pps: &[u8],
         width: u16,
         height: u16,
+        rotation: u32,
     ) -> Result<Self, RecorderError> {
         let dir = ensure_dir(out_dir)?;
         let stamp = stamp_now();
@@ -96,6 +183,9 @@ impl CameraRecorder {
             sps: sps.to_vec(),
             pending: None,
             last_delta_us: LAST_SAMPLE_DURATION_US,
+            rotation,
+            width,
+            height,
             path,
             frames_written: 0,
             started_at: Instant::now(),
@@ -135,6 +225,10 @@ impl CameraRecorder {
             .into_writer()
             .flush()
             .map_err(|e| RecorderError(format!("mp4 flush failed: {e}")))?;
+        if self.rotation % 360 != 0 {
+            patch_tkhd_rotation(&self.path, self.rotation % 360, self.width, self.height)
+                .map_err(RecorderError)?;
+        }
         Ok(self.path.clone())
     }
 
@@ -337,7 +431,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("airslice-rec-test-{}", std::process::id()));
         let sps = vec![0x67u8, 0x64, 0, 1];
         let pps = vec![0x68u8, 0xEB, 0xEC];
-        let mut rec = CameraRecorder::create(&dir, &sps, &pps, 160, 120).unwrap();
+        let mut rec = CameraRecorder::create(&dir, &sps, &pps, 160, 120, 0).unwrap();
         for i in 0..10u64 {
             let nal_type = if i % 5 == 0 { 0x65 } else { 0x41 };
             let mut annexb = vec![0, 0, 0, 1, nal_type];
@@ -384,6 +478,50 @@ mod tests {
             pps,
             "PPS must survive the mux"
         );
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    /// A 90-degree recording must carry the tkhd display matrix so standard
+    /// players rotate it upright — verified by reading the raw box bytes.
+    #[test]
+    fn records_rotation_into_tkhd_matrix() {
+        let dir = std::env::temp_dir().join(format!("airslice-rot-test-{}", std::process::id()));
+        let sps = vec![0x67u8, 0x64, 0, 1];
+        let pps = vec![0x68u8, 0xEB, 0xEC];
+        let mut rec = CameraRecorder::create(&dir, &sps, &pps, 320, 240, 90).unwrap();
+        let annexb = vec![0, 0, 0, 1, 0x65, 1];
+        let (avcc, sync) = annexb_to_avcc(&annexb);
+        rec.push(0, avcc, sync).unwrap();
+        let path = rec.finish().unwrap();
+
+        let raw = std::fs::read(&path).unwrap();
+        let pos = raw
+            .windows(4)
+            .position(|w| w == b"tkhd")
+            .expect("tkhd must exist");
+        let version = raw[pos + 4];
+        // Matrix begins at box_start + 48 (v0) or 60 (v1) bytes into the box
+        // (the box starts one u32 size field before the fourcc).
+        let matrix_start = pos - 4
+            + 12
+            + 4
+            + if version == 1 { 28 } else { 16 }
+            + 4
+            + 4
+            + 4
+            + 8
+            + 2
+            + 2
+            + 2
+            + 2;
+        let m = &raw[matrix_start..matrix_start + 36];
+        let word = |i: usize| u32::from_be_bytes(m[i * 4..i * 4 + 4].try_into().unwrap());
+        assert_eq!(word(0), 0, "90deg: a=0");
+        assert_eq!(word(1), 0x1_0000, "90deg: b=1.0");
+        assert_eq!(word(3) as i32, -0x1_0000, "90deg: c=-1.0");
+        assert_eq!(word(6), 240 << 16, "90deg: tx=height");
+        assert_eq!(word(8), 0x4000_0000, "w=+2.0");
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_dir(&dir);
     }

@@ -1188,12 +1188,14 @@ impl SessionReader {
             let (Some(sps), Some(pps)) = extract_sps_pps(config) else {
                 return; // Config not seen yet; the next frame retries.
             };
+            let rotation = self.client.rotation();
             match CameraRecorder::create(
                 &LiveCameraClient::record_dir(),
                 &sps,
                 &pps,
                 w as u16,
                 h as u16,
+                rotation,
             ) {
                 Ok(recorder) => {
                     if let Ok(mut guard) = self.client.inner.recorder.lock() {
