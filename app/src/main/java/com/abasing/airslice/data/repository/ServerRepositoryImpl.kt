@@ -83,6 +83,11 @@ class ServerRepositoryImpl @Inject constructor(
             serverStatus.value == ServerStatus.RECONNECTING
         ) {
             securityManager.generateNewPairingSession()
+            // Task 5.3 policy: an explicitly rotated pairing code invalidates
+            // every remembered-device credential — the code the guests hold
+            // is no longer the secret that admitted them, so re-pairing is
+            // mandatory. Plain server restarts keep remembered devices.
+            securityManager.clearRememberedDevices()
         }
     }
 }

@@ -6,6 +6,21 @@
             hotspotTurbo: 'Hotspot',
             usbTethering: 'USB Tethering',
             checking: 'Checking…',
+            cameraFront: 'front',
+            cameraBack: 'back',
+            cameraStarting: 'Starting the camera…',
+            cameraMirror: 'Mirror',
+            cameraFit: 'Fit',
+            cameraFill: 'Fill',
+            cameraUseBack: 'Use back',
+            cameraUseFront: 'Use front',
+            cameraTorch: 'Torch',
+            cameraConnecting: 'Connecting…',
+            cameraConnectingHint: 'Asking the phone for the camera stream.',
+            cameraDisconnectedTitle: 'Camera disconnected',
+            cameraDisconnectedHint: 'The camera stream ended. Check Live Camera on the phone, then retry.',
+            cameraStoppedTitle: 'Live Camera is off',
+            cameraOffHint: 'Tap Start Live Camera in the AirSlice app on your phone.',
             subtitleTrackLabel: 'Subtitle Track',
             subtitleOff: 'Off',
             subtitleLoadFile: 'Load subtitle file…',
@@ -112,6 +127,7 @@
             submitPin: 'Submit PIN',
             enter4DigitPin: 'Please enter a 4-digit PIN code.',
             invalidPin: 'Invalid 4-digit PIN code.',
+            deviceBlocked: 'This device has been blocked by the host. Ask them to unblock it, then refresh this page.',
             authenticating: 'Authenticating…',
             connectionError: (msg) => msg ? `Connection error: ${msg}` : 'Connection error',
             openTab: 'Open Tab',
@@ -164,6 +180,21 @@
             hotspotTurbo: 'نقطة اتصال',
             usbTethering: 'مشاركة عبر USB',
             checking: 'جارٍ الفحص…',
+            cameraFront: 'أمامية',
+            cameraBack: 'خلفية',
+            cameraStarting: 'جارٍ تشغيل الكاميرا…',
+            cameraMirror: 'انعكاس',
+            cameraFit: 'احتواء',
+            cameraFill: 'ملء',
+            cameraUseBack: 'الخلفية',
+            cameraUseFront: 'الأمامية',
+            cameraTorch: 'مصباح',
+            cameraConnecting: 'جارٍ الاتصال…',
+            cameraConnectingHint: 'يطلب الكاميرا من الهاتف.',
+            cameraDisconnectedTitle: 'انقطع اتصال الكاميرا',
+            cameraDisconnectedHint: 'انتهى بث الكاميرا. تحقق من Live Camera في الهاتف ثم أعد المحاولة.',
+            cameraStoppedTitle: 'Live Camera غير مفعّلة',
+            cameraOffHint: 'اضغط بدء Live Camera في تطبيق AirSlice على هاتفك.',
             subtitleTrackLabel: 'مسار الترجمة',
             subtitleOff: 'إيقاف',
             subtitleLoadFile: 'تحميل ملف ترجمة…',
@@ -270,6 +301,7 @@
             submitPin: 'تأكيد الرمز',
             enter4DigitPin: 'يرجى إدخال رمز PIN المكون من 4 أرقام.',
             invalidPin: 'رمز PIN غير صحيح.',
+            deviceBlocked: 'تم حظر هذا الجهاز من قبل المضيف. اطلب إلغاء الحظر ثم أعد تحديث الصفحة.',
             authenticating: 'جارٍ التحقق…',
             connectionError: (msg) => msg ? `خطأ في الاتصال: ${msg}` : 'خطأ في الاتصال',
             openTab: 'فتح في نافذة',
@@ -344,6 +376,45 @@
     let folderCacheReady = false;
     let currentImagesList = [];
     let currentImageIndex = -1;
+
+    // Lightbox photo navigation: a tiny blob cache for the viewer's neighbors
+    // (prev/current/next) so paging shows an already-loaded frame instead of
+    // re-downloading through the no-cache /api/view endpoint, plus a token
+    // that lets rapid arrow-key paging supersede stale transitions.
+    const lbBlobCache = new Map();
+    const LB_BLOB_MAX = 5;
+    let lbNavToken = 0;
+
+    function lbViewUrl(item) {
+        return `/api/view?path=${encodeURIComponent(item.path)}`;
+    }
+
+    function lbStoreBlob(path, blob) {
+        if (lbBlobCache.size >= LB_BLOB_MAX) {
+            const oldestKey = lbBlobCache.keys().next().value;
+            const oldest = lbBlobCache.get(oldestKey);
+            if (oldest) URL.revokeObjectURL(oldest);
+            lbBlobCache.delete(oldestKey);
+        }
+        lbBlobCache.set(path, URL.createObjectURL(blob));
+    }
+
+    function lbUrlFor(item) {
+        return lbBlobCache.get(item.path) || lbViewUrl(item);
+    }
+
+    function lbPrefetch(item) {
+        if (!item || lbBlobCache.has(item.path)) return;
+        fetch(lbViewUrl(item))
+            .then(r => r.ok ? r.blob() : Promise.reject(new Error('view unavailable')))
+            .then(blob => lbStoreBlob(item.path, blob))
+            .catch(() => { /* neighbors simply load on demand */ });
+    }
+
+    function lbReleaseBlobs() {
+        for (const url of lbBlobCache.values()) URL.revokeObjectURL(url);
+        lbBlobCache.clear();
+    }
     let selectedItemsMap = new Map(); // path -> item
     let dragCounter = 0;
     let searchQuery = '';
@@ -463,8 +534,171 @@
 
     }
 
+
+    // ---------------------------------------------------------------------
+    // Live Camera (browser guest)
+    //
+    // Consumes the phone's MJPEG endpoint from the camera's analysis
+    // surface. One viewer at a time; the phone refuses while a desktop
+    // streams, and the desktop is refused while this viewer is open. The
+    // stream ends when the image is removed from the DOM (socket close).
+    // ---------------------------------------------------------------------
+
+    const cameraState = {
+        open: false,
+        streamUrl: '',
+        infoTimer: null,
+        mirror: false,
+        facing: 'front',
+    };
+
+    function applyCameraAvailability(data) {
+        const btn = document.getElementById('btn-live-camera');
+        if (!btn) return;
+        const available = !!(data && data.cameraAvailable);
+        btn.classList.toggle('hidden', !available);
+        btn.classList.toggle('live', available && cameraState.open);
+    }
+
+    function cameraSetMessage(title, hint, retryable) {
+        const box = document.getElementById('camera-message');
+        const titleEl = document.getElementById('camera-message-title');
+        const hintEl = document.getElementById('camera-message-hint');
+        const retry = document.getElementById('camera-retry');
+        if (!box) return;
+        if (!title) {
+            box.classList.add('hidden');
+            return;
+        }
+        titleEl.textContent = title;
+        hintEl.textContent = hint || '';
+        retry.classList.toggle('hidden', !retryable);
+        box.classList.remove('hidden');
+    }
+
+    async function cameraRefreshInfo() {
+        try {
+            const res = await fetch('/api/camera/info');
+            if (!res.ok) return;
+            const info = await res.json();
+            const statusText = document.getElementById('camera-status-text');
+            const dot = document.getElementById('camera-live-dot');
+            if (statusText && info.active) {
+                cameraState.facing = info.camera || cameraState.facing;
+                statusText.textContent = `${info.deviceName || 'Phone'} · ${cameraState.facing === 'front' ? t.cameraFront : t.cameraBack} · ${info.streamToGuest ? (info.guestMirror ? 'LIVE · mirrored' : 'LIVE') : t.cameraStarting}`;
+            }
+            if (dot) dot.classList.toggle('live', !!(info.active && info.streamToGuest));
+            const switchBtn = document.getElementById('camera-switch');
+            if (switchBtn && info.active) {
+                switchBtn.textContent = cameraState.facing === 'front' ? t.cameraUseBack : t.cameraUseFront;
+                switchBtn.classList.toggle('hidden', !Array.isArray(info.cameras) || info.cameras.length < 2);
+            }
+            const torchBtn = document.getElementById('camera-torch');
+            if (torchBtn && info.active) {
+                torchBtn.classList.toggle('hidden', !info.torchAvailable);
+                torchBtn.textContent = `${t.cameraTorch}${info.torch ? ' ✓' : ''}`;
+                cameraState.torch = !!info.torch;
+            }
+            if (!info.active && cameraState.open) {
+                cameraSetMessage(t.cameraStoppedTitle, t.cameraOffHint, false);
+                stopCameraViewer(true);
+            }
+        } catch (err) {
+            // Transient poll failure: the stream itself reports disconnects.
+        }
+    }
+
+    function startCameraViewer() {
+        if (cameraState.open) return;
+        const overlay = document.getElementById('camera-overlay');
+        const frame = document.getElementById('camera-frame');
+        if (!overlay || !frame) return;
+        cameraState.open = true;
+        cameraState.mirror = false;
+        cameraState.streamUrl = '/api/camera/stream';
+        overlay.classList.remove('hidden');
+        cameraSetMessage(t.cameraConnecting, t.cameraConnectingHint, false);
+        // A cache-busting query keeps reused viewers from showing a stale
+        // frame; the browser reads until the socket closes.
+        frame.src = `${cameraState.streamUrl}?t=${Date.now()}`;
+        frame.onerror = () => {
+            if (!cameraState.open) return;
+            cameraSetMessage(t.cameraDisconnectedTitle, t.cameraDisconnectedHint, true);
+        };
+        frame.onload = () => {
+            // The MJPEG part arrived: real frames are flowing.
+            cameraSetMessage(null);
+        };
+        document.getElementById('camera-status-text').textContent = t.cameraStarting;
+        cameraState.infoTimer = setInterval(cameraRefreshInfo, 2000);
+        cameraRefreshInfo();
+        applyCameraAvailability({ cameraAvailable: true });
+    }
+
+    function stopCameraViewer(keepMessage) {
+        const overlay = document.getElementById('camera-overlay');
+        const frame = document.getElementById('camera-frame');
+        cameraState.open = false;
+        if (cameraState.infoTimer) {
+            clearInterval(cameraState.infoTimer);
+            cameraState.infoTimer = null;
+        }
+        if (frame) {
+            frame.onerror = null;
+            frame.onload = null;
+            frame.src = '';
+        }
+        if (overlay) overlay.classList.add('hidden');
+        if (!keepMessage) cameraSetMessage(null);
+        applyCameraAvailability({ cameraAvailable: true });
+    }
+
+    function initCameraViewer() {
+        const btn = document.getElementById('btn-live-camera');
+        if (!btn) return;
+        btn.addEventListener('click', () => {
+            if (cameraState.open) {
+                stopCameraViewer(false);
+            } else {
+                startCameraViewer();
+            }
+        });
+        document.getElementById('camera-close').addEventListener('click', () => stopCameraViewer(false));
+        document.getElementById('camera-retry').addEventListener('click', () => {
+            cameraSetMessage(null);
+            const frame = document.getElementById('camera-frame');
+            frame.src = `${cameraState.streamUrl}?t=${Date.now()}`;
+        });
+        document.getElementById('camera-mirror').addEventListener('click', async () => {
+            cameraState.mirror = !cameraState.mirror;
+            document.getElementById('camera-mirror').textContent = cameraState.mirror ? `${t.cameraMirror} ✓` : t.cameraMirror;
+            try {
+                await fetch(`/api/camera/guest-mirror?mirror=${cameraState.mirror}`, { method: 'POST' });
+            } catch (err) { /* status poll reflects reality */ }
+        });
+        document.getElementById('camera-fit').addEventListener('click', () => {
+            const frame = document.getElementById('camera-frame');
+            const fill = frame.classList.toggle('camera-frame-fill');
+            document.getElementById('camera-fit').textContent = fill ? t.cameraFit : t.cameraFill;
+        });
+        document.getElementById('camera-switch').addEventListener('click', async () => {
+            try {
+                await fetch('/api/camera/switch', { method: 'POST' });
+                cameraRefreshInfo();
+            } catch (err) { /* status poll reflects reality */ }
+        });
+        document.getElementById('camera-torch').addEventListener('click', async () => {
+            const next = !cameraState.torch;
+            try {
+                await fetch(`/api/camera/torch?on=${next}`, { method: 'POST' });
+                cameraRefreshInfo();
+            } catch (err) { /* status poll reflects reality */ }
+        });
+    }
+
     document.addEventListener('DOMContentLoaded', () => {
         initEventListeners();
+        initCameraViewer();
         initHistoryNavigation();
         initSortControls();
         initLightbox();
@@ -1000,6 +1234,7 @@
                 serverRequirePin = !!data.requirePin;
                 if (data.deviceName) lastKnownDeviceName = data.deviceName;
                 applyUploadState(data);
+                applyCameraAvailability(data);
 
                 // Apply language and text direction from server/app preference
                 if (data.language) {
@@ -1064,31 +1299,42 @@
         pollingTimer = setInterval(async () => {
             try {
                 const res = await fetch(`/auth/check-approval?requestId=${encodeURIComponent(requestId)}`);
-                if (res.ok) {
-                    const data = await res.json();
-                    const statusText = document.getElementById('approval-status-text');
+                // A structured rejection (DEVICE_LIMIT above all) ends the poll
+                // with the server's own explanation instead of polling forever.
+                if (!res.ok) {
+                    let reason = '';
+                    try {
+                        const body = await res.json();
+                        reason = (body && body.error && !/HTTP/i.test(body.error)) ? body.error : '';
+                    } catch (_) { /* non-JSON rejection */ }
+                    clearInterval(pollingTimer);
+                    pollingTimer = null;
+                    resetApprovalButton(reason || t.declined);
+                    return;
+                }
+                const data = await res.json();
+                const statusText = document.getElementById('approval-status-text');
 
-                    if (data.status === 'APPROVED') {
-                        clearInterval(pollingTimer);
-                        pollingTimer = null;
-                        hasEverAuthenticated = true;
+                if (data.status === 'APPROVED') {
+                    clearInterval(pollingTimer);
+                    pollingTimer = null;
+                    hasEverAuthenticated = true;
 
-                        if (statusText) statusText.innerText = t.approved;
+                    if (statusText) statusText.innerText = t.approved;
 
-                        setTimeout(async () => {
-                            const modal = document.getElementById('login-modal');
-                            if (modal) modal.classList.add('hidden');
+                    setTimeout(async () => {
+                        const modal = document.getElementById('login-modal');
+                        if (modal) modal.classList.add('hidden');
 
-                            await loadServerInfo();
-                            await loadStorageStats();
-                            await loadFolder(currentPath);
-                        }, 500);
+                        await loadServerInfo();
+                        await loadStorageStats();
+                        await loadFolder(currentPath);
+                    }, 500);
 
-                    } else if (data.status === 'DENIED') {
-                        clearInterval(pollingTimer);
-                        pollingTimer = null;
-                        resetApprovalButton(t.declined);
-                    }
+                } else if (data.status === 'DENIED') {
+                    clearInterval(pollingTimer);
+                    pollingTimer = null;
+                    resetApprovalButton(t.declined);
                 }
             } catch (err) {
                 console.log('Poll error:', err);
@@ -1158,21 +1404,72 @@
     }
 
     function showNextImage() {
-        if (currentImagesList.length <= 1 || currentImageIndex < 0) return;
-        if (currentImageIndex < currentImagesList.length - 1) {
-            openFilePreviewModal(currentImagesList[currentImageIndex + 1]);
-        } else {
-            openFilePreviewModal(currentImagesList[0]);
-        }
+        navigateLightboxImage(1);
     }
 
     function showPreviousImage() {
+        navigateLightboxImage(-1);
+    }
+
+    /**
+     * Directional photo navigation: the current frame slides out toward the
+     * movement direction, the target frame slides in from the opposite edge,
+     * and neighbors are preloaded as blobs so repeated paging feels instant.
+     * The token makes rapid arrow-key paging supersede stale animations
+     * instead of queueing them. prefers-reduced-motion flattens both phases
+     * through the global reduced-motion rule.
+     */
+    function navigateLightboxImage(direction) {
         if (currentImagesList.length <= 1 || currentImageIndex < 0) return;
-        if (currentImageIndex > 0) {
-            openFilePreviewModal(currentImagesList[currentImageIndex - 1]);
+        const nextIndex = (currentImageIndex + direction + currentImagesList.length) % currentImagesList.length;
+        const target = currentImagesList[nextIndex];
+        const imagePlayer = document.getElementById('lb-image-player');
+        if (!imagePlayer || !target) return;
+
+        const token = ++lbNavToken;
+        const apply = () => {
+            if (token !== lbNavToken) return; // superseded by a newer navigation
+            applyViewerImage(target, nextIndex, direction, token);
+        };
+        if (lbBlobCache.has(target.path)) {
+            apply();
         } else {
-            openFilePreviewModal(currentImagesList[currentImagesList.length - 1]);
+            fetch(lbViewUrl(target))
+                .then(r => r.ok ? r.blob() : Promise.reject(new Error('view unavailable')))
+                .then(blob => { lbStoreBlob(target.path, blob); apply(); })
+                .catch(() => apply());
         }
+    }
+
+    /** Swaps the viewer to [item] at [index], animating the direction of travel. */
+    function applyViewerImage(item, index, direction, token) {
+        const imagePlayer = document.getElementById('lb-image-player');
+        const lbTitle = document.getElementById('lb-title');
+        const lbImgCounter = document.getElementById('lb-img-counter');
+        if (!imagePlayer) return;
+
+        currentImageIndex = index;
+        if (lbTitle) lbTitle.innerText = item.name;
+        if (lbImgCounter) lbImgCounter.innerText = `${index + 1} / ${currentImagesList.length}`;
+
+        // Phase 1: slide the old frame out toward the travel direction.
+        imagePlayer.classList.remove('lb-img-enter-left', 'lb-img-enter-right', 'lb-img-leave-left', 'lb-img-leave-right');
+        void imagePlayer.offsetWidth;
+        imagePlayer.classList.add(direction > 0 ? 'lb-img-leave-left' : 'lb-img-leave-right');
+
+        setTimeout(() => {
+            // A navigation fired mid-animation supersedes this swap; the newer
+            // call already reset the classes and its own timeout takes over.
+            if (token !== lbNavToken) return;
+            // Phase 2: swap the source and slide the new frame in.
+            imagePlayer.classList.remove('lb-img-leave-left', 'lb-img-leave-right');
+            imagePlayer.src = lbUrlFor(item);
+            void imagePlayer.offsetWidth;
+            imagePlayer.classList.add(direction > 0 ? 'lb-img-enter-right' : 'lb-img-enter-left');
+            // Warm the next neighbors so subsequent paging needs no network wait.
+            lbPrefetch(currentImagesList[(index + 1) % currentImagesList.length]);
+            lbPrefetch(currentImagesList[(index - 1 + currentImagesList.length) % currentImagesList.length]);
+        }, 160);
     }
 
     // ==============================
@@ -1739,6 +2036,10 @@
         }
 
         resetMediaPlayers();
+        // The viewer is gone: neighbor blobs have no consumer left, so drop
+        // them instead of holding decoded image memory for the whole session.
+        lbReleaseBlobs();
+        lbNavToken++;
 
         const btnPrevImg = document.getElementById('lb-btn-prev-img');
         const btnNextImg = document.getElementById('lb-btn-next-img');
@@ -1853,12 +2154,19 @@
             imagePlayer.classList.remove('hidden');
             if (artContainer) artContainer.classList.add('hidden');
 
-            imagePlayer.src = inlineViewUrl;
+            imagePlayer.src = lbUrlFor(item);
 
             // Setup Image Next / Previous List & Index based on current sorted view
             const sortedItems = getSortedItems(currentFolderItems);
             currentImagesList = sortedItems.filter(i => i.isMediaImage || (i.mimeType && i.mimeType.startsWith('image/')));
             currentImageIndex = currentImagesList.findIndex(i => i.path === item.path);
+
+            // Warm both neighbors: the first arrow-key press then lands on an
+            // already-fetched frame instead of waiting on the network.
+            if (currentImagesList.length > 1) {
+                lbPrefetch(currentImagesList[(currentImageIndex + 1) % currentImagesList.length]);
+                lbPrefetch(currentImagesList[(currentImageIndex - 1 + currentImagesList.length) % currentImagesList.length]);
+            }
 
             if (currentImagesList.length > 1) {
                 if (btnPrevImg) btnPrevImg.classList.remove('hidden');
@@ -2187,9 +2495,32 @@
         }
     }
 
+    /**
+     * Remembered-device resume (Task 5.3): a browser that paired before
+     * carries the long-lived airslice_device cookie the host issued at the
+     * last successful pairing. One POST re-opens the session without the
+     * pairing sheet; 401 simply means "pair again".
+     */
+    async function tryResumeRememberedSession() {
+        try {
+            const res = await fetch('/auth/resume', { method: 'POST', cache: 'no-store' });
+            if (res.ok) {
+                const data = await res.json();
+                if (data && data.success && data.resumed) {
+                    hasEverAuthenticated = true;
+                    return true;
+                }
+            }
+        } catch (err) { /* the pairing sheet covers this path */ }
+        return false;
+    }
+
     async function loadInitialData() {
         await loadServerInfo();
         await ensureGuestSession();
+        // A remembered device silently re-enters; a fresh one still sees the
+        // pairing sheet the first time only.
+        await tryResumeRememberedSession();
         await loadStorageStats();
         // Check if browser was loaded or refreshed with a specific ?dir= URL
         const urlParams = new URLSearchParams(window.location.search);
@@ -2442,10 +2773,19 @@
                 // Surface the server's actual error text — a boundary rejection or
                 // internal failure must never masquerade as an empty folder.
                 let detail = '';
+                let errorCode = '';
                 try {
                     const body = await res.json();
                     detail = body && body.error ? body.error : '';
+                    errorCode = body && body.code ? body.code : '';
                 } catch (_) { /* body was not JSON */ }
+                if (errorCode === 'DEVICE_BLOCKED') {
+                    // Blocked mid-session: the interface stops pretending to
+                    // browse and shows the dedicated blocked state instead.
+                    if (grid) grid.innerHTML = blockedDeviceCardHtml();
+                    if (itemCount) itemCount.innerText = t.itemsBadge(0);
+                    return;
+                }
                 if (grid) {
                     grid.innerHTML = folderProblemCardHtml(res.status, detail);
                     wireRetryButton(targetPath, pushHistory);
@@ -2562,6 +2902,19 @@
     }
 
     /** Honest problem card: the phone answered with an error for this folder. */
+    /** Full-width card for a device blocked mid-session (Task 6.4): no retry
+     *  button — unblocking happens on the phone, then the guest refreshes. */
+    function blockedDeviceCardHtml() {
+        return `<div class="perm-warning-card perm-warning-solo" role="alert" style="border-color: rgba(255,69,58,.45);">
+            <div class="perm-warning-icon" style="color:#ff453a;">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>
+            </div>
+            <div class="perm-warning-text">
+                <div class="perm-warning-title" style="color:#ff453a;">${escapeHtml(t.deviceBlocked)}</div>
+            </div>
+        </div>`;
+    }
+
     function folderProblemCardHtml(status, detail) {
         const safeDetail = detail ? escapeHtml(String(detail)) : '';
         return `<div class="perm-warning-card perm-warning-solo">
@@ -3748,7 +4101,9 @@
             const res = await fetch('/api/login', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body: `pin=${encodeURIComponent(pin)}`
+                // client=web: the host's client-type gate reads the browser's
+                // User-Agent first; the field only covers exotic agents.
+                body: `pin=${encodeURIComponent(pin)}&client=web`
             });
 
             const data = await res.json();

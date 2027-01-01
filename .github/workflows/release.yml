@@ -277,6 +277,13 @@ jobs:
         working-directory: desktop
         run: cargo build --release
 
+      # The camera decode path must be color-correct on Windows too: the
+      # end-to-end test asserts saturated primaries and catches a decoder
+      # that returns black frames only on the MSVC build.
+      - name: Test AirSlice desktop app
+        working-directory: desktop
+        run: cargo test --release
+
       - name: Fetch bundled mpv
         continue-on-error: true
         shell: pwsh

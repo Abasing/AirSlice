@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Seek, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -78,8 +78,12 @@ impl HostEngine {
                 }
             }
         }
-        let listener = TcpListener::bind(("0.0.0.0", config.port))
-            .map_err(|err| format!("Port {} is taken: {err}. Free it or pick another in Settings.", config.port))?;
+        let listener = TcpListener::bind(("0.0.0.0", config.port)).map_err(|err| {
+            format!(
+                "Port {} is taken: {err}. Free it or pick another in Settings.",
+                config.port
+            )
+        })?;
         let port = listener
             .local_addr()
             .map(|addr| addr.port())
@@ -112,13 +116,7 @@ impl HostEngine {
         });
         *thread_join.lock().unwrap() = Some(handle);
 
-        Ok((
-            HostEngine {
-                inner,
-                join,
-            },
-            port,
-        ))
+        Ok((HostEngine { inner, join }, port))
     }
 
     pub fn stop(&self) {
@@ -139,7 +137,11 @@ impl HostEngine {
     }
 
     pub fn is_running(&self) -> bool {
-        self.inner.stats.lock().map(|s| s.started_at.is_some()).unwrap_or(false)
+        self.inner
+            .stats
+            .lock()
+            .map(|s| s.started_at.is_some())
+            .unwrap_or(false)
     }
 
     pub fn port(&self) -> u16 {
@@ -147,7 +149,11 @@ impl HostEngine {
     }
 
     pub fn stats(&self) -> HostStats {
-        self.inner.stats.lock().map(|guard| *guard).unwrap_or_default()
+        self.inner
+            .stats
+            .lock()
+            .map(|guard| *guard)
+            .unwrap_or_default()
     }
 
     /// LAN-facing endpoint for the host pill.
@@ -312,7 +318,7 @@ fn handle_connection(
         (_, "/api/server-info") => {
             let host_name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "This PC".into());
             let body = format!(
-                "{{\"connectionMode\":\"PC_HOST\",\"deviceName\":\"{host_name} (PC)\",\"requirePin\":{},\"language\":\"en\"}}",
+                "{{\"connectionMode\":\"PC_HOST\",\"deviceName\":\"{host_name} (PC)\",\"requirePin\":{},\"language\":\"en\",\"platform\":\"windows\"}}",
                 !config.public
             );
             out_bytes = body.into_bytes();
@@ -350,7 +356,9 @@ fn handle_connection(
             }
         }
         (_, "/api/files") => serve_ndjson(&mut stream, &inner, &roots, NdjsonKind::Files, &request),
-        (_, "/api/search") => serve_ndjson(&mut stream, &inner, &roots, NdjsonKind::Search, &request),
+        (_, "/api/search") => {
+            serve_ndjson(&mut stream, &inner, &roots, NdjsonKind::Search, &request)
+        }
         (_, "/api/thumbnail") => simple_response(
             &mut stream,
             404,
@@ -535,11 +543,13 @@ fn serve_ndjson(
                 let normalized = normalize_path(&target);
                 let parent_display = display_path(&normalized);
                 let parent_virtual = match normalized.parent() {
-                    Some(parent) if roots.iter().any(|root| {
-                        let parent_norm = normalize_path(parent);
-                        let root_norm = normalize_path(root);
-                        parent_norm.starts_with(&root_norm) || parent_norm == root_norm
-                    }) => {
+                    Some(parent)
+                        if roots.iter().any(|root| {
+                            let parent_norm = normalize_path(parent);
+                            let root_norm = normalize_path(root);
+                            parent_norm.starts_with(&root_norm) || parent_norm == root_norm
+                        }) =>
+                    {
                         format!("/{}", display_path(&normalize_path(parent)))
                     }
                     _ => String::new(),
@@ -587,7 +597,13 @@ fn serve_ndjson(
     )
 }
 
-fn walk_search(dir: &Path, needle: &str, type_filter: Option<&str>, depth: usize, out: &mut Vec<String>) {
+fn walk_search(
+    dir: &Path,
+    needle: &str,
+    type_filter: Option<&str>,
+    depth: usize,
+    out: &mut Vec<String>,
+) {
     if depth > SEARCH_DEPTH_CAP || out.len() >= SEARCH_RESULT_CAP {
         return;
     }
@@ -631,7 +647,8 @@ fn serve_file(stream: &mut TcpStream, roots: &[PathBuf], request: &Request) -> R
             403,
             "Forbidden",
             "application/json; charset=utf-8",
-            b"{\"success\":false,\"error\":\"Requested path is outside the shared folders\"}".to_vec(),
+            b"{\"success\":false,\"error\":\"Requested path is outside the shared folders\"}"
+                .to_vec(),
             true,
         );
     };
@@ -695,12 +712,18 @@ fn serve_file(stream: &mut TcpStream, roots: &[PathBuf], request: &Request) -> R
         );
     }
 
-    let status = if is_partial { "206 Partial Content" } else { "200 OK" };
+    let status = if is_partial {
+        "206 Partial Content"
+    } else {
+        "200 OK"
+    };
     let length = end_inclusive - start + 1;
     let head = format!(
         "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {length}\r\nAccept-Ranges: bytes\r\nContent-Disposition: {disposition}; filename=\"{name}\"\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
     );
-    stream.write_all(head.as_bytes()).map_err(|e| format!("write: {e}"))?;
+    stream
+        .write_all(head.as_bytes())
+        .map_err(|e| format!("write: {e}"))?;
     reader
         .seek(std::io::SeekFrom::Start(start))
         .map_err(|e| format!("seek: {e}"))?;
@@ -708,11 +731,15 @@ fn serve_file(stream: &mut TcpStream, roots: &[PathBuf], request: &Request) -> R
     let mut buffer = vec![0u8; CHUNK];
     while remaining > 0 {
         let want = remaining.min(CHUNK as u64) as usize;
-        let read = reader.read(&mut buffer[..want]).map_err(|e| format!("read: {e}"))?;
+        let read = reader
+            .read(&mut buffer[..want])
+            .map_err(|e| format!("read: {e}"))?;
         if read == 0 {
             break;
         }
-        stream.write_all(&buffer[..read]).map_err(|e| format!("send: {e}"))?;
+        stream
+            .write_all(&buffer[..read])
+            .map_err(|e| format!("send: {e}"))?;
         remaining -= read as u64;
     }
     Ok(())
@@ -759,9 +786,7 @@ fn serve_zip(stream: &mut TcpStream, roots: &[PathBuf], request: &Request) -> Re
         for target in &targets {
             add_to_zip(&mut writer, target, options)?;
         }
-        let finished = writer
-            .finish()
-            .map_err(|e| format!("zip finish: {e}"))?;
+        let finished = writer.finish().map_err(|e| format!("zip finish: {e}"))?;
         let size = finished
             .metadata()
             .map(|m| m.len())
@@ -781,14 +806,20 @@ fn serve_zip(stream: &mut TcpStream, roots: &[PathBuf], request: &Request) -> Re
     let head = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: {size}\r\nContent-Disposition: attachment; filename=\"AirSlice_Share.zip\"\r\nConnection: close\r\n\r\n"
     );
-    stream.write_all(head.as_bytes()).map_err(|e| format!("write: {e}"))?;
+    stream
+        .write_all(head.as_bytes())
+        .map_err(|e| format!("write: {e}"))?;
     let mut buffer = vec![0u8; CHUNK];
     loop {
-        let read = file.read(&mut buffer).map_err(|e| format!("zip read: {e}"))?;
+        let read = file
+            .read(&mut buffer)
+            .map_err(|e| format!("zip read: {e}"))?;
         if read == 0 {
             break;
         }
-        stream.write_all(&buffer[..read]).map_err(|e| format!("zip send: {e}"))?;
+        stream
+            .write_all(&buffer[..read])
+            .map_err(|e| format!("zip send: {e}"))?;
     }
     let _ = std::fs::remove_file(&temp_path);
     Ok(())
@@ -843,8 +874,7 @@ fn resolve_scoped(roots: &[PathBuf], raw: &str) -> Option<PathBuf> {
         let root_str = display_path(root).trim_end_matches('/').to_string();
         for variant in &variants {
             if variant == &root_str || variant.starts_with(&format!("{root_str}/")) {
-                let candidate =
-                    PathBuf::from(variant.replace('/', std::path::MAIN_SEPARATOR_STR));
+                let candidate = PathBuf::from(variant.replace('/', std::path::MAIN_SEPARATOR_STR));
                 let canonical = std::fs::canonicalize(&candidate).ok()?;
                 let canonical = normalize_path(&canonical);
                 let root_canonical = normalize_path(root);
@@ -859,7 +889,10 @@ fn resolve_scoped(roots: &[PathBuf], raw: &str) -> Option<PathBuf> {
 
 fn normalize_path(path: &Path) -> PathBuf {
     let text = path.to_string_lossy().replace('\\', "/");
-    let text = text.strip_prefix("//?/UNC/").map(|rest| format!("//{rest}")).unwrap_or(text);
+    let text = text
+        .strip_prefix("//?/UNC/")
+        .map(|rest| format!("//{rest}"))
+        .unwrap_or(text);
     let text = text.strip_prefix("//?/").unwrap_or(&text).to_string();
     PathBuf::from(text)
 }
@@ -1024,7 +1057,11 @@ fn system_time_to_string(time: SystemTime) -> String {
     let days = seconds.div_euclid(86_400);
     let rem = seconds.rem_euclid(86_400);
     let (y, m, d) = civil_from_days(days);
-    format!("{y:04}-{m:02}-{d:02} {:02}:{:02}", rem / 3600, (rem % 3600) / 60)
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02}",
+        rem / 3600,
+        (rem % 3600) / 60
+    )
 }
 
 /// Howard Hinnant's civil-from-days algorithm (no chrono dependency).
@@ -1093,7 +1130,9 @@ fn stream_response(
     let head = format!(
         "HTTP/1.1 {code} {reason}\r\nContent-Type: {content_type}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
     );
-    stream.write_all(head.as_bytes()).map_err(|e| format!("write: {e}"))?;
+    stream
+        .write_all(head.as_bytes())
+        .map_err(|e| format!("write: {e}"))?;
     stream.write_all(body).map_err(|e| format!("send: {e}"))?;
     stream.flush().ok();
     Ok(())
@@ -1112,7 +1151,9 @@ fn simple_response(
         "HTTP/1.1 {code} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: {connection}\r\n\r\n",
         body.len()
     );
-    stream.write_all(head.as_bytes()).map_err(|e| format!("write: {e}"))?;
+    stream
+        .write_all(head.as_bytes())
+        .map_err(|e| format!("write: {e}"))?;
     stream.write_all(&body).map_err(|e| format!("send: {e}"))?;
     stream.flush().ok();
     Ok(())
@@ -1166,31 +1207,31 @@ fn index_html(config: &HostConfig) -> String {
 :root {{ --bg:#0b0b0d; --surface:#161618; --surface2:#1c1c1e; --line:rgba(255,255,255,.08); --text:#f8fafc; --dim:#8e8e93; --blue:#0a84ff; --green:#30d158; }}
 * {{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }}
 body {{ margin:0; background:var(--bg); color:var(--text); font:14px/1.45 -apple-system,'Segoe UI',system-ui,sans-serif; min-height:100dvh; }}
-header {{ position:sticky; top:0; z-index:10; background:rgba(11,11,13,.9); backdrop-filter:blur(18px); border-bottom:1px solid var(--line); padding:12px 16px; display:flex; align-items:center; gap:10px; }}
+header {{ position:sticky; top: 0; z-index:10; background:rgba(11,11,13,.9); backdrop-filter:blur(18px); border-bottom: 1px solid var(--line); padding:12px 16px; display:flex; align-items:center; gap:10px; }}
 .mark {{ width:26px; height:26px; border-radius:8px; background:var(--blue); display:flex; align-items:center; justify-content:center; font-weight:700; }}
 h1 {{ font-size:16px; margin:0; }}
 .sub {{ color:var(--dim); font-size:12px; }}
 main {{ max-width:1080px; margin:0 auto; padding:16px; }}
 .crumbs {{ display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:4px 0 12px; font-size:13px; color:var(--dim); }}
 .crumbs a {{ color:var(--text); text-decoration:none; opacity:.9; }}
-.search {{ width:100%; padding:10px 14px; border-radius:12px; border:1px solid var(--line); background:var(--surface2); color:var(--text); outline:none; margin-bottom:14px; }}
+.search {{ width:100%; padding:10px 14px; border-radius:12px; border:1px solid var(--line); background:var(--surface2); color:var(--text); outline:none; margin-bottom: 14px; }}
 .grid {{ display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:12px; }}
 .tile {{ background:var(--surface); border:1px solid var(--line); border-radius:16px; padding:14px; display:flex; flex-direction:column; gap:8px; min-height:110px; cursor:pointer; }}
 .tile:hover {{ background:var(--surface2); }}
 .tile .glyph {{ width:34px; height:34px; border-radius:10px; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:13px; }}
 .tile .name {{ font-weight:600; font-size:13px; overflow:hidden; text-overflow:ellipsis; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }}
 .tile .meta {{ color:var(--dim); font-size:11px; }}
-.row {{ display:flex; align-items:center; gap:12px; background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:12px 14px; margin-bottom:8px; }}
+.row {{ display:flex; align-items:center; gap:12px; background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:12px 14px; margin-bottom: 8px; }}
 .row:hover {{ background:var(--surface2); }}
 .row .name {{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; font-size:13.5px; }}
 .row .meta {{ color:var(--dim); font-size:11.5px; white-space:nowrap; }}
 .btn {{ border:1px solid var(--line); background:var(--surface2); color:var(--text); border-radius:999px; padding:7px 14px; font-size:12px; font-weight:600; text-decoration:none; cursor:pointer; }}
 .btn.primary {{ background:#fafafa; color:#09090b; border-color:transparent; }}
 .key-box {{ max-width:380px; margin:16vh auto; background:var(--surface); border:1px solid var(--line); border-radius:20px; padding:24px; }}
-.key-box input {{ width:100%; margin-top:12px; padding:11px 14px; border-radius:12px; border:1px solid var(--line); background:var(--surface2); color:var(--text); outline:none; }}
-.key-box .btn {{ width:100%; margin-top:12px; text-align:center; display:block; }}
+.key-box input {{ width:100%; margin-top: 12px; padding:11px 14px; border-radius:12px; border:1px solid var(--line); background:var(--surface2); color:var(--text); outline:none; }}
+.key-box .btn {{ width:100%; margin-top: 12px; text-align:center; display:block; }}
 .empty {{ text-align:center; color:var(--dim); padding:60px 0; }}
-.tag {{ position:absolute; top:8px; right:8px; font-size:10px; font-weight:700; color:var(--green); background:rgba(48,209,88,.15); border-radius:999px; padding:2px 8px; }}
+.tag {{ position:absolute; top: 8px; right: 8px; font-size:10px; font-weight:700; color:var(--green); background:rgba(48,209,88,.15); border-radius:999px; padding:2px 8px; }}
 footer {{ text-align:center; color:var(--dim); font-size:11.5px; padding:24px 0 40px; }}
 </style>
 </head>

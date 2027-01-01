@@ -1,6 +1,7 @@
 package com.abasing.airslice.presentation.state
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -12,10 +13,15 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.abasing.airslice.R
+import com.abasing.airslice.data.DeviceAuditEvent
+import com.abasing.airslice.data.KnownDevice
 import com.abasing.airslice.data.DeviceFolderAccessManager
 import com.abasing.airslice.data.FileManager
 import com.abasing.airslice.data.LockManager
 import com.abasing.airslice.data.QrCodeGenerator
+import com.abasing.airslice.data.qr.QrLogoPixels
+import com.abasing.airslice.data.SecurityManager
 import com.abasing.airslice.data.ThumbnailGenerator
 import com.abasing.airslice.data.UploadApprovalManager
 import com.abasing.airslice.data.WatchResumeStore
@@ -69,6 +75,10 @@ data class HomeUiState(
     val acceptIncomingFiles: Boolean = false,
     val allowedSenderIps: Set<String> = emptySet(),
     val connectedClients: List<ConnectedClient> = emptyList(),
+    /** Remembered devices not currently connected — the Past Devices list. */
+    val pastDevices: List<KnownDevice> = emptyList(),
+    /** IP -> friendly alias for every known device (connected cards included). */
+    val deviceAliases: Map<String, String> = emptyMap(),
     val thumbnailCacheSizeBytes: Long = 0L,
     val formattedUptime: String = "00:00",
     val isPinRequired: Boolean = true,
@@ -84,6 +94,8 @@ data class HomeUiState(
     val connectionApprovalRequired: Boolean = false,
     /** Auto-off: stop the server after N idle minutes with no guest (0 = off). */
     val autoOffIdleMinutes: Int = 0,
+    /** Guest IPs the host blacklisted — they are refused before the login page. */
+    val blockedClientIps: Set<String> = emptySet(),
     /** Recent activity feed (newest first), rendered below Connected devices. */
     val activityLog: List<ActivityLogEntry> = emptyList(),
     /** Most recent guest playback, powering the Home "Continue" chip. */
@@ -109,6 +121,7 @@ class HomeViewModel @Inject constructor(
     private val networkRepository: NetworkRepository,
     private val sessionRepository: SessionRepository,
     private val settingsRepository: SettingsRepository,
+    private val securityManager: SecurityManager,
     private val lockManager: LockManager,
     private val qrCodeGenerator: QrCodeGenerator,
     private val thumbnailGenerator: ThumbnailGenerator,
@@ -154,6 +167,16 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Home PIN toggle: flip between PIN-gated and pinless pairing straight
+     * from the share card — the same setting the Security page exposes.
+     */
+    fun setPinRequired(required: Boolean) {
+        viewModelScope.launch {
+            settingsRepository.setRequirePinAuth(required)
+        }
+    }
+
     private val tickerFlow = flow {
         while (true) {
             emit(System.currentTimeMillis())
@@ -162,6 +185,34 @@ class HomeViewModel @Inject constructor(
     }
 
     private val clientsWithTickerFlow = combine(sessionRepository.connectedClients, tickerFlow) { clients, _ -> clients }
+
+    // Last-rendered QR identity. The combine re-emits every second (uptime
+    // ticker); keeping the bitmap for an unchanged URL keeps the tile's
+    // AnimatedContent from re-triggering its entrance — the blink fix.
+    private var cachedQrUrl: String? = null
+    private var cachedQrBitmap: Bitmap? = null
+    private var cachedQrImage: ImageBitmap? = null
+
+    // The embedded QR logo is the actual AirSlice app icon (ic_app_logo);
+    // its pixel buffer is decoded once and reused for every branded render.
+    @Volatile
+    private var cachedQrLogo: QrLogoPixels? = null
+
+    private fun loadQrLogo(): QrLogoPixels? {
+        cachedQrLogo?.let { return it }
+        return runCatching {
+            val drawable = ContextCompat.getDrawable(appContext, R.drawable.ic_app_logo)
+                ?: return@runCatching null
+            val side = 384
+            val bmp = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bmp)
+            drawable.setBounds(0, 0, side, side)
+            drawable.draw(canvas)
+            val pixels = IntArray(side * side)
+            bmp.getPixels(pixels, 0, side, 0, 0, side, side)
+            QrLogoPixels(pixels, side, side)
+        }.getOrNull()?.also { cachedQrLogo = it }
+    }
 
     init {
         // Collect reactive cache size emissions directly from ThumbnailGenerator
@@ -204,6 +255,14 @@ class HomeViewModel @Inject constructor(
         settingsRepository.getAutoOffIdleMinutes().onEach { minutes ->
             _uiState.value = _uiState.value.copy(autoOffIdleMinutes = minutes)
         }.launchIn(viewModelScope)
+        sessionRepository.knownDevices.onEach { known ->
+            val connectedIps = sessionRepository.connectedClients.value.map { it.ipAddress }.toSet()
+            _uiState.value = _uiState.value.copy(
+                pastDevices = known.filter { it.ipAddress !in connectedIps },
+                deviceAliases = known.associate { it.ipAddress to it.alias }
+            )
+        }.launchIn(viewModelScope)
+
         sessionRepository.activityLog.onEach { log ->
             _uiState.value = _uiState.value.copy(activityLog = log)
         }.launchIn(viewModelScope)
@@ -212,6 +271,9 @@ class HomeViewModel @Inject constructor(
         }.launchIn(viewModelScope)
         watchResumeStore.entries.onEach { _ ->
             _uiState.value = _uiState.value.copy(lastWatched = watchResumeStore.lastWatched())
+        }.launchIn(viewModelScope)
+        settingsRepository.getBlockedClientIps().onEach { blocked ->
+            _uiState.value = _uiState.value.copy(blockedClientIps = blocked)
         }.launchIn(viewModelScope)
         viewModelScope.launch(Dispatchers.IO) {
             val folders = fileManager.listTopLevelFolders().map { it.absolutePath }
@@ -284,13 +346,36 @@ class HomeViewModel @Inject constructor(
                 }
             } else null
 
-            val qrBitmap = qrUrl?.let { url ->
-                qrCodeGenerator.generateQrCodeBitmap(url, 320)
-            }
-
-            // Pre-convert QR Bitmap to Compose ImageBitmap off the main UI thread
-            val qrImage = withContext(Dispatchers.Default) {
-                qrBitmap?.asImageBitmap()
+            // The uptime ticker re-runs this combine EVERY second. Rendering the
+            // QR from scratch each tick produced a new Bitmap instance each time,
+            // and the tile's AnimatedContent then replayed its spring-in once a
+            // second — the "QR keeps blinking" bug. Cache by URL: the bitmap is
+            // only re-rendered when the encoded URL actually changes.
+            val qrImage: ImageBitmap?
+            val qrBitmap: Bitmap?
+            if (qrUrl != null && qrUrl == cachedQrUrl && cachedQrImage != null) {
+                qrBitmap = cachedQrBitmap
+                qrImage = cachedQrImage
+            } else {
+                // The branded render is a real rasterization pass (fluid
+                // modules + logo composite), so run it off the main thread.
+                // The URL cache keeps it to one pass per connection change,
+                // not once per uptime tick.
+                val built = if (qrUrl != null) {
+                    withContext(Dispatchers.Default) {
+                        val bmp = qrCodeGenerator.generateQrCodeBitmap(
+                            qrUrl, QR_RENDER_SIZE_PX, loadQrLogo()
+                        )
+                        bmp to bmp?.asImageBitmap()
+                    }
+                } else {
+                    null
+                }
+                qrBitmap = built?.first
+                qrImage = built?.second
+                cachedQrUrl = qrUrl
+                cachedQrBitmap = qrBitmap
+                cachedQrImage = qrImage
             }
 
             _uiState.value.copy(
@@ -479,6 +564,60 @@ class HomeViewModel @Inject constructor(
         sessionRepository.revokeClientSession(sessionId)
     }
 
+    /** Blocklist: drop the guest's live session AND refuse them at the gate
+     *  forever — a blocked IP answers 403 before the login page even loads.
+     *  Task 5.3: the block also revokes the remembered-device credential, so
+     *  blocking a guest really closes every door it had open. */
+    fun blockClient(ip: String) {
+        val normalized = ip.trim().removePrefix("::ffff:")
+        viewModelScope.launch {
+            settingsRepository.blockClientIp(normalized)
+            sessionRepository.revokeClientIp(normalized)
+            deviceFolderAccessManager.clearFor(normalized)
+            securityManager.revokeRememberedDevice(normalized)
+        }
+    }
+
+    /** Remove an address from the blocklist; they can pair again like new. */
+    fun unblockClient(ip: String) {
+        viewModelScope.launch {
+            settingsRepository.unblockClientIp(ip.trim().removePrefix("::ffff:"))
+        }
+    }
+
+    /** Per-device audit history for the audit sheet. */
+    fun auditFor(ip: String): List<DeviceAuditEvent> {
+        return sessionRepository.auditFor(ip)
+    }
+
+    /** Friendly-name override from the device card's rename action. */
+    fun renameDevice(ip: String, name: String) {
+        viewModelScope.launch {
+            sessionRepository.renameDevice(ip.trim().removePrefix("::ffff:"), name)
+        }
+    }
+
+    /** Forget one past device: drops its directory entry, audit trail AND its
+     *  remembered-device credential (Task 5.3 revocation surface). */
+    fun forgetDevice(ip: String) {
+        viewModelScope.launch {
+            val normalized = ip.trim().removePrefix("::ffff:")
+            sessionRepository.forgetDevice(normalized)
+            securityManager.revokeRememberedDevice(normalized)
+        }
+    }
+
+    /** Swipe the Continue chip away: forget that resume position for good. */
+    fun clearWatchEntry(entry: WatchResumeStore.Entry) {
+        watchResumeStore.clearPosition(entry.host, entry.path)
+        _uiState.value = _uiState.value.copy(lastWatched = watchResumeStore.lastWatched())
+    }
+
+    /** Subfolders of [path] for the share picker's drill-down browsing. */
+    suspend fun listSubfolders(path: String): List<String> = withContext(Dispatchers.IO) {
+        fileManager.listSubFolders(path).map { it.absolutePath }
+    }
+
     /** Segmented Public/Private pill: Private = invisible to LAN discovery. */
     fun setPrivateStream(privateStream: Boolean) {
         viewModelScope.launch {
@@ -530,5 +669,12 @@ class HomeViewModel @Inject constructor(
 
     private companion object {
         const val STORAGE_PERMISSION_REQUEST_CODE = 4201
+
+        /**
+         * Master render size for the branded QR. Deliberately above every display
+         * size the tile (116dp) or the enlarge sheet (240dp) can hit even on 4K
+         * flagships, so the Image never upscales and the code never goes blurry.
+         */
+        const val QR_RENDER_SIZE_PX = 1024
     }
 }

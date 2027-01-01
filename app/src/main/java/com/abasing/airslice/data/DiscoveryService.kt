@@ -33,7 +33,8 @@ import javax.inject.Singleton
 @Singleton
 class DiscoveryBroadcaster @Inject constructor(
     @param:ApplicationContext private val context: Context,
-    private val securityManager: SecurityManager
+    private val securityManager: SecurityManager,
+    private val liveCameraManager: com.abasing.airslice.data.camera.LiveCameraManager
 ) {
 
     companion object {
@@ -237,6 +238,15 @@ class DiscoveryBroadcaster @Inject constructor(
             put("platform", "android")
             // Guests show a lock icon on PIN-protected hosts before connecting
             put("pin", securityManager.requirePinAuth)
+            // Live Camera availability rides the same announce so desktop
+            // peers can surface the camera without connecting first. The
+            // field is absent when the feature is off (older peers ignore it).
+            if (liveCameraManager.isRunning) {
+                put("camera", JSONObject().apply {
+                    put("active", true)
+                    put("port", liveCameraManager.state.value.port ?: 0)
+                })
+            }
         }.toString()
     }
 

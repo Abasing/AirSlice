@@ -18,6 +18,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"
         tools:ignore="ForegroundServicesPolicy" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Live Camera: capture continues from the foreground service while the
+         app is backgrounded, which Android 14+ only allows for the camera
+         FGS type with the CAMERA runtime permission held. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Storage Access Permissions for Stage 3 Zero-RAM File Server -->
@@ -80,6 +84,15 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Local Mobile Web HTTP Server" />
         </service>
+
+        <!-- Live Camera stream host: captures from the camera and serves the
+             H.264 stream to a paired desktop. Camera type is required to keep
+             capturing while the app is in the background. -->
+        <service
+            android:name=".service.LiveCameraService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="camera" />
 
     </application>
 

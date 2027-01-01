@@ -125,7 +125,14 @@ impl ResumeStore {
     }
 
     /// Records the current position (throttled by the caller every ~5s).
-    pub fn record(&mut self, host: &str, path: &str, title: &str, position_sec: f64, duration_sec: f64) {
+    pub fn record(
+        &mut self,
+        host: &str,
+        path: &str,
+        title: &str,
+        position_sec: f64,
+        duration_sec: f64,
+    ) {
         if position_sec < 1.0 {
             return;
         }

@@ -23,6 +23,8 @@ pub struct DiscoveredPhone {
     pub host: String,
     pub port: u16,
     pub platform: String,
+    /// Live Camera is armed on this phone (from the announce payload).
+    pub camera_active: bool,
     pub last_seen: Instant,
 }
 
@@ -44,6 +46,15 @@ struct Announce {
     port: u16,
     #[serde(default)]
     platform: String,
+    // {"active": true, "port": 8090} while Live Camera runs on the phone.
+    #[serde(default)]
+    camera: Option<AnnounceCamera>,
+}
+
+#[derive(Deserialize)]
+struct AnnounceCamera {
+    #[serde(default)]
+    active: bool,
 }
 
 pub struct DiscoveryHandle {
@@ -84,7 +95,9 @@ impl DiscoveryHandle {
                             let text = String::from_utf8_lossy(&buffer[..read]);
                             let parsed = serde_json::from_str::<Announce>(&text).ok();
                             // Answer probes directed at us while hosting.
-                            if let Some(payload) = thread_announce.lock().ok().and_then(|a| a.clone()) {
+                            if let Some(payload) =
+                                thread_announce.lock().ok().and_then(|a| a.clone())
+                            {
                                 if parsed.as_ref().map(|a| a.r#type.as_str()) == Some("probe") {
                                     let _ = socket.send_to(payload.as_bytes(), origin);
                                     continue;
@@ -96,10 +109,9 @@ impl DiscoveryHandle {
                                 }
                                 if let Ok(mut roster) = thread_phones.lock() {
                                     let host = origin.ip().to_string();
-                                    if let Some(existing) = roster
-                                        .iter_mut()
-                                        .find(|phone| phone.id == announce.id && !announce.id.is_empty())
-                                    {
+                                    if let Some(existing) = roster.iter_mut().find(|phone| {
+                                        phone.id == announce.id && !announce.id.is_empty()
+                                    }) {
                                         existing.host = host;
                                         existing.port = announce.port;
                                         existing.name = if announce.name.is_empty() {
@@ -107,6 +119,11 @@ impl DiscoveryHandle {
                                         } else {
                                             announce.name.clone()
                                         };
+                                        existing.camera_active = announce
+                                            .camera
+                                            .as_ref()
+                                            .map(|c| c.active)
+                                            .unwrap_or(false);
                                         existing.last_seen = Instant::now();
                                     } else {
                                         roster.push(DiscoveredPhone {
@@ -119,6 +136,11 @@ impl DiscoveryHandle {
                                             host,
                                             port: announce.port,
                                             platform: announce.platform.clone(),
+                                            camera_active: announce
+                                                .camera
+                                                .as_ref()
+                                                .map(|c| c.active)
+                                                .unwrap_or(false),
                                             last_seen: Instant::now(),
                                         });
                                     }
@@ -152,9 +174,15 @@ impl DiscoveryHandle {
                         if let Some(payload) = payload.as_ref() {
                             let _ = socket.send_to(
                                 payload.as_bytes(),
-                                (MULTICAST_GROUP.parse::<std::net::Ipv4Addr>().unwrap_or([224, 0, 0, 167].into()), DISCOVERY_PORT),
+                                (
+                                    MULTICAST_GROUP
+                                        .parse::<std::net::Ipv4Addr>()
+                                        .unwrap_or([224, 0, 0, 167].into()),
+                                    DISCOVERY_PORT,
+                                ),
                             );
-                            let _ = socket.send_to(payload.as_bytes(), ("255.255.255.255", DISCOVERY_PORT));
+                            let _ = socket
+                                .send_to(payload.as_bytes(), ("255.255.255.255", DISCOVERY_PORT));
                         }
                     }
                     std::thread::sleep(Duration::from_secs(3));
@@ -177,7 +205,12 @@ impl DiscoveryHandle {
             if let Some(socket) = guard.as_ref() {
                 let _ = socket.send_to(
                     probe.as_bytes(),
-                    (MULTICAST_GROUP.parse::<std::net::Ipv4Addr>().unwrap_or([224, 0, 0, 167].into()), DISCOVERY_PORT),
+                    (
+                        MULTICAST_GROUP
+                            .parse::<std::net::Ipv4Addr>()
+                            .unwrap_or([224, 0, 0, 167].into()),
+                        DISCOVERY_PORT,
+                    ),
                 );
                 let _ = socket.send_to(probe.as_bytes(), ("255.255.255.255", DISCOVERY_PORT));
             }
