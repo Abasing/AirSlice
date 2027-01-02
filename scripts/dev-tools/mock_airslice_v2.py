@@ -554,7 +554,7 @@ class Handler(BaseHTTPRequestHandler):
                         {"index": 0, "trackId": 1, "codec": "mp4a", "language": "und", "channels": 1},
                         {"index": 1, "trackId": 2, "codec": "mp4a", "language": "und", "channels": 1},
                     ],
-                    "video": {"codec": "avc1", "width": 320, "height": 180},
+                    "video": {"codec": "avc1", "width": 160, "height": 90},
                 })
             return self._json({"container": "other"})
 

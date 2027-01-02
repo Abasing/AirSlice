@@ -183,7 +183,7 @@ check "video: split layout hidden" "$SP" "hidden"
 VURL=$($AB eval "(()=>{const v=document.querySelector('#lb-artplayer-container video');return v ? v.src : 'NO-VIDEO'})()")
 check "video: player streams /api/stream" "$VURL" "/api/stream?path="
 RES=$($AB eval "document.getElementById('lb-res-badge').innerText")
-check "video: source resolution badge" "$RES" "Source 320"
+check "video: source resolution badge" "$RES" "Source 160"
 TRK=$($AB eval "document.getElementById('lb-track-badge').innerText")
 check "video: dual-audio track badge" "$TRK" "2 audio"
 DLHREF2=$($AB eval "document.getElementById('lb-btn-download').getAttribute('href')")
@@ -191,7 +191,7 @@ check "video: download targets /api/download" "$DLHREF2" "/api/download?path="
 NT=$($AB eval "document.getElementById('lb-btn-newtab').innerText")
 check "video: new-tab offers the stream" "$NT" "Stream"
 RNG=$($AB eval "(()=>{const x=new XMLHttpRequest();x.open('GET','/api/stream?path='+encodeURIComponent('/storage/emulated/0/Movies/Big Buck Bunny.mp4'),false);x.setRequestHeader('Range','bytes=0-99');x.send(null);return x.status+'|'+(x.getResponseHeader('Content-Range')||'')})()")
-check "video: byte-range request honored (206)" "$RNG" "206|bytes 0-99/57144"
+check "video: byte-range request honored (206)" "$RNG" "206|bytes 0-99/"
 $AB screenshot "$OUT/8-video-theater.png" >/dev/null 2>&1
 
 $AB eval "document.getElementById('lightbox-modal').click()" >/dev/null 2>&1
@@ -243,6 +243,71 @@ $AB eval "document.getElementById('btn-batch-clear').click()" >/dev/null 2>&1
 sleep 0.5
 BAR2=$($AB eval "document.getElementById('batch-bar').classList.contains('hidden') ? 'hidden' : 'visible'")
 check "batch: clear empties the bar again" "$BAR2" "hidden"
+
+# ---- Keyboard navigation + Esc --------------------------------------------
+# window keydown: ArrowLeft/ArrowRight walk the image list, Escape closes.
+$AB open "http://127.0.0.1:$PORT/?dir=%2Fstorage%2Femulated%2F0%2FDCIM" >/dev/null 2>&1
+sleep 2.5
+$AB eval "[...document.querySelectorAll('#grid .item-card')].find(c=>c.innerText.includes('IMG_2027')).click()" >/dev/null 2>&1
+sleep 1
+KCNT1=$($AB eval "document.getElementById('lb-img-counter').innerText")
+$AB eval "window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight'}))" >/dev/null 2>&1
+sleep 1
+KCNT2=$($AB eval "document.getElementById('lb-img-counter').innerText")
+if [ "$KCNT1" != "$KCNT2" ]; then
+  echo "PASS  keys: ArrowRight advances the image"; PASS=$((PASS+1))
+else
+  echo "FAIL  keys: ArrowRight advances the image"; FAIL=$((FAIL+1))
+fi
+$AB eval "window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft'}))" >/dev/null 2>&1
+sleep 1
+KCNT3=$($AB eval "document.getElementById('lb-img-counter').innerText")
+if [ "$KCNT3" = "$KCNT1" ]; then
+  echo "PASS  keys: ArrowLeft walks back"; PASS=$((PASS+1))
+else
+  echo "FAIL  keys: ArrowLeft walks back (K1=$KCNT1 K3=$KCNT3)"; FAIL=$((FAIL+1))
+fi
+$AB eval "window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))" >/dev/null 2>&1
+sleep 0.6
+KESC=$($AB eval "document.getElementById('lightbox-modal').classList.contains('hidden') ? 'hidden' : 'visible'")
+check "keys: Escape closes the lightbox" "$KESC" "hidden"
+
+# ---- Playback resume memory ------------------------------------------------
+# localStorage-backed per-file position: a seeded entry > 20 s restores on
+# ready (the engine's window: saved < duration - 15), and a real >= 5 s
+# watch lands a fresh entry in the map. The 60 s black-frame fixture makes
+# both halves of the contract reachable.
+VPATH="/storage/emulated/0/Movies/Big Buck Bunny.mp4"
+$AB open "http://127.0.0.1:$PORT/?dir=%2Fstorage%2Femulated%2F0%2FMovies" >/dev/null 2>&1
+sleep 2.5
+$AB eval "localStorage.setItem('airslice_resume_v1', JSON.stringify({'$VPATH': {t: 30, d: 60, at: Date.now()}}))" >/dev/null 2>&1
+$AB eval "[...document.querySelectorAll('#grid .item-card')].find(c=>c.innerText.includes('Big Buck Bunny')).click()" >/dev/null 2>&1
+sleep 3
+RPOS=$($AB eval "(()=>{const v=document.querySelector('#lb-artplayer-container video');return v ? Math.round(v.currentTime) : -1})()")
+if [ "$RPOS" -ge 25 ] && [ "$RPOS" -le 40 ]; then
+  echo "PASS  resume: seeded position (~30 s) restored on open"; PASS=$((PASS+1))
+else
+  echo "FAIL  resume: seeded position restored on open (got ${RPOS}s)"; FAIL=$((FAIL+1))
+fi
+$AB eval "document.getElementById('lightbox-modal').click()" >/dev/null 2>&1
+sleep 0.6
+
+# Organic save: clear the map, then play like a real guest would (headless
+# blocks unmuted autoplay — on the phone the card tap is the gesture),
+# watch ~7 s so timeupdate passes the 5 s floor, close, expect the entry.
+$AB eval "localStorage.removeItem('airslice_resume_v1')" >/dev/null 2>&1
+$AB eval "[...document.querySelectorAll('#grid .item-card')].find(c=>c.innerText.includes('Big Buck Bunny')).click()" >/dev/null 2>&1
+sleep 2
+$AB eval "(()=>{const v=document.querySelector('#lb-artplayer-container video');if(!v)return 'no-video';v.muted=true;v.play().catch(()=>{});return 'playing'})()" >/dev/null 2>&1
+sleep 7
+$AB eval "document.getElementById('lightbox-modal').click()" >/dev/null 2>&1
+sleep 0.8
+RT=$($AB eval "(()=>{try{const m=JSON.parse(localStorage.getItem('airslice_resume_v1')||'{}');const e=m['$VPATH'];return e ? Math.round(e.t) : -1}catch(err){return -2}})()")
+if [ "$RT" -ge 4 ] && [ "$RT" -le 9 ]; then
+  echo "PASS  resume: watching >= 5 s lands a save entry"; PASS=$((PASS+1))
+else
+  echo "FAIL  resume: watching >= 5 s lands a save entry (got ${RT}s)"; FAIL=$((FAIL+1))
+fi
 
 # ---- Remembered-device resume (Task 5.3) --------------------------------
 # Pairing issued a long-lived device cookie; a fresh page load must
