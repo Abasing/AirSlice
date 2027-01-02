@@ -205,7 +205,13 @@ fn breadcrumbs_card(app: &mut AirSliceApp, ui: &mut egui::Ui) {
 }
 
 /// One media card (guest .item-card, style.css 888-1106 + 2227-2333).
-fn media_card(app: &mut AirSliceApp, ui: &mut egui::Ui, item: &FileItem, cell_width: f32) {
+fn media_card(
+    app: &mut AirSliceApp,
+    ui: &mut egui::Ui,
+    item: &FileItem,
+    cell_width: f32,
+    search_active: bool,
+) {
     let kind = file_kind(item);
     let tile_h = (cell_width * 10.0 / 16.0).clamp(96.0, 240.0);
     let card_h = tile_h + CARD_FOOTER_H;
@@ -216,7 +222,15 @@ fn media_card(app: &mut AirSliceApp, ui: &mut egui::Ui, item: &FileItem, cell_wi
     }
 
     let selected = app.is_selected(&item.path);
-    let hovered = response.hovered();
+    // Pointer containment, not response.hovered(): the checkbox and the
+    // per-file download circle are interactive children INSIDE the card, and
+    // egui gives hover to the topmost interactive widget. Registering them
+    // from response.hovered() therefore flickered: child steals hover ->
+    // parent unregisters the child -> parent regains hover -> ... and roughly
+    // half of the checkbox clicks fell through to the card (opening the file
+    // instead of selecting it). Rect containment is registry-independent, so
+    // every hover affordance below is frame-stable.
+    let hovered = ui.rect_contains_pointer(card_rect);
     let selection_active = app.selection_count() > 0;
     let wants_checkbox = selected || hovered || selection_active;
 
@@ -391,41 +405,74 @@ fn media_card(app: &mut AirSliceApp, ui: &mut egui::Ui, item: &FileItem, cell_wi
     }
 
     let title = &item.name;
+    // Guest subtitle rule (app.js 3927/3939-3945): the blue .item-location
+    // line renders in SEARCH RESULTS only; folder views show "size • date"
+    // (and "Modified …" variants while sorting by modified).
+    let show_location = search_active && !item.is_directory;
+    let location = if show_location {
+        item.dir_path.clone()
+    } else {
+        None
+    };
+    let when = item.formatted_date.trim().to_string();
     let sub = if item.is_directory {
-        "Folder".to_string()
-    } else if let Some(location) = &item.dir_path {
-        location.clone()
+        if app.sort_mode == 1 {
+            format!("Modified {when}")
+        } else {
+            "Folder".to_string()
+        }
+    } else if app.sort_mode == 1 {
+        format!("{} • Modified {}", item.formatted_size, when)
     } else {
-        format!("{} • {}", item.formatted_size, item.formatted_date)
+        format!("{} • {}", item.formatted_size, when)
     };
-    let sub_color = if !item.is_directory && item.dir_path.is_some() {
-        Color32::from_rgba_unmultiplied(10, 132, 255, 217) // .item-location blue
-    } else {
-        TEXT_2
-    };
+    let sub_color = TEXT_2;
 
     let text_left = footer.left() + 12.0;
     let text_right = footer.right() - 12.0 - if wants_checkbox { CHECKBOX + 6.0 } else { 0.0 };
     let painter = ui.painter_at(footer);
     // Single-line title, clipped to the footer width (guest ellipsis rule).
     let title_rect = egui::Rect::from_min_max(
-        egui::pos2(text_left, footer.top() + 8.0),
-        egui::pos2(text_right, footer.top() + 24.0),
+        egui::pos2(text_left, footer.top() + 7.0),
+        egui::pos2(text_right, footer.top() + 22.0),
     );
     painter.with_clip_rect(title_rect).text(
-        egui::pos2(text_left, footer.top() + 8.0),
+        egui::pos2(text_left, footer.top() + 7.0),
         egui::Align2::LEFT_TOP,
         title,
         egui::FontId::proportional(13.0),
         TEXT_1,
     );
-    painter.text(
-        egui::pos2(text_left, footer.top() + 26.0),
-        egui::Align2::LEFT_TOP,
-        &sub,
-        egui::FontId::proportional(11.0),
-        sub_color,
-    );
+    if let Some(location) = &location {
+        // .item-location: blue, 10.5px, its own clipped line under the title;
+        // the subtitle drops to a third line (guest stacks title/location/sub).
+        let location_rect = egui::Rect::from_min_max(
+            egui::pos2(text_left, footer.top() + 21.5),
+            egui::pos2(text_right, footer.top() + 32.0),
+        );
+        painter.with_clip_rect(location_rect).text(
+            egui::pos2(text_left, footer.top() + 21.5),
+            egui::Align2::LEFT_TOP,
+            location.trim_start_matches('/'),
+            egui::FontId::proportional(10.5),
+            Color32::from_rgba_unmultiplied(10, 132, 255, 217),
+        );
+        painter.text(
+            egui::pos2(text_left, footer.top() + 32.5),
+            egui::Align2::LEFT_TOP,
+            &sub,
+            egui::FontId::proportional(10.5),
+            sub_color,
+        );
+    } else {
+        painter.text(
+            egui::pos2(text_left, footer.top() + 26.0),
+            egui::Align2::LEFT_TOP,
+            &sub,
+            egui::FontId::proportional(11.0),
+            sub_color,
+        );
+    }
 
     // Per-file download circle on hover (guest .btn-card-download).
     if hovered && !item.is_directory {
@@ -560,6 +607,7 @@ pub fn library(app: &mut AirSliceApp, ui: &mut egui::Ui) {
                     breadcrumbs_card(app, ui);
                     app.render_resume_pill(ui);
                     let snapshot = app.browse_snapshot();
+                    let search_active = snapshot.search_active;
                     match snapshot.state {
                         BrowseState::Error(err) => {
                             problem_card(app, ui, &err);
@@ -571,12 +619,12 @@ pub fn library(app: &mut AirSliceApp, ui: &mut egui::Ui) {
                             if let Some(status) = &status {
                                 loading_row(ui, status);
                             }
-                            render_grid(app, ui, &snapshot.items);
+                            render_grid(app, ui, &snapshot.items, search_active);
                         }
                         BrowseState::Empty { message } => {
                             empty_row(ui, &message);
                         }
-                        BrowseState::Ready => render_grid(app, ui, &snapshot.items),
+                        BrowseState::Ready => render_grid(app, ui, &snapshot.items, search_active),
                     }
                 });
         });
@@ -595,9 +643,12 @@ pub enum BrowseState {
 pub struct BrowseSnapshot {
     pub state: BrowseState,
     pub items: Vec<FileItem>,
+    /// Guest rule: the blue per-card location line renders in search results
+    /// only (app.js 3927) — folder views show "size • date" instead.
+    pub search_active: bool,
 }
 
-fn render_grid(app: &mut AirSliceApp, ui: &mut egui::Ui, items: &[FileItem]) {
+fn render_grid(app: &mut AirSliceApp, ui: &mut egui::Ui, items: &[FileItem], search_active: bool) {
     if items.is_empty() {
         return;
     }
@@ -613,7 +664,7 @@ fn render_grid(app: &mut AirSliceApp, ui: &mut egui::Ui, items: &[FileItem]) {
         .spacing(egui::vec2(GRID_GAP, GRID_GAP))
         .show(ui, |ui| {
             for item in items {
-                media_card(app, ui, item, cell_w);
+                media_card(app, ui, item, cell_w, search_active);
             }
         });
 }

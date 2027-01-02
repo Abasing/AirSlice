@@ -719,6 +719,9 @@ impl AirSliceApp {
     /// Opens a media item: videos stream through bundled mpv (with resume),
     /// everything else opens in the OS default handler.
     pub(crate) fn open_or_play(&mut self, item: &FileItem) {
+        if std::env::var_os("AIRSLICE_DEBUG_CLICKS").is_some() {
+            eprintln!("[debug-clicks] open_or_play {}", item.path);
+        }
         if item.is_directory {
             self.selection.clear();
             self.load_folder(Some(item.path.clone()));
@@ -1396,6 +1399,7 @@ impl AirSliceApp {
         let state = self.shared.lock().unwrap();
         let items = self.filtered_sorted_items(&state);
         let query = state.search_input.trim().to_string();
+        let search_active = state.search_active;
         use crate::ui::grid::BrowseState;
         let state = if let Some(err) = &state.folder_error {
             BrowseState::Error(err.clone())
@@ -1424,7 +1428,11 @@ impl AirSliceApp {
         } else {
             BrowseState::Ready
         };
-        crate::ui::grid::BrowseSnapshot { state, items }
+        crate::ui::grid::BrowseSnapshot {
+            state,
+            items,
+            search_active,
+        }
     }
 
     pub(crate) fn filtered_sorted_items(&self, state: &AppShared) -> Vec<FileItem> {
@@ -1472,6 +1480,9 @@ impl AirSliceApp {
     }
 
     pub(crate) fn toggle_selection(&mut self, path: &str) {
+        if std::env::var_os("AIRSLICE_DEBUG_CLICKS").is_some() {
+            eprintln!("[debug-clicks] toggle_selection {}", path);
+        }
         if !self.selection.remove(path) {
             self.selection.insert(path.to_string());
         }

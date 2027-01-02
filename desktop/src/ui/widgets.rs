@@ -152,7 +152,7 @@ pub fn capsule_input(
     id: Option<egui::Id>,
 ) -> bool {
     let height = SEARCH_MIN_H;
-    let response = egui::Frame::default()
+    let frame = egui::Frame::default()
         .fill(Color32::from_rgba_unmultiplied(28, 28, 30, 230))
         .stroke(Stroke::new(0.5, HAIRLINE))
         .corner_radius(pill_radius(height))
@@ -179,13 +179,21 @@ pub fn capsule_input(
                 if let Some(id) = id {
                     edit = edit.id(id);
                 }
+                // Focus BEFORE the edit runs: a singleline TextEdit surrenders
+                // keyboard focus in the same frame Enter is pressed, so a
+                // focus check after `.show()` misses the submit frame
+                // entirely and the search never fires.
+                let had_focus = id
+                    .map(|id| ui.memory(|m| m.focused() == Some(id)))
+                    .unwrap_or(false);
                 let edit_response = edit.show(ui).response;
                 kbd_chip(ui);
-                edit_response
+                (edit_response, had_focus)
             })
             .inner
-        })
-        .response;
+        });
+    let response = frame.response;
+    let (edit_response, had_focus) = frame.inner;
     // Focus ring painted on top of the finished frame (the guest's blue focus border).
     let focused = id
         .map(|id| ui.memory(|m| m.focused() == Some(id)))
@@ -199,7 +207,8 @@ pub fn capsule_input(
             egui::StrokeKind::Inside,
         );
     }
-    ui.input(|i| i.key_pressed(egui::Key::Enter)) && focused
+    // Submit on Enter while the field owns (or just owned) keyboard focus.
+    ui.input(|i| i.key_pressed(egui::Key::Enter)) && (had_focus || edit_response.lost_focus())
 }
 
 /// `.btn-primary-ios` (style.css 284-314): blue 44px pill.
