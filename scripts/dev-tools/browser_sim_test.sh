@@ -204,6 +204,46 @@ if [ "$PIN" = "on" ]; then
   check "video: no session is refused (401)" "$NOCOOKIE2" "401"
 fi
 
+# ---- Audio split layout ---------------------------------------------------
+# Third media branch of the lightbox: an audio file rides the split
+# layout with the inline audio player wired to /api/view.
+$AB open "http://127.0.0.1:$PORT/?dir=%2Fstorage%2Femulated%2F0%2FMusic" >/dev/null 2>&1
+sleep 2
+$AB eval "[...document.querySelectorAll('#grid .item-card')].find(c=>c.innerText.includes('song.mp3')).click()" >/dev/null 2>&1
+sleep 1.2
+ASP=$($AB eval "document.getElementById('lb-split-layout').classList.contains('hidden') ? 'hidden' : 'visible'")
+check "audio: split layout chosen" "$ASP" "visible"
+ATH=$($AB eval "document.getElementById('lb-theater-layout').classList.contains('hidden') ? 'hidden' : 'visible'")
+check "audio: theater layout hidden" "$ATH" "hidden"
+ACONT=$($AB eval "document.getElementById('lb-audio-container').classList.contains('hidden') ? 'hidden' : 'visible'")
+check "audio: audio container visible" "$ACONT" "visible"
+ASRC=$($AB eval "document.getElementById('lb-audio-player').src")
+check "audio: player wired to /api/view" "$ASRC" "/api/view?path="
+$AB eval "document.getElementById('lightbox-modal').click()" >/dev/null 2>&1
+sleep 0.4
+
+# ---- Batch selection bar ---------------------------------------------------
+# Card checkboxes stopPropagation into the selection map; the bar shows
+# the count/size, body flips into selection mode, clear resets all of it.
+$AB open "http://127.0.0.1:$PORT/?dir=%2Fstorage%2Femulated%2F0%2FDCIM" >/dev/null 2>&1
+sleep 3
+BAR0=$($AB eval "document.getElementById('batch-bar').classList.contains('hidden') ? 'hidden' : 'visible'")
+check "batch: bar hidden with no selection" "$BAR0" "hidden"
+$AB eval "[...document.querySelectorAll('#grid .item-card')].filter(c=>c.querySelector('.card-checkbox')).slice(0,2).forEach(c=>c.querySelector('.card-checkbox').click())" >/dev/null 2>&1
+sleep 1
+CNT=$($AB eval "document.getElementById('batch-count').innerText")
+check "batch: two cards selected" "$CNT" "2 selected"
+SEL=$($AB eval "document.querySelectorAll('#grid .item-card.selected-card').length")
+check "batch: selected-card highlight set" "$SEL" "2"
+BODY=$($AB eval "document.body.classList.contains('selection-active') ? 'active' : 'inactive'")
+check "batch: body flips into selection mode" "$BODY" "active"
+SZZ=$($AB eval "document.getElementById('batch-size').innerText")
+check "batch: size reflects the selection" "$SZZ" "3.8"
+$AB eval "document.getElementById('btn-batch-clear').click()" >/dev/null 2>&1
+sleep 0.5
+BAR2=$($AB eval "document.getElementById('batch-bar').classList.contains('hidden') ? 'hidden' : 'visible'")
+check "batch: clear empties the bar again" "$BAR2" "hidden"
+
 # ---- Remembered-device resume (Task 5.3) --------------------------------
 # Pairing issued a long-lived device cookie; a fresh page load must
 # silently resume the session instead of demanding the PIN again.
