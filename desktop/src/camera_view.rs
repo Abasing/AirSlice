@@ -20,6 +20,23 @@ use std::time::{Duration, Instant};
 const CONTROLS_HIDE_AFTER: Duration = Duration::from_secs(3);
 const ACCENT_LIVE: Color32 = Color32::from_rgb(255, 69, 58);
 
+/// One dock button, decoupled from rendering so the row-wrap logic can lay
+/// the pills out before any of them is drawn.
+#[derive(Clone, Copy)]
+enum CamAction {
+    Record,
+    Mirror,
+    Fit,
+    Pause,
+    Torch,
+    SwitchCam,
+    Quality,
+    Full,
+    RotReset,
+    Rotate,
+    Disconnect,
+}
+
 /// Compact pill button for the viewer's overlay controls. Returns true when
 /// clicked.
 fn pill(ui: &mut Ui, label: &str) -> bool {
@@ -66,13 +83,13 @@ pub struct CameraView {
     texture: Option<TextureHandle>,
     texture_size: [usize; 2],
     last_mouse_move: Instant,
-    controls_visible: bool,
+    pub(crate) controls_visible: bool,
     picking_quality: bool,
     /// One-shot toast when a recording file is finished (path, shown-since).
     recording_toast: Option<(String, Instant)>,
     /// The on-screen video rect from the last frame, so overlay controls
     /// anchor to the video stage instead of the window edge.
-    stage_rect: Option<Rect>,
+    pub(crate) stage_rect: Option<Rect>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -474,7 +491,8 @@ impl CameraView {
 
         // Bottom control bar: pinned to the VIDEO stage's bottom edge (14pt
         // inside it), not the window — letterboxing must not push it out of
-        // the picture.
+        // the picture. The pill row wraps onto extra lines when the stage is
+        // narrower than the row (min window 860pt; 9+ pills don't fit).
         let stage = self.stage_rect.unwrap_or_else(|| {
             ui.ctx()
                 .input(|i| i.raw.screen_rect.unwrap_or(Rect::NOTHING))
@@ -483,6 +501,98 @@ impl CameraView {
             stage.center().x,
             (stage.bottom() - 14.0).max(stage.top() + 40.0),
         );
+
+        // The action list, computed up front so the row wrap can balance it.
+        let recording = self.client.recording_active();
+        let rec_label = match self.client.recording_started_at() {
+            Some(at) if recording => {
+                let secs = at.elapsed().as_secs();
+                format!("● Rec {:02}:{:02}", secs / 60, secs % 60)
+            }
+            _ if recording => "● Rec…".to_string(),
+            _ => "Record".to_string(),
+        };
+        let mut actions: Vec<(String, bool, CamAction)> = vec![
+            (rec_label, true, CamAction::Record),
+            (
+                if self.client.mirror() {
+                    "Mirror ✓".to_string()
+                } else {
+                    "Mirror".to_string()
+                },
+                false,
+                CamAction::Mirror,
+            ),
+            (
+                match self.fit_mode {
+                    FitMode::Fit => "Fit".to_string(),
+                    FitMode::Fill => "Fill".to_string(),
+                },
+                false,
+                CamAction::Fit,
+            ),
+            (
+                if self.paused { "Resume" } else { "Pause" }.to_string(),
+                false,
+                CamAction::Pause,
+            ),
+        ];
+        if caps.torch_available {
+            actions.push((
+                if self.client.torch_on() {
+                    "Torch ✓".to_string()
+                } else {
+                    "Torch".to_string()
+                },
+                false,
+                CamAction::Torch,
+            ));
+        }
+        if caps.cameras.len() > 1 {
+            actions.push((
+                if facing == "front" {
+                    "Use back".to_string()
+                } else {
+                    "Use front".to_string()
+                },
+                false,
+                CamAction::SwitchCam,
+            ));
+        }
+        if !caps.profiles.is_empty() {
+            actions.push(("Quality".to_string(), false, CamAction::Quality));
+        }
+        actions.push((
+            if self.fullscreen { "Exit full" } else { "Full" }.to_string(),
+            false,
+            CamAction::Full,
+        ));
+        if self.rotation_offset != 0 {
+            actions.push((
+                format!("↻ {}", self.rotation_offset),
+                false,
+                CamAction::RotReset,
+            ));
+        }
+        actions.push(("Rotate".to_string(), false, CamAction::Rotate));
+        actions.push(("Disconnect".to_string(), false, CamAction::Disconnect));
+
+        // Greedy wrap: rows may span at most the stage width (minus a 24pt
+        // gutter each side). Pill estimate: ~6.8pt per char + 30pt chrome.
+        let max_row_w = (stage.width() - 48.0).max(320.0);
+        let mut rows: Vec<Vec<(String, bool, CamAction)>> = vec![Vec::new()];
+        let mut row_w = 28.0; // frame inner margin
+        for action in actions {
+            let w = action.0.chars().count() as f32 * 6.8 + 30.0 + 8.0;
+            if row_w + w > max_row_w && !rows.last().unwrap().is_empty() {
+                rows.push(Vec::new());
+                row_w = 28.0;
+            }
+            row_w += w;
+            rows.last_mut().unwrap().push(action);
+        }
+        let row_count = rows.len();
+
         let bar = egui::Area::new(egui::Id::new("camera-controls"))
             .pivot(egui::Align2::CENTER_BOTTOM)
             .fixed_pos(dock_pos)
@@ -494,98 +604,34 @@ impl CameraView {
                 .corner_radius(egui::CornerRadius::same((26.0) as u8))
                 .inner_margin(egui::Margin::symmetric(14, 8))
                 .show(ui, |ui| {
-                    ui.horizontal_centered(|ui| {
-                        let recording = self.client.recording_active();
-                        let rec_label = if recording {
-                            match self.client.recording_started_at() {
-                                Some(at) => {
-                                    let secs = at.elapsed().as_secs();
-                                    format!("● Rec {:02}:{:02}", secs / 60, secs % 60)
-                                }
-                                None => "● Rec…".to_string(),
-                            }
-                        } else {
-                            "Record".to_string()
-                        };
-                        if pill_accent(ui, &rec_label, recording) {
-                            self.client.toggle_recording();
-                        }
-                        if pill(
-                            ui,
-                            if self.client.mirror() {
-                                "Mirror ✓"
-                            } else {
-                                "Mirror"
-                            },
-                        ) {
-                            self.client.toggle_mirror();
-                        }
-                        let fit_label = match self.fit_mode {
-                            FitMode::Fit => "Fit",
-                            FitMode::Fill => "Fill",
-                        };
-                        if pill(ui, fit_label) {
-                            self.fit_mode = match self.fit_mode {
-                                FitMode::Fit => FitMode::Fill,
-                                FitMode::Fill => FitMode::Fit,
-                            };
-                        }
-                        if pill(ui, if self.paused { "Resume" } else { "Pause" }) {
-                            self.paused = !self.paused;
-                        }
-                        if caps.torch_available
-                            && pill(
-                                ui,
-                                if self.client.torch_on() {
-                                    "Torch ✓"
+                    ui.style_mut().spacing.item_spacing = egui::vec2(8.0, 6.0);
+                    for row in &rows {
+                        ui.horizontal_centered(|ui| {
+                            for (label, accent, action) in row {
+                                let clicked = if *accent {
+                                    pill_accent(ui, label, recording)
                                 } else {
-                                    "Torch"
-                                },
-                            )
-                        {
-                            self.client.toggle_torch();
-                        }
-                        if caps.cameras.len() > 1 {
-                            let label = if facing == "front" {
-                                "Use back"
-                            } else {
-                                "Use front"
-                            };
-                            if pill(ui, label) {
-                                self.client.switch_camera();
+                                    pill(ui, label)
+                                };
+                                if clicked {
+                                    self.run_cam_action(*action);
+                                }
                             }
-                        }
-                        if !caps.profiles.is_empty() && pill(ui, "Quality") {
-                            self.picking_quality = !self.picking_quality;
-                        }
-                        if pill(ui, if self.fullscreen { "Exit full" } else { "Full" }) {
-                            self.fullscreen = !self.fullscreen;
-                            ui.ctx()
-                                .send_viewport_cmd(egui::ViewportCommand::Fullscreen(
-                                    self.fullscreen,
-                                ));
-                        }
-                        if self.rotation_offset != 0 && pill(ui, format!("↻ {}", self.rotation_offset).as_str()) {
-                            self.rotation_offset = 0;
-                        }
-                        if pill(ui, "Rotate") {
-                            self.rotation_offset = (self.rotation_offset + 90) % 360;
-                        }
-                        if pill(ui, "Disconnect") {
-                            self.client.stop();
-                        }
-                    });
+                        });
+                    }
                 });
         });
 
         // Quality / resolution picker above the bar.
         if self.picking_quality {
+            let picker_y = (stage.bottom()
+                - 14.0
+                - (row_count as f32 * 40.0 + 8.0)
+                - 8.0)
+                .max(stage.top() + 40.0);
             let picker = egui::Area::new(egui::Id::new("camera-quality"))
                 .pivot(egui::Align2::CENTER_BOTTOM)
-                .fixed_pos(Pos2::new(
-                    stage.center().x,
-                    (stage.bottom() - 80.0).max(stage.top() + 40.0),
-                ))
+                .fixed_pos(Pos2::new(stage.center().x, picker_y))
                 .order(egui::Order::Foreground);
             picker.show(ui.ctx(), |ui| {
                 egui::Frame::default()
@@ -640,6 +686,33 @@ impl CameraView {
                             });
                     });
             });
+        }
+    }
+
+    /// Run a dock action; keeps the wrap-layout rendering loop free of
+    /// per-action branching.
+    fn run_cam_action(&mut self, action: CamAction) {
+        match action {
+            CamAction::Record => self.client.toggle_recording(),
+            CamAction::Mirror => self.client.toggle_mirror(),
+            CamAction::Fit => {
+                self.fit_mode = match self.fit_mode {
+                    FitMode::Fit => FitMode::Fill,
+                    FitMode::Fill => FitMode::Fit,
+                };
+            }
+            CamAction::Pause => self.paused = !self.paused,
+            CamAction::Torch => self.client.toggle_torch(),
+            CamAction::SwitchCam => self.client.switch_camera(),
+            CamAction::Quality => self.picking_quality = !self.picking_quality,
+            CamAction::Full => {
+                self.fullscreen = !self.fullscreen;
+                self.egui_ctx
+                    .send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+            }
+            CamAction::RotReset => self.rotation_offset = 0,
+            CamAction::Rotate => self.rotation_offset = (self.rotation_offset + 90) % 360,
+            CamAction::Disconnect => self.client.stop(),
         }
     }
 

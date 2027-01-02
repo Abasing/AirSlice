@@ -257,9 +257,11 @@ pub enum Sheet {
 }
 
 fn sheet_shell(app: &mut AirSliceApp, ui: &mut egui::Ui, sheet: Sheet) {
+    // Host renders its own status header (icon + badge) inside the body — a
+    // generic title above it appeared twice on the card.
     let title = match sheet {
-        Sheet::Host => "Share from This PC",
-        Sheet::Settings => "Settings",
+        Sheet::Host => None,
+        Sheet::Settings => Some("Settings"),
     };
     // Dim overlay + Esc/backdrop close.
     if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -281,14 +283,18 @@ fn sheet_shell(app: &mut AirSliceApp, ui: &mut egui::Ui, sheet: Sheet) {
             }
         });
     let _ = dim;
-    egui::Area::new(egui::Id::new(title))
-        .order(egui::Order::Foreground)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .show(ui, |ui| {
-            widgets::modal_frame().show(ui, |ui| {
-                ui.set_min_width(560.0);
-                ui.set_max_width(560.0);
-                ui.vertical(|ui| {
+    egui::Area::new(egui::Id::new(match sheet {
+        Sheet::Host => "host-sheet",
+        Sheet::Settings => "settings-sheet",
+    }))
+    .order(egui::Order::Foreground)
+    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+    .show(ui, |ui| {
+        widgets::modal_frame().show(ui, |ui| {
+            ui.set_min_width(560.0);
+            ui.set_max_width(560.0);
+            ui.vertical(|ui| {
+                if let Some(title) = title {
                     ui.label(
                         egui::RichText::new(title)
                             .size(T_BRAND)
@@ -296,13 +302,14 @@ fn sheet_shell(app: &mut AirSliceApp, ui: &mut egui::Ui, sheet: Sheet) {
                             .color(TEXT_1),
                     );
                     ui.add_space(12.0);
-                    match sheet {
-                        Sheet::Host => app.ui_host_body(ui),
-                        Sheet::Settings => app.ui_settings_body(ui),
-                    }
-                });
+                }
+                match sheet {
+                    Sheet::Host => app.ui_host_body(ui),
+                    Sheet::Settings => app.ui_settings_body(ui),
+                }
             });
         });
+    });
 }
 
 pub fn host_sheet(app: &mut AirSliceApp, ui: &mut egui::Ui) {

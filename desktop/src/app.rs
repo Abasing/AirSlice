@@ -139,7 +139,17 @@ impl SelftestHarness {
             String,
             bool,
             bool,
-            Option<(String, String, Option<(usize, usize, Vec<u8>)>, u64, String, bool, bool)>,
+            Option<(
+                String,
+                String,
+                Option<(usize, usize, Vec<u8>)>,
+                u64,
+                String,
+                bool,
+                bool,
+                bool,
+                Option<[f32; 4]>,
+            )>,
         )>,
     ) {
         if self.last_sample.elapsed() < Duration::from_millis(500) {
@@ -181,13 +191,15 @@ impl SelftestHarness {
             sample["app_screen"] = serde_json::Value::String(screen);
             sample["open_camera_after_connect"] = serde_json::Value::Bool(open_cam_flag);
             sample["camera_viewer_open"] = serde_json::Value::Bool(viewer_open);
-            if let Some((phase, err, frame, decoded, facing, rec_req, rec_open)) = camera {
+            if let Some((phase, err, frame, decoded, facing, rec_req, rec_open, vis, stage)) = camera {
                 sample["camera_phase"] = serde_json::Value::String(phase);
                 sample["camera_error"] = serde_json::Value::String(err);
                 sample["camera_frames_decoded"] = serde_json::json!(decoded);
                 sample["camera_facing"] = serde_json::Value::String(facing);
                 sample["camera_record_requested"] = serde_json::Value::Bool(rec_req);
                 sample["camera_recorder_open"] = serde_json::Value::Bool(rec_open);
+                sample["camera_controls_visible"] = serde_json::Value::Bool(vis);
+                sample["camera_stage_rect_points"] = serde_json::json!(stage);
                 if let Some((w, h, px)) = frame {
                     sample["camera_frame"] =
                         serde_json::json!({"width": w, "height": h, "first_px": px});
@@ -1136,6 +1148,8 @@ impl eframe::App for AirSliceApp {
                     v.client.camera_facing(),
                     rec_req,
                     rec_open,
+                    v.controls_visible,
+                    v.stage_rect.map(|r| [r.left(), r.top(), r.right(), r.bottom()]),
                 )
             });
             self.shared.lock().ok().map(|s| {
@@ -2036,23 +2050,25 @@ impl AirSliceApp {
                 });
 
                 ui.add_space(14.0);
-
-                // Start / stop hosting CTA.
-                let label = if hosting { "Stop Hosting" } else { "Start Hosting" };
-                if hosting {
-                    if uiw::secondary_button(ui, label, 44.0) {
-                        self.stop_host();
-                    }
-                } else if uiw::primary_blue_button(ui, label, 44.0) {
-                    if let Err(err) = self.start_host() {
-                        self.set_status(err);
-                    } else {
-                        let port = self.host.as_ref().map(|h| h.port()).unwrap_or_default();
-                        let count = self.settings.host_folders.len();
-                        self.set_status(format!("Hosting {count} folders on port {port}"));
-                    }
-                }
             });
+
+        // Start / stop hosting CTA — pinned below the scroll area so the
+        // sheet's primary action is visible without scrolling (the scrollable
+        // body is capped at 420px and the CTA used to sit under the fold).
+        let label = if hosting { "Stop Hosting" } else { "Start Hosting" };
+        if hosting {
+            if uiw::secondary_button(ui, label, 44.0) {
+                self.stop_host();
+            }
+        } else if uiw::primary_blue_button(ui, label, 44.0) {
+            if let Err(err) = self.start_host() {
+                self.set_status(err);
+            } else {
+                let port = self.host.as_ref().map(|h| h.port()).unwrap_or_default();
+                let count = self.settings.host_folders.len();
+                self.set_status(format!("Hosting {count} folders on port {port}"));
+            }
+        }
     }
 
     // ---- Settings sheet body ----
