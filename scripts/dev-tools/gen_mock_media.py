@@ -3,7 +3,7 @@
 from PIL import Image, ImageDraw
 import os
 
-OUT = "/home/z/my-project/scripts/mock_media"
+OUT = os.path.join(os.path.dirname(__file__), "mock_media")
 os.makedirs(OUT, exist_ok=True)
 
 colors = [(52, 120, 246), (230, 78, 65), (46, 170, 96), (250, 180, 40),

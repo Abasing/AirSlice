@@ -10,7 +10,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const appJsPath = path.join(__dirname, '..', 'workspace', 'airslice', 'app', 'src', 'main', 'assets', 'web', 'app.js');
+const appJsPath = path.join(__dirname, '..', '..', 'app', 'src', 'main', 'assets', 'web', 'app.js');
 const source = fs.readFileSync(appJsPath, 'utf8');
 
 // Extract the real function body
@@ -24,8 +24,16 @@ const t = {
   streamTruncated: 'The folder listing was cut off mid-transfer — refreshing automatically…'
 };
 
-// Build the function in a sandbox context
-const factory = new Function('t', `return (${fnSource});`);
+// Build the function in a sandbox context. consumeNdjsonStream calls its
+// closure sibling splitGluedRecords (glued-record recovery), so extract that
+// helper too and declare it in the same sandbox scope.
+const helperStart = source.indexOf('function splitGluedRecords(');
+let helperSource = '';
+if (helperStart >= 0) {
+    const helperEnd = source.indexOf('\n    }', helperStart);
+    helperSource = source.slice(helperStart, helperEnd + 6) + '\n';
+}
+const factory = new Function('t', `${helperSource}return (${fnSource});`);
 const consumeNdjsonStream = factory(t);
 
 function ndjsonResponse(lines, { truncateAfterBytes = null } = {}) {

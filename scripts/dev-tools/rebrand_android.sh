@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Rebrand the Android app + web client: com.anasdev.fluxlink -> com.anasdev.airslice
 set -euo pipefail
-cd /home/z/my-project/workspace/airslice
+cd "${AIRSLICE_REPO:-/home/z/my-project/AirSlice}"
 
 # 1. Move the Kotlin package directories to the AirSlice package (idempotent)
 if [ -d app/src/main/java/com/anasdev/fluxlink ]; then

@@ -3,7 +3,7 @@
 # and bump the desktop version 0.1.1 -> 0.1.2 so CI publishes
 # "AirSlice for Windows 0.1.2" with AirSlice-Setup.exe / AirSlice-Windows.zip.
 set -euo pipefail
-cd /home/z/my-project/workspace/airslice
+cd "${AIRSLICE_REPO:-/home/z/my-project/AirSlice}"
 
 files=$(git grep -il fluxlink -- desktop .github/workflows/windows_app.yml | grep -E '\.(rs|toml|md|yml|build)$' || true)
 echo "Rewriting files:"

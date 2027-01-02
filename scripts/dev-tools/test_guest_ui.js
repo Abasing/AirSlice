@@ -17,7 +17,7 @@ const scenario = process.argv[2] || 'healthy';
 const port = Number(process.argv[3] || 8899);
 const base = `http://127.0.0.1:${port}`;
 
-const WEB = '/home/z/my-project/workspace/airslice/app/src/main/assets/web';
+const WEB = path.join(__dirname, '..', '..', 'app', 'src', 'main', 'assets', 'web');
 const html = fs.readFileSync(path.join(WEB, 'index.html'), 'utf8');
 const appJs = fs.readFileSync(path.join(WEB, 'app.js'), 'utf8');
 

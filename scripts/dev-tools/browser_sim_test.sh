@@ -7,7 +7,7 @@ OUT=/tmp/render/sim-$PREFIX
 mkdir -p "$OUT"
 PASS=0; FAIL=0
 
-cd /home/z/my-project/scripts
+cd "$(dirname "$0")"
 MOCK_PORT="$PORT" MOCK_PIN="$PIN" MOCK_UPLOADS="$UPLOADS" python3 mock_airslice_v2.py > /tmp/mock-$PREFIX.log 2>&1 &
 MOCKPID=$!
 sleep 1.2
