@@ -9,6 +9,8 @@ in a headless browser:
   /api/storage        session-gated storage stats
   /api/files          NDJSON listing incl. Arabic/emoji filenames
   /api/search         NDJSON search
+  /download-zip (+ /api/zip alias)  session-gated ZIP of selected
+                      paths or a whole folder — real zip bytes
   /api/upload-request + /api/upload-status + /api/upload  (hyphenated
                       routes — byte-identical to LocalServerEngine's real
                       registration; a guest upload is refused until the
@@ -18,10 +20,13 @@ in a headless browser:
                       approval card): flip a pending request by id
 Env: MOCK_PORT, MOCK_PIN=on|off, MOCK_UPLOADS=on|off
 """
+import io
 import json
 import os
+import pathlib
 import sys
 import uuid
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
@@ -210,7 +215,6 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"success": False, "error": "not found"}, 404)
 
     def serve_asset(self, relpath):
-        import pathlib
         f = pathlib.Path(WEB) / relpath
         if not f.is_file():
             return self._json({"success": False, "error": "Asset missing"}, 404)
@@ -242,7 +246,6 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/icon-192.png":
             return self.serve_asset("icon-192.png")
         if path == "/api/view":
-            import pathlib
             media = pathlib.Path(os.path.join(REPO, "scripts", "dev-tools", "mock_media"))
             imgs = sorted(media.glob("*.jpg")) or sorted(media.glob("*.png"))
             if imgs:
@@ -256,7 +259,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"success": False, "error": "No media"}, 404)
 
         if path == "/api/thumbnail":
-            import pathlib
             media = pathlib.Path(os.path.join(REPO, "scripts", "dev-tools", "mock_media"))
             imgs = sorted(media.glob("*.jpg")) or sorted(media.glob("*.png"))
             if imgs:
@@ -345,6 +347,43 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/clipboard/status":
             return self._json({"mode": "OFF", "latestId": None})
+
+        if path == "/download-zip" or path == "/api/zip":
+            # Batch/folder ZIP download (engine route /download-zip with a
+            # legacy /api/zip alias). Session-gated, repeated `paths` params,
+            # response is a real streamed ZIP attachment.
+            if not self.authenticated():
+                return self._json({"success": False, "error": "Authentication required"}, 401)
+            media = pathlib.Path(os.path.join(REPO, "scripts", "dev-tools", "mock_media"))
+            imgs = sorted(media.glob("*.jpg")) or sorted(media.glob("*.png"))
+            sample = imgs[0].read_bytes() if imgs else b"mock"
+            buf = io.BytesIO()
+            entries = 0
+            wanted = qs.get("paths", [])
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:
+                for p in wanted:
+                    if not p.startswith(ROOT):
+                        continue
+                    rel = p[len(ROOT):].lstrip("/")
+                    for f in FILES:
+                        if f["path"] == p:
+                            z.writestr(rel, sample)
+                            entries += 1
+                    for folder in FOLDERS:
+                        if folder["path"] == p:
+                            prefix = p + "/"
+                            for f in FILES:
+                                if f["path"].startswith(prefix):
+                                    z.writestr(f["path"][len(ROOT):].lstrip("/"), sample)
+                                    entries += 1
+            data = buf.getvalue()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Disposition", 'attachment; filename="AirSlice.zip"')
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
 
         # Static assets
         rel = path.lstrip("/") or "index.html"

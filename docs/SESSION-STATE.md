@@ -98,6 +98,9 @@ Local verification stack (no Android SDK in the sandbox; builds happen in CI):
   browser: pending gate, host approve/deny (via the mock's `/mock/approve`
   and `/mock/deny` stand-ins for the phone's live card), upload completion,
   and the one-approval-consumed rule (`consumeIfApproved` parity).
+- `test_zip_download.py` — end-to-end ZIP batch download in a real browser:
+  select-all, batch bar, confirm modal, real downloaded archive unpacked and
+  verified against the mock corpus, plus the 401 auth gate on the route.
 - `gen_mock_media.py` — generates the mock media corpus.
 - `ci_poll.py`, `ci_logs.py`, `poll_run.sh`, `watch_ci.sh`,
   `validate_ci_changes.py`, `validate_workflows.py` — GitHub Actions
