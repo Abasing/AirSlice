@@ -119,6 +119,25 @@ fn ndjson_listing(path: &str) -> String {
     joined
 }
 
+/// NDJSON stream for /api/search results (same wire shape as a listing).
+fn ndjson_stream(folder_name: &str, path: &str, items: &[serde_json::Value]) -> String {
+    let header = serde_json::json!({
+        "header": true,
+        "folderName": folder_name,
+        "currentPath": path,
+        "parentPath": serde_json::Value::Null,
+        "totalItems": items.len(),
+    });
+    let mut out = vec![header.to_string()];
+    for item in items {
+        out.push(item.to_string());
+    }
+    out.push(serde_json::json!({"done": true}).to_string());
+    let mut joined = out.join("\n");
+    joined.push('\n');
+    joined
+}
+
 /// Percent-decoding for the query values this server consumes.
 fn url_decode(value: &str) -> String {
     let bytes = value.as_bytes();
@@ -283,7 +302,7 @@ fn serve_http(listener: TcpListener, pin: String, camera_port: u16, shutdown: Ar
                 .as_bytes(),
                 None,
             ),
-            ("GET", "/api/files") | ("GET", "/api/search") => {
+            ("GET", "/api/files") => {
                 let target = query
                     .split('&')
                     .find_map(|kv| {
@@ -299,6 +318,86 @@ fn serve_http(listener: TcpListener, pin: String, camera_port: u16, shutdown: Ar
                     ndjson_listing(&target).as_bytes(),
                     None,
                 )
+            }
+            // Guest parity: /api/search streams a RECURSIVE listing filtered
+            // by q (name contains) and type (video|photo|audio) — the real
+            // engine walks the storage tree and emits dirPath per item.
+            ("GET", "/api/search") => {
+                let mut q = String::new();
+                let mut kind = String::new();
+                let mut target = String::new();
+                for kv in query.split('&') {
+                    if let Some((k, v)) = kv.split_once('=') {
+                        match k {
+                            "q" => q = url_decode(v),
+                            "type" => kind = url_decode(v),
+                            "path" => target = url_decode(v),
+                            _ => {}
+                        }
+                    }
+                }
+                let q = q.to_lowercase();
+                let kind = kind.to_lowercase();
+                let mut items: Vec<serde_json::Value> = Vec::new();
+                let roots: Vec<String> = if target.is_empty() {
+                    folder_listing("/")
+                        .iter()
+                        .filter_map(|it| {
+                            it.get("path").and_then(|p| p.as_str()).map(String::from)
+                        })
+                        .collect()
+                } else {
+                    vec![target.clone()]
+                };
+                for root in &roots {
+                    let listing = if root == "/" {
+                        folder_listing("/")
+                    } else {
+                        folder_listing(root)
+                    };
+                    for item in listing {
+                        let name = item
+                            .get("name")
+                            .and_then(|n| n.as_str())
+                            .unwrap_or_default()
+                            .to_lowercase();
+                        if !q.is_empty() && !name.contains(&q) {
+                            continue;
+                        }
+                        if !kind.is_empty() {
+                            let is_dir = item
+                                .get("isDirectory")
+                                .and_then(|d| d.as_bool())
+                                .unwrap_or(false);
+                            let is_video = item
+                                .get("isMediaVideo")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false);
+                            let is_image = item
+                                .get("isMediaImage")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false);
+                            let is_audio = item
+                                .get("mimeType")
+                                .and_then(|m| m.as_str())
+                                .map(|m| m.starts_with("audio/"))
+                                .unwrap_or(false);
+                            let matched = match kind.as_str() {
+                                "video" => is_video,
+                                "photo" => is_image,
+                                "audio" => is_audio,
+                                "folder" => is_dir,
+                                _ => true,
+                            };
+                            if !matched {
+                                continue;
+                            }
+                        }
+                        items.push(item);
+                    }
+                }
+                let body = ndjson_stream("Device storage", &target, &items);
+                respond(&mut stream, "200 OK", "application/x-ndjson", body.as_bytes(), None)
             }
             ("GET", "/api/thumbnail") => {
                 respond(&mut stream, "200 OK", "image/png", &thumbnail_png(), None)

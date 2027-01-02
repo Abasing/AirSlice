@@ -33,7 +33,7 @@ pub fn file_kind(item: &FileItem) -> &'static str {
 
 /// "Storage Home / Internal / …" crumbs (guest app.js 4013-4041).
 fn breadcrumbs_card(app: &mut AirSliceApp, ui: &mut egui::Ui) {
-    let (current_path, parent, item_count, search_active, search_status, query) = app
+    let (current_path, parent, item_count, search_active, search_status, query, search_kind) = app
         .shared
         .lock()
         .map(|s| {
@@ -48,22 +48,21 @@ fn breadcrumbs_card(app: &mut AirSliceApp, ui: &mut egui::Ui) {
                 s.search_active,
                 s.search_status.clone(),
                 s.search_input.clone(),
+                s.search_kind.clone(),
             )
         })
-        .unwrap_or((None, None, 0, false, None, String::new()));
+        .unwrap_or((None, None, 0, false, None, String::new(), None));
 
     ui.horizontal(|ui| {
         ui.style_mut().spacing.item_spacing = egui::vec2(10.0, 0.0);
         // .btn-nav-back: enabled when a parent exists (or a search to leave).
         if widgets::back_button(ui, "Back") {
             if search_active {
-                app.shared.lock().ok().and_then(|mut s| {
-                    s.search_active = false;
-                    s.search_results.clear();
-                    s.search_status = None;
-                    Some(())
-                });
-                app.ctx.request_repaint();
+                // Leaving a streamed search resets the filter pills to All,
+                // like the guest's exitToFolder (app.js 3661-3670).
+                app.filter = 0;
+                app.clear_search_state();
+                app.load_folder(None);
             } else if parent.is_some() {
                 app.load_folder(parent.clone());
             }
@@ -72,7 +71,24 @@ fn breadcrumbs_card(app: &mut AirSliceApp, ui: &mut egui::Ui) {
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.style_mut().spacing.item_spacing = egui::vec2(6.0, 0.0);
             if search_active {
-                let label = if search_status.is_some() {
+                // Kind searches label by pill name, text searches by query
+                // (guest searchSuffixLabel, app.js 3552).
+                let kind_label = search_kind
+                    .as_deref()
+                    .map(|k| match k {
+                        "video" => "Videos",
+                        "photo" => "Photos",
+                        "audio" => "Audio",
+                        _ => "Media",
+                    })
+                    .map(|s| s.to_string());
+                let label = if let Some(kind) = &kind_label {
+                    if search_status.is_some() {
+                        format!("Searching {kind}")
+                    } else {
+                        kind.clone()
+                    }
+                } else if search_status.is_some() {
                     format!("Searching \"{query}\"")
                 } else {
                     format!("Search results for \"{query}\"")
@@ -336,8 +352,9 @@ fn media_card(
         );
     }
 
-    // Play overlay for videos (guest .thumb-play).
-    if item.is_media_video && !hovered {
+    // Play overlay for videos — the guest renders .thumb-play unconditionally
+    // (style.css 2254: no hover rule; it is part of the card's identity).
+    if item.is_media_video {
         let overlay = egui::Rect::from_center_size(stage.center(), egui::vec2(38.0, 38.0));
         stage_painter.circle_filled(
             overlay.center(),

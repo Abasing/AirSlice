@@ -276,8 +276,7 @@ pub fn navbar(app: &mut AirSliceApp, ui: &mut egui::Ui) -> bool {
                 let filters = ["All", "Videos", "Photos", "Audio", "Folders"];
                 for (index, label) in filters.iter().enumerate() {
                     if widgets::filter_pill(ui, label, app.filter == index) {
-                        app.filter = index;
-                        app.ctx.request_repaint();
+                        app.set_filter(index);
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

@@ -70,6 +70,10 @@ pub struct AppShared {
     pub(crate) folder_error: Option<String>,
     pub(crate) search_input: String,
     pub(crate) search_active: bool,
+    /// Active media-kind filter ("video"/"photo"/"audio") — the guest's
+    /// Videos/Photos/Audio pills run streamed type searches, and the query
+    /// box combines with them (app.js 900-905).
+    pub(crate) search_kind: Option<String>,
     pub(crate) search_results: Vec<FileItem>,
     pub(crate) search_status: Option<String>,
     pub(crate) status_line: Option<(String, Instant)>,
@@ -102,6 +106,7 @@ impl AppShared {
             folder_error: None,
             search_input: String::new(),
             search_active: false,
+            search_kind: None,
             search_results: Vec::new(),
             search_status: None,
             status_line: None,
@@ -666,9 +671,65 @@ impl AirSliceApp {
     }
 
     pub(crate) fn start_search(&self) {
+        // Guest handleSearchIntent (app.js 898-906): the query streams with
+        // the active media kind — a typed search under the Videos pill is a
+        // video search for that query.
+        let kind = match self.filter {
+            1 => Some("video"),
+            2 => Some("photo"),
+            3 => Some("audio"),
+            _ => None,
+        };
+        self.begin_streamed_search(kind);
+    }
+
+    /// Media-kind pill: the guest streams a recursive type search from the
+    /// current path (app.js 903-905) instead of filtering the local listing.
+    pub(crate) fn set_filter(&mut self, index: usize) {
+        self.filter = index;
+        match index {
+            1 => self.begin_streamed_search(Some("video")),
+            2 => self.begin_streamed_search(Some("photo")),
+            3 => self.begin_streamed_search(Some("audio")),
+            _ => {
+                // All / Folders: plain listing again — leave any streamed
+                // search (the guest reloads the folder, app.js 906-908).
+                let was_searching = self
+                    .shared
+                    .lock()
+                    .ok()
+                    .map(|s| s.search_active)
+                    .unwrap_or(false);
+                if was_searching {
+                    self.clear_search_state();
+                    self.load_folder(None);
+                }
+            }
+        }
+        self.ctx.request_repaint();
+    }
+
+    /// URL param for a media kind, matching the guest's pill values.
+    fn media_kind_param(kind: Option<&'static str>) -> Option<String> {
+        kind.map(|k| k.to_string())
+    }
+
+    pub(crate) fn clear_search_state(&mut self) {
+        if let Ok(mut state) = self.shared.lock() {
+            state.search_active = false;
+            state.search_kind = None;
+            state.search_results.clear();
+            state.search_status = None;
+            state.generation += 1;
+        }
+        self.ctx.request_repaint();
+    }
+
+    fn begin_streamed_search(&self, kind: Option<&'static str>) {
         let (client, query, from_path, generation) = {
             let mut state = self.shared.lock().unwrap();
             state.search_active = true;
+            state.search_kind = Self::media_kind_param(kind);
             state.search_results.clear();
             state.folder_error = None;
             state.search_status = Some("Scanning".to_string());
@@ -683,11 +744,14 @@ impl AirSliceApp {
                 None => return,
             }
         };
+        let kind_owned = Self::media_kind_param(kind);
         let shared = Arc::clone(&self.shared);
         let ctx = self.ctx.clone();
         self.spawn(move || {
             let mut found = 0usize;
-            match client.search_reader(Some(&query), None, from_path.as_deref()) {
+            let query_ref = if query.is_empty() { None } else { Some(query.as_str()) };
+            let kind_ref = kind_owned.as_deref();
+            match client.search_reader(query_ref, kind_ref, from_path.as_deref()) {
                 Ok(reader) => {
                     for line in reader.lines() {
                         let line = match line {
@@ -1462,7 +1526,19 @@ impl AirSliceApp {
                     .unwrap_or(false)
             {
                 BrowseState::Empty {
-                    message: format!("No files matching \"{query}\""),
+                    message: if let Some(kind) = &state.search_kind {
+                        // Guest filterNoMatches (app.js 3606): type-only
+                        // searches name the filter, not an empty query.
+                        let label = match kind.as_str() {
+                            "video" => "Videos",
+                            "photo" => "Photos",
+                            "audio" => "Audio",
+                            _ => "Media",
+                        };
+                        format!("No {label} found")
+                    } else {
+                        format!("No files matching \"{query}\"")
+                    },
                 }
             } else {
                 BrowseState::Searching {
