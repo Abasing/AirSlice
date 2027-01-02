@@ -56,6 +56,18 @@ top to bottom and you are back to work in minutes instead of an hour.
 - Formal release: same formula, `+100` added. Verify any APK with
   `python3 scripts/dev-tools/verify_apk_version.py <apk> <expected>`.
 
+## 2b. Release channel status (update when PR #3 merges)
+
+Open PR #3 ("Develop", develop → main) is the standing release-merge PR,
+opened and merged by the **maintainer** (PR #1/#2/#4 were all merged by
+Abasing — sessions never click the release merge themselves). On
+2027-01-02 the PR sat unmergeable because main's release merges held
+icon/string resolutions never back-ported; merge `7253fb6` brought main
+into develop with develop verified as the superset (main had zero
+unique strings; its icon art predates the QR-branded set), and PR CI
+went green on it. After the maintainer merges, cut a formal version and
+sync main back if any conflict resolution happened on main.
+
 ## 3. CI map
 
 | Workflow | Trigger | What it does |
