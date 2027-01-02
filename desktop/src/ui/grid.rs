@@ -689,7 +689,8 @@ fn empty_row(ui: &mut egui::Ui, message: &str) {
     });
 }
 
-/// `.perm-warning-card` (style.css 754-771): amber problem card with Retry.
+/// `.perm-warning-card` (style.css 754-785): amber problem card with the
+/// warning icon platter, title, body and Retry.
 fn problem_card(app: &mut AirSliceApp, ui: &mut egui::Ui, message: &str) {
     let retry_target = app.shared.lock().ok().and_then(|s| s.current_path.clone());
     ui.add_space(16.0);
@@ -703,14 +704,51 @@ fn problem_card(app: &mut AirSliceApp, ui: &mut egui::Ui, message: &str) {
         .inner_margin(egui::Margin::symmetric(18, 16))
         .show(ui, |ui| {
             ui.set_max_width(560.0);
-            ui.label(
-                egui::RichText::new("Couldn't load this folder")
-                    .size(13.5)
-                    .strong()
-                    .color(TEXT_1),
-            );
-            ui.add_space(4.0);
-            ui.label(egui::RichText::new(message).size(T_SECONDARY).color(TEXT_2));
+            ui.horizontal(|ui| {
+                ui.style_mut().spacing.item_spacing = egui::vec2(14.0, 0.0);
+                // .perm-warning-icon: 34px rounded platter, amber 16% fill.
+                let (platter, _) =
+                    ui.allocate_exact_size(egui::vec2(34.0, 34.0), Sense::hover());
+                let painter = ui.painter_at(platter);
+                painter.rect_filled(
+                    platter,
+                    egui::CornerRadius::same(10),
+                    Color32::from_rgba_unmultiplied(255, 159, 10, 41),
+                );
+                // Magnifier with an exclamation (guest's warning SVG).
+                let c = platter.center();
+                painter.circle_stroke(
+                    egui::pos2(c.x - 2.0, c.y - 2.0),
+                    5.5,
+                    Stroke::new(1.6, AMBER),
+                );
+                painter.line_segment(
+                    [
+                        egui::pos2(c.x + 1.5, c.y + 1.5),
+                        egui::pos2(c.x + 7.5, c.y + 7.5),
+                    ],
+                    Stroke::new(1.6, AMBER),
+                );
+                painter.line_segment(
+                    [
+                        egui::pos2(c.x - 2.0, c.y - 4.5),
+                        egui::pos2(c.x - 2.0, c.y - 0.5),
+                    ],
+                    Stroke::new(1.6, AMBER),
+                );
+                painter.circle_filled(egui::pos2(c.x - 2.0, c.y + 1.5), 0.9, AMBER);
+                ui.vertical(|ui| {
+                    ui.set_max_width(560.0 - 34.0 - 14.0 - 36.0);
+                    ui.label(
+                        egui::RichText::new("Couldn't load this folder")
+                            .size(13.5)
+                            .strong()
+                            .color(TEXT_1),
+                    );
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new(message).size(T_SECONDARY).color(TEXT_2));
+                });
+            });
             ui.add_space(8.0);
             if widgets::ghost_button(ui, "Retry", 32.0) {
                 app.load_folder(retry_target);

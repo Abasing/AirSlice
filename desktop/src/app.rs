@@ -788,7 +788,41 @@ impl AirSliceApp {
         }
     }
 
-    /// Continue Watching pill: replay the globally last item at its timestamp.
+    /// Continue Watching pill: replay the globally last item FROM its saved
+    /// timestamp (the pill's label promises a resume — launching from 00:00
+    /// while wiping the pointer was the old behavior and contradicted it).
+    pub(crate) fn resume_last(&mut self, key: String) {
+        let (host, path) = ResumeStore::split_key(&key);
+        let Some(entry) = self.resume.get(&host, &path) else {
+            return;
+        };
+        let position = entry.position_sec;
+        let title = entry.title.clone();
+        let hwdec = self.settings.hardware_decode;
+        let url = format!(
+            "{}/api/stream?path={}",
+            host.trim_end_matches('/'),
+            crate::api::escape_url_component(&path)
+        );
+        if let Some(player) = self.player.as_mut() {
+            player.stop();
+        }
+        let mpv_path = resolve_mpv_exe();
+        match MpvPlayer::launch(&mpv_path, &url, &title, Some(position), hwdec) {
+            Ok(player) => {
+                self.player = Some(player);
+                if let Ok(mut state) = self.shared.lock() {
+                    state.now_playing = Some(NowPlaying {
+                        title,
+                        path: path.clone(),
+                        base_url: host.clone(),
+                    });
+                }
+            }
+            Err(err) => self.set_status(format!("Playback failed: {err}")),
+        }
+    }
+
     /// "Start Over" from the resume toast: relaunch from 00:00 and drop the
     /// saved pointer.
     pub(crate) fn start_over(&mut self, key: String) {
@@ -1670,19 +1704,23 @@ impl AirSliceApp {
                 ui.allocate_exact_size(egui::vec2(220.0, height), egui::Sense::click());
             let painter = ui.painter_at(rect);
             painter.rect_filled(rect, uiw::pill_radius(height), WHITE);
+            // The pill is a fixed 220pt: clip the title so "Resume … at 0:12"
+            // never spills past the pill ends (painter.text doesn't clip).
+            let clock = ResumeStore::fmt_clock(entry.position_sec);
+            let mut title = entry.title.clone();
+            let budget = 20;
+            if title.chars().count() > budget {
+                title = title.chars().take(budget).collect::<String>() + "…";
+            }
             painter.text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
-                format!(
-                    "Resume {} at {}",
-                    entry.title,
-                    ResumeStore::fmt_clock(entry.position_sec)
-                ),
+                format!("Resume {title} at {clock}"),
                 egui::FontId::proportional(T_MICRO),
                 INK,
             );
             if response.clicked() {
-                self.start_over(key);
+                self.resume_last(key);
             }
         }
     }
