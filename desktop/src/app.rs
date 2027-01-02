@@ -605,6 +605,9 @@ impl AirSliceApp {
     }
 
     pub(crate) fn load_folder(&self, target: Option<String>) {
+        if std::env::var_os("AIRSLICE_DEBUG_CLICKS").is_some() {
+            eprintln!("[debug-clicks] load_folder enter {:?}", target);
+        }
         let (client, generation) = {
             let mut state = self.shared.lock().unwrap();
             state.loading_folder = true;
@@ -714,7 +717,32 @@ impl AirSliceApp {
         kind.map(|k| k.to_string())
     }
 
+    /// Guest searchClear (app.js 874-882): empty the box and fall back to
+    /// the plain folder listing.
+    pub(crate) fn clear_search_input(&mut self) {
+        if std::env::var_os("AIRSLICE_DEBUG_CLICKS").is_some() {
+            eprintln!("[debug-clicks] clear_search_input enter");
+        }
+        let was_searching = self
+            .shared
+            .lock()
+            .ok()
+            .map(|s| s.search_active)
+            .unwrap_or(false);
+        if let Ok(mut state) = self.shared.lock() {
+            state.search_input.clear();
+        }
+        if was_searching {
+            self.clear_search_state();
+            self.load_folder(None);
+        }
+        self.ctx.request_repaint();
+    }
+
     pub(crate) fn clear_search_state(&mut self) {
+        if std::env::var_os("AIRSLICE_DEBUG_CLICKS").is_some() {
+            eprintln!("[debug-clicks] clear_search_state enter");
+        }
         if let Ok(mut state) = self.shared.lock() {
             state.search_active = false;
             state.search_kind = None;

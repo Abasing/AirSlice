@@ -78,21 +78,26 @@ pub fn sort_dir_button(ui: &mut egui::Ui, ascending: bool) -> bool {
     let size = FILTER_MIN_H;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(size, size), Sense::click());
     if ui.is_rect_visible(rect) {
-        let color = if response.hovered() { TEXT_1 } else { BLUE };
         let painter = ui.painter_at(rect);
-        if response.hovered() {
-            painter.rect_filled(
-                rect,
-                pill_radius(size),
-                Color32::from_rgba_unmultiplied(255, 255, 255, 20),
-            );
-        }
+        // .btn-sort-dir (style.css 611-626): a real button — dark pill fill +
+        // hairline border, blue glyph; hover surface-2. The bare blue arrow
+        // read as a decorative icon, not a control.
+        painter.circle_filled(
+            rect.center(),
+            size / 2.0,
+            if response.hovered() {
+                SURFACE_2
+            } else {
+                Color32::from_rgba_unmultiplied(28, 28, 30, 217)
+            },
+        );
+        painter.circle_stroke(rect.center(), size / 2.0, Stroke::new(0.5, HAIRLINE_STRONG));
         let icon = if ascending {
             Icon::ArrowUp
         } else {
             Icon::ArrowDown
         };
-        Icon::draw(icon, &painter, rect.center(), 14.0, color);
+        Icon::draw(icon, &painter, rect.center(), 13.0, BLUE);
     }
     response.clicked()
 }
@@ -142,6 +147,13 @@ pub fn kbd_chip(ui: &mut egui::Ui) {
         });
 }
 
+/// What the user did inside the capsule this frame.
+pub enum CapsuleEvent {
+    None,
+    Submit,
+    Clear,
+}
+
 /// `.search-input` (style.css 404-436): capsule with a leading magnifier
 /// glyph, trailing kbd chip, hairline border; focus = surface-2 + blue ring.
 pub fn capsule_input(
@@ -150,7 +162,7 @@ pub fn capsule_input(
     hint: &str,
     width: f32,
     id: Option<egui::Id>,
-) -> bool {
+) -> CapsuleEvent {
     let height = SEARCH_MIN_H;
     let frame = egui::Frame::default()
         .fill(Color32::from_rgba_unmultiplied(28, 28, 30, 230))
@@ -187,13 +199,39 @@ pub fn capsule_input(
                     .map(|id| ui.memory(|m| m.focused() == Some(id)))
                     .unwrap_or(false);
                 let edit_response = edit.show(ui).response;
-                kbd_chip(ui);
-                (edit_response, had_focus)
+                // Guest search affordance: while the box has text, the kbd
+                // chip gives way to the clear (×) button (app.js 858-882).
+                let mut cleared = false;
+                if text.is_empty() {
+                    kbd_chip(ui);
+                } else {
+                    let (x_rect, x_resp) = ui.allocate_exact_size(
+                        egui::vec2(16.0, 16.0),
+                        egui::Sense::click(),
+                    );
+                    let xp = x_rect.center();
+                    let painter = ui.painter_at(x_rect);
+                    painter.circle_filled(
+                        xp,
+                        8.0,
+                        if x_resp.hovered() {
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 31)
+                        } else {
+                            Color32::from_rgba_unmultiplied(255, 255, 255, 15)
+                        },
+                    );
+                    Icon::draw(Icon::Close, &painter, xp, 9.0, TEXT_2);
+                    if x_resp.clicked() {
+                        cleared = true;
+                        text.clear();
+                    }
+                }
+                (edit_response, had_focus, cleared)
             })
             .inner
         });
     let response = frame.response;
-    let (edit_response, had_focus) = frame.inner;
+    let (edit_response, had_focus, cleared) = frame.inner;
     // Focus ring painted on top of the finished frame (the guest's blue focus border).
     let focused = id
         .map(|id| ui.memory(|m| m.focused() == Some(id)))
@@ -207,8 +245,15 @@ pub fn capsule_input(
             egui::StrokeKind::Inside,
         );
     }
+    if cleared {
+        return CapsuleEvent::Clear;
+    }
     // Submit on Enter while the field owns (or just owned) keyboard focus.
-    ui.input(|i| i.key_pressed(egui::Key::Enter)) && (had_focus || edit_response.lost_focus())
+    if ui.input(|i| i.key_pressed(egui::Key::Enter)) && (had_focus || edit_response.lost_focus()) {
+        CapsuleEvent::Submit
+    } else {
+        CapsuleEvent::None
+    }
 }
 
 /// `.btn-primary-ios` (style.css 284-314): blue 44px pill.

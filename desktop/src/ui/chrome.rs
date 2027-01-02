@@ -247,14 +247,16 @@ pub fn navbar(app: &mut AirSliceApp, ui: &mut egui::Ui) -> bool {
                         open_camera = true;
                     }
                     let search_width = (ui.available_width() - 8.0).clamp(180.0, 420.0);
-                    if widgets::capsule_input(
+                    match widgets::capsule_input(
                         ui,
                         &mut search,
                         "Search media & files…",
                         search_width,
                         Some(search_id),
                     ) {
-                        app.start_search();
+                        widgets::CapsuleEvent::Submit => app.start_search(),
+                        widgets::CapsuleEvent::Clear => app.clear_search_input(),
+                        widgets::CapsuleEvent::None => {}
                     }
                     app.render_update_pill(ui);
                 });

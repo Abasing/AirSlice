@@ -192,6 +192,13 @@ only in the home dir — recreate it after an environment reset:
    `--ppp` for scaled-layout checks); xdotool needs
    `windowfocus` before `type`/`key`; egui checkbox rects sit at
    footer-right −24px, center y = card bottom − CARD_FOOTER_H/2.
+   CAPTURE-ONLY ARTIFACT: clicking anywhere inside the search capsule's
+   right zone (~screen 940-975, y≈62 — xdotool-inert or not) makes the
+   Vulkan WSI present black from then on (frames shrink to ~3.4 KB).
+   gdb shows the main thread healthy in epoll_wait and the selftest
+   diag keeps recording normal state — the APP is fine, only the
+   presented surface dies. Use the diag (not post-click frames) to
+   verify behavior through that zone, or click other regions.
 
 Desktop UI verified this way so far (commits ae4b8c9 → 865f9cc):
 card-checkbox hover oscillation (clicks fell through to the card),
