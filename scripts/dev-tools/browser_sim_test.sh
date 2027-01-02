@@ -74,12 +74,15 @@ fi
 $AB eval "document.getElementById('login-modal').classList.add('hidden')" >/dev/null 2>&1
 
 # ---- Upload affordance gating ------------------------------------------
+# The real UI never hides the upload button: the host's uploadAllowed
+# flag (engine server-info field) DISABLES it with an explaining tooltip.
+UBTN=$($AB eval "document.getElementById('btn-upload-file').classList.contains('dock-btn-disabled') ? 'disabled' : 'enabled'")
 if [ "$UPLOADS" = "off" ]; then
-  UBTN=$($AB eval "document.getElementById('btn-upload-file').classList.contains('hidden') ? 'hidden' : 'visible'")
-  check "uploads-off: upload dock button hidden" "$UBTN" "hidden"
+  check "uploads-off: upload dock button disabled by host flag" "$UBTN" "disabled"
+  UTITLE=$($AB eval "document.getElementById('btn-upload-file').title")
+  check "uploads-off: disabled button explains why" "$UTITLE" "not accepting"
 else
-  UBTN=$($AB eval "document.getElementById('btn-upload-file').classList.contains('hidden') ? 'hidden' : 'visible'")
-  check "uploads-on: upload dock button visible" "$UBTN" "visible"
+  check "uploads-on: upload dock button enabled" "$UBTN" "enabled"
 fi
 
 # ---- Folder navigation + honest empty state -----------------------------
@@ -98,6 +101,72 @@ sleep 2
 GRIDTEXT=$($AB eval "document.getElementById('grid').innerText")
 check "search: streamed recursive search finds Big Buck Bunny" "$GRIDTEXT" "Big Buck Bunny"
 $AB screenshot "$OUT/5-search.png" >/dev/null 2>&1
+
+# ---- Lightbox viewer: real decode + neighbour navigation -----------------
+# The mock now resolves /api/view and /api/download per path (engine
+# contract), so the lightbox really swaps frames and the download button
+# really streams the clicked file's bytes.
+$AB open "http://127.0.0.1:$PORT/?dir=%2Fstorage%2Femulated%2F0%2FDCIM" >/dev/null 2>&1
+sleep 2
+THUMB=$($AB eval "(()=>{const t=document.querySelector('#grid .item-card .thumb-img');return !t ? 'none' : (t.complete && t.naturalWidth>0 ? 'decoded' : 'broken')})()")
+check "lightbox-pre: grid thumbnail actually decodes" "$THUMB" "decoded"
+
+$AB eval "[...document.querySelectorAll('#grid .item-card')].find(c=>c.innerText.includes('IMG_2027')).click()" >/dev/null 2>&1
+sleep 1.2
+LBVIS=$($AB eval "document.getElementById('lightbox-modal').classList.contains('hidden') ? 'hidden' : 'visible'")
+check "lightbox: opens on image card click" "$LBVIS" "visible"
+LBTITLE=$($AB eval "document.getElementById('lb-title').innerText")
+check "lightbox: title is the clicked file" "$LBTITLE" "IMG_2027"
+LBNAT=$($AB eval "(()=>{const p=document.getElementById('lb-image-player');return p && p.complete && p.naturalWidth>0 ? 'decoded' : 'broken'})()")
+check "lightbox: full preview decodes real bytes" "$LBNAT" "decoded"
+CNT1=$($AB eval "document.getElementById('lb-img-counter').innerText")
+check "lightbox: counter reports all 3 DCIM images" "$CNT1" "/ 3"
+SRC1=$($AB eval "document.getElementById('lb-image-player').src")
+
+$AB click "#lb-btn-next-img" >/dev/null 2>&1
+sleep 1.2
+CNT2=$($AB eval "document.getElementById('lb-img-counter').innerText")
+if [ "$CNT1" != "$CNT2" ]; then
+  echo "PASS  lightbox: next advances the counter"; PASS=$((PASS+1))
+else
+  echo "FAIL  lightbox: next advances the counter"; FAIL=$((FAIL+1))
+fi
+SRC2=$($AB eval "document.getElementById('lb-image-player').src")
+if [ -n "$SRC1" ] && [ "$SRC1" != "$SRC2" ]; then
+  echo "PASS  lightbox: next swaps the frame source"; PASS=$((PASS+1))
+else
+  echo "FAIL  lightbox: next swaps the frame source (src=$SRC2)"; FAIL=$((FAIL+1))
+fi
+NAT2=$($AB eval "(()=>{const p=document.getElementById('lb-image-player');return p.complete && p.naturalWidth>0 ? 'decoded' : 'broken'})()")
+check "lightbox: swapped-in neighbour decodes too" "$NAT2" "decoded"
+
+$AB click "#lb-btn-prev-img" >/dev/null 2>&1
+sleep 1.2
+CNT3=$($AB eval "document.getElementById('lb-img-counter').innerText")
+if [ "$CNT3" = "$CNT1" ]; then
+  echo "PASS  lightbox: prev restores the counter"; PASS=$((PASS+1))
+else
+  echo "FAIL  lightbox: prev restores the counter (CNT1=$CNT1 CNT3=$CNT3)"; FAIL=$((FAIL+1))
+fi
+
+DLHREF=$($AB eval "document.getElementById('lb-btn-download').getAttribute('href')")
+check "lightbox: download button targets /api/download" "$DLHREF" "/api/download?path="
+DLRES=$($AB eval "(()=>{const x=new XMLHttpRequest();x.open('GET',document.getElementById('lb-btn-download').getAttribute('href'),false);x.send(null);return x.status+'|'+(x.getResponseHeader('Content-Disposition')||'').slice(0,10)})()")
+check "download: session fetch returns attachment bytes" "$DLRES" "200|attachment"
+$AB screenshot "$OUT/7-lightbox.png" >/dev/null 2>&1
+
+$AB eval "document.getElementById('lightbox-modal').click()" >/dev/null 2>&1
+sleep 0.5
+LBCLOSED=$($AB eval "document.getElementById('lightbox-modal').classList.contains('hidden') ? 'hidden' : 'visible'")
+check "lightbox: overlay click closes it" "$LBCLOSED" "hidden"
+
+# Engine gates /api/download on the session; the mock mirrors that.
+# In pin-off mode the engine serves an open house (no pairing sheet ever
+# shipped), so the 401 branch only exists when a PIN is required.
+if [ "$PIN" = "on" ]; then
+  NOCOOKIE=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:$PORT/api/download?path=%2Fstorage%2Femulated%2F0%2FDCIM%2FIMG_2027.jpg")
+  check "download: no session is refused (401)" "$NOCOOKIE" "401"
+fi
 
 # ---- Remembered-device resume (Task 5.3) --------------------------------
 # Pairing issued a long-lived device cookie; a fresh page load must

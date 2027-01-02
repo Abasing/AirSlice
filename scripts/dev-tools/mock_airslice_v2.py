@@ -9,6 +9,14 @@ in a headless browser:
   /api/storage        session-gated storage stats
   /api/files          NDJSON listing incl. Arabic/emoji filenames
   /api/search         NDJSON search
+  /api/view           session-gated full image: resolves the requested
+                      path against the shared inventory (403 outside
+                      root, 404 unknown) and serves THAT file's bytes —
+                      same contract as the engine's /api/view
+  /api/thumbnail      session-gated, per-path thumbnail bytes
+  /api/download       session-gated single-file download (engine route:
+                      boundary 403 / missing 404 / real bytes with a
+                      Content-Disposition attachment)
   /download-zip (+ /api/zip alias)  session-gated ZIP of selected
                       paths or a whole folder — real zip bytes
   /api/upload-request + /api/upload-status + /api/upload  (hyphenated
@@ -28,7 +36,7 @@ import sys
 import uuid
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse, parse_qs, quote
 
 REPO = os.environ.get("AIRSLICE_REPO", "/home/z/my-project/AirSlice")
 WEB = os.path.join(REPO, "app/src/main/assets/web")
@@ -74,6 +82,31 @@ FILES = [
     item("song.mp3", "/Music/song.mp3", size=4211520),
     item(".notes.txt", "/Documents/report.txt", size=42),
 ]
+
+
+def find_file(path):
+    """Engine-style resolveWithinStorageRoot for the fixed inventory."""
+    if not path or not path.startswith(ROOT):
+        return None
+    for f in FILES:
+        if f["path"] == path:
+            return f
+    return None
+
+
+def media_bytes_for(path):
+    """Deterministic per-path image bytes so lightbox navigation really
+    swaps content between neighbours (full_N.jpg pool)."""
+    media = pathlib.Path(os.path.join(REPO, "scripts", "dev-tools", "mock_media"))
+    fulls = sorted(media.glob("full_*.jpg"))
+    if not fulls:
+        return None
+    image_paths = [f["path"] for f in FILES if f.get("isMediaImage")]
+    if path in image_paths:
+        pos = image_paths.index(path)
+    else:
+        pos = sum(ord(c) for c in path) % max(len(image_paths), 1)
+    return fulls[pos % len(fulls)].read_bytes()
 
 
 def header_for(path, total, limited=False, diag="ok"):
@@ -246,36 +279,53 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/icon-192.png":
             return self.serve_asset("icon-192.png")
         if path == "/api/view":
-            media = pathlib.Path(os.path.join(REPO, "scripts", "dev-tools", "mock_media"))
-            imgs = sorted(media.glob("*.jpg")) or sorted(media.glob("*.png"))
-            if imgs:
-                body = imgs[0].read_bytes()
-                self.send_response(200)
-                self.send_header("Content-Type", "image/jpeg")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-                return
-            return self._json({"success": False, "error": "No media"}, 404)
+            # Engine contract: session-gated, path resolved within the
+            # storage boundary, the requested file's own bytes come back.
+            if not self.authenticated():
+                return self._json({"success": False, "error": "Authentication required"}, 401)
+            req = qs.get("path", [None])[0]
+            if not req:
+                return self._json({"success": False, "error": "Missing path"}, 404)
+            entry = find_file(req)
+            if entry is None:
+                if not req.startswith(ROOT):
+                    return self._json({"success": False, "error": "Requested path is outside the shared storage boundary"}, 403)
+                return self._json({"success": False, "error": "File not found or unreadable"}, 404)
+            body = media_bytes_for(req)
+            if body is None:
+                return self._json({"success": False, "error": "No media"}, 404)
+            self.send_response(200)
+            self.send_header("Content-Type", entry.get("mimeType") or "image/jpeg")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
 
         if path == "/api/thumbnail":
-            media = pathlib.Path(os.path.join(REPO, "scripts", "dev-tools", "mock_media"))
-            imgs = sorted(media.glob("*.jpg")) or sorted(media.glob("*.png"))
-            if imgs:
-                body = imgs[0].read_bytes()
-                self.send_response(200)
-                self.send_header("Content-Type", "image/jpeg")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-                return
-            return self._json({"success": False, "error": "No thumbnail"}, 404)
+            if not self.authenticated():
+                return self._json({"success": False, "error": "Authentication required"}, 401)
+            req = qs.get("path", [None])[0]
+            if req and find_file(req) is None and not req.startswith(ROOT):
+                return self._json({"success": False, "error": "Requested path is outside the shared storage boundary"}, 403)
+            body = media_bytes_for(req) if req else None
+            if body is None:
+                media = pathlib.Path(os.path.join(REPO, "scripts", "dev-tools", "mock_media"))
+                imgs = sorted(media.glob("*.jpg")) or sorted(media.glob("*.png"))
+                body = imgs[0].read_bytes() if imgs else None
+            if body is None:
+                return self._json({"success": False, "error": "No thumbnail"}, 404)
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
 
         if path == "/api/server-info":
             return self._json({
                 "connectionMode": "WIFI_ROUTER", "deviceName": "SM-S918B",
                 "requirePin": REQUIRE_PIN, "authenticated": True,
-                "language": "en", "isRtl": False, "allowUploads": ALLOW_UPLOADS,
+                "language": "en", "isRtl": False, "uploadAllowed": ALLOW_UPLOADS,
             })
 
         if path == "/auth/check-approval":
@@ -383,6 +433,34 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
+            return
+
+        if path == "/api/download":
+            # Engine route: session-gated single-file download; boundary
+            # escape => 403, unknown => 404, else real bytes as attachment.
+            if not self.authenticated():
+                return self._json({"success": False, "error": "Authentication required"}, 401)
+            req = qs.get("path", [None])[0]
+            if not req:
+                return self._json({"success": False, "error": "Missing path"}, 404)
+            entry = find_file(req)
+            if entry is None:
+                if not req.startswith(ROOT):
+                    return self._json({"success": False, "error": "Requested path is outside the shared storage boundary"}, 403)
+                return self._json({"success": False, "error": "File not found or unreadable"}, 404)
+            body = media_bytes_for(req)
+            if body is None:
+                body = ("mock-bytes-for-" + entry["name"]).encode()
+            mime = entry.get("mimeType") or "application/octet-stream"
+            # RFC 5987 dual form like the engine (zip + file responses):
+            # ASCII fallback + UTF-8 percent-encoded filename*.
+            ascii_name = entry["name"].encode("ascii", "ignore").decode().strip() or "download"
+            self.send_response(200)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Disposition", f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(entry["name"])}')
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
             return
 
         # Static assets
