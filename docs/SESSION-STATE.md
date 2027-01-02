@@ -184,6 +184,9 @@ only in the home dir — recreate it after an environment reset:
    scroll/scrollup/mark`, coordinates are WINDOW-relative (the script
    reads the window geometry). App args: `--fake-phone <pin>`,
    `--fake-camera`, `--selftest <secs> <diag.jsonl>`, `--ppp 1.5`,
+   `--size 860x560` (explicit logical window size — min-layout checks,
+   overrides the harness's fit-to-screen default), `--share <folder>`
+   (pins + starts hosting like the Explorer context menu),
    `--record-at/--switch-at`. `AIRSLICE_DEBUG_CLICKS=1` prints
    open_or_play/toggle_selection branches to /tmp/app-run.log.
 4. Known traps: pkill stale airslice-desktop first; the window is
