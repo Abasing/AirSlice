@@ -99,6 +99,19 @@ GRIDTEXT=$($AB eval "document.getElementById('grid').innerText")
 check "search: streamed recursive search finds Big Buck Bunny" "$GRIDTEXT" "Big Buck Bunny"
 $AB screenshot "$OUT/5-search.png" >/dev/null 2>&1
 
+# ---- Remembered-device resume (Task 5.3) --------------------------------
+# Pairing issued a long-lived device cookie; a fresh page load must
+# silently resume the session instead of demanding the PIN again.
+if [ "$PIN" = "on" ]; then
+  $AB open "http://127.0.0.1:$PORT/" >/dev/null 2>&1
+  sleep 2.5
+  MODAL=$($AB eval "document.getElementById('login-modal').classList.contains('hidden') ? 'hidden' : 'visible'")
+  check "resume: remembered device skips the pairing sheet" "$MODAL" "hidden"
+  GRIDHTML=$($AB eval "document.getElementById('grid').innerText.slice(0,200)")
+  check "resume: grid renders after silent resume" "$GRIDHTML" "DCIM"
+  $AB screenshot "$OUT/6-resumed.png" >/dev/null 2>&1
+fi
+
 echo "----------------------------------------"
 echo "RESULT($PREFIX): PASS=$PASS FAIL=$FAIL"
 kill $MOCKPID 2>/dev/null
