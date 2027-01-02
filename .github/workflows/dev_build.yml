@@ -83,10 +83,14 @@ jobs:
 
           # versionCode grows with every build so dev builds always install
           # over their predecessors and a formal release outranks every dev
-          # build of its base: MAJOR*10M + MINOR*100k + PATCH*100 + devCounter.
+          # build of its base. The patch digit rides the *thousands* slot so
+          # dev builds of the NEXT base outrank the current formal release:
+          # v1.4.1 (release code 10400200) < v1.4.1-dev.1 (10401101) <
+          # v1.4.2 (release 10400300) < v1.4.2-dev.1 (10402101).
           IFS='.' read -r VMAJOR VMINOR VPATCH <<< "$VERSION"
-          [ "${VPATCH:-0}" -gt 99 ] && VPATCH=99
-          VERSION_CODE=$(( VMAJOR*10000000 + VMINOR*100000 + VPATCH*100 + NEXT_N ))
+          [ "${VPATCH:-0}" -gt 999 ] && VPATCH=999
+          [ "${NEXT_N:-1}" -gt 999 ] && { echo "::error::dev counter exhausted for base $VERSION" >&2; exit 1; }
+          VERSION_CODE=$(( VMAJOR*10000000 + VMINOR*100000 + VPATCH*1000 + NEXT_N ))
 
           # 2. Which components changed since the previous development build?
           APP_PATHS="app/ gradle/ gradle.properties gradlew settings.gradle.kts build.gradle.kts"

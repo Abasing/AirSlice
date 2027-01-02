@@ -141,13 +141,15 @@ pub fn download_update(zip_url: &str) -> Result<PathBuf, String> {
     let mut body = res.into_reader();
     let mut file = std::fs::File::create(&zip_path)
         .map_err(|err| format!("Could not write update file: {err}"))?;
-    std::io::copy(&mut body, &mut file)
-        .map_err(|err| format!("Download interrupted: {err}"))?;
+    std::io::copy(&mut body, &mut file).map_err(|err| format!("Download interrupted: {err}"))?;
     drop(file);
 
     // Extract only the payloads we patch: the app exe and mpv.
-    let mut archive = zip::ZipArchive::new(std::fs::File::open(&zip_path).map_err(|err| format!("Could not open update zip: {err}"))?)
-        .map_err(|err| format!("Bad update zip: {err}"))?;
+    let mut archive = zip::ZipArchive::new(
+        std::fs::File::open(&zip_path)
+            .map_err(|err| format!("Could not open update zip: {err}"))?,
+    )
+    .map_err(|err| format!("Bad update zip: {err}"))?;
     for index in 0..archive.len() {
         let mut entry = archive
             .by_index(index)

@@ -2,6 +2,7 @@ package com.abasing.airslice.data
 
 import android.content.Context
 import android.util.Log
+import com.abasing.airslice.data.camera.LiveCameraManager
 import com.abasing.airslice.domain.model.ApprovalStatus
 import com.abasing.airslice.domain.model.ClientActivityType
 import com.abasing.airslice.domain.model.ServerStatus
@@ -33,9 +34,11 @@ import java.util.Collections
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.GZIPOutputStream
+import org.json.JSONObject
 import javax.inject.Inject
 import javax.inject.Singleton
 import com.abasing.airslice.domain.model.AppLanguage
+import com.abasing.airslice.data.repository.SettingsRepositoryImpl
 import com.abasing.airslice.domain.repository.SettingsRepository
 import kotlinx.coroutines.flow.first
 
@@ -56,7 +59,8 @@ class LocalServerEngine @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val hotspotClientTracker: HotspotClientTracker,
     private val mp4TrackAnalyzer: Mp4TrackAnalyzer,
-    private val deviceFolderAccessManager: DeviceFolderAccessManager
+    private val deviceFolderAccessManager: DeviceFolderAccessManager,
+    private val liveCameraManager: com.abasing.airslice.data.camera.LiveCameraManager
 ) {
 
     private var serverSocket: ServerSocket? = null
@@ -119,6 +123,128 @@ class LocalServerEngine @Inject constructor(
         )
     }
 
+    /** Page loads (not API calls) from a blocked device get the dedicated notice. */
+    private fun rawPathSafeIsPageRequest(fullUrl: String): Boolean {
+        val path = fullUrl.substringBefore("?")
+        return path == "/" || path == "/index.html"
+    }
+
+    /**
+     * Self-contained guest-limit page: a new device opening a pinless host
+     * whose concurrency cap is full sees why it cannot connect, mirroring the
+     * blocked-device notice. No scripts, no assets — stands on its own.
+     */
+    private fun sendGuestLimitPage(outputStream: OutputStream, acceptEncoding: String?) {
+        val html = """
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+            <meta charset="UTF-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <title>AirSlice — Guest limit reached</title>
+            <style>
+                :root { color-scheme: dark; }
+                body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+                       background: #000; color: #f5f5f7; font-family: -apple-system, 'Segoe UI', Roboto, sans-serif; }
+                .card { max-width: 420px; margin: 24px; padding: 36px 32px; border-radius: 24px;
+                        background: #101012; border: 1px solid #232326; text-align: center; }
+                .glyph { width: 52px; height: 52px; margin: 0 auto 18px; border-radius: 16px;
+                         background: rgba(255,159,10,.14); display: flex; align-items: center; justify-content: center; }
+                h1 { font-size: 20px; margin: 0 0 8px; font-weight: 700; }
+                p { font-size: 14px; line-height: 1.55; margin: 0; color: #a1a1a6; }
+            </style>
+            </head>
+            <body>
+            <div class="card">
+                <div class="glyph">
+                    <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="#ff9f0a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
+                        <circle cx="9" cy="7" r="4"/>
+                        <path d="M23 21v-2a4 4 0 0 0-3-3.87"/>
+                        <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+                    </svg>
+                </div>
+                <h1>Guest limit reached</h1>
+                <p>The host's limit for connected devices is full right now. Ask the host to disconnect a device, then try again.</p>
+            </div>
+            </body>
+            </html>
+        """.trimIndent()
+        val bodyBytes = html.toByteArray(Charsets.UTF_8)
+        val sb = StringBuilder()
+        sb.append("HTTP/1.1 403 Forbidden\r\n")
+        sb.append("Content-Type: text/html; charset=UTF-8\r\n")
+        sb.append("Content-Length: ").append(bodyBytes.size).append("\r\n")
+        sb.append("Cache-Control: no-cache, no-store, must-revalidate, max-age=0\r\n")
+        sb.append("Connection: close\r\n\r\n")
+        try {
+            outputStream.write(sb.toString().toByteArray(Charsets.ISO_8859_1))
+            outputStream.write(bodyBytes)
+            outputStream.flush()
+        } catch (_: Exception) {
+            // Client already gone — nothing to recover
+        }
+    }
+
+    /**
+     * Self-contained blocked-device page: a blocked guest opening the host URL
+     * sees a clear, styled explanation instead of raw JSON or — worse — the
+     * guest interface. No scripts, no assets: the blocklist gate runs before
+     * any asset route, so this page must stand entirely on its own.
+     */
+    private fun sendBlockedDevicePage(outputStream: OutputStream, acceptEncoding: String?) {
+        val html = """
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+            <meta charset="UTF-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <title>AirSlice — Access blocked</title>
+            <style>
+                :root { color-scheme: dark; }
+                body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+                       background: #000; color: #f5f5f7; font-family: -apple-system, 'Segoe UI', Roboto, sans-serif; }
+                .card { max-width: 420px; margin: 24px; padding: 36px 32px; border-radius: 24px;
+                        background: #101012; border: 1px solid #232326; text-align: center; }
+                .glyph { width: 52px; height: 52px; margin: 0 auto 18px; border-radius: 16px;
+                         background: rgba(255,69,58,.14); display: flex; align-items: center; justify-content: center; }
+                h1 { font-size: 20px; margin: 0 0 8px; font-weight: 700; }
+                p { font-size: 14px; line-height: 1.55; margin: 0; color: #a1a1a6; }
+            </style>
+            </head>
+            <body>
+            <div class="card">
+                <div class="glyph">
+                    <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="#ff453a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+                        <line x1="12" y1="9" x2="12" y2="13"/>
+                        <line x1="12" y1="17" x2="12.01" y2="17"/>
+                    </svg>
+                </div>
+                <h1>Access blocked</h1>
+                <p>This device has been blocked by the host. If you believe this is a mistake, ask them to remove the block, then try pairing again.</p>
+            </div>
+            </body>
+            </html>
+        """.trimIndent()
+        // 403 framing, CRLF-terminated: the keep-alive patcher must find the
+        // header terminator, and the status must not lie about access.
+        val bodyBytes = html.toByteArray(Charsets.UTF_8)
+        val sb = StringBuilder()
+        sb.append("HTTP/1.1 403 Forbidden\r\n")
+        sb.append("Content-Type: text/html; charset=UTF-8\r\n")
+        sb.append("Content-Length: ").append(bodyBytes.size).append("\r\n")
+        sb.append("Cache-Control: no-cache, no-store, must-revalidate, max-age=0\r\n")
+        sb.append("Connection: close\r\n\r\n")
+        try {
+            outputStream.write(sb.toString().toByteArray(Charsets.ISO_8859_1))
+            outputStream.write(bodyBytes)
+            outputStream.flush()
+        } catch (_: Exception) {
+            // Client already gone — nothing to recover
+        }
+    }
+
     private val activeConnections: MutableSet<Closeable> =
         Collections.synchronizedSet(HashSet())
 
@@ -140,6 +266,14 @@ class LocalServerEngine @Inject constructor(
         }
 
         _serverStatus.value = ServerStatus.STARTING
+
+        // Load the concurrency cap at bind time so the enforced limit always
+        // matches what the Settings screen shows when the share went live.
+        scope.launch {
+            val limit = runCatching { settingsRepository.getMaxConcurrentGuests().first() }
+                .getOrDefault(2)
+            connectedSessionManager.setMaxConcurrentGuests(limit)
+        }
         return try {
             // Bind ServerSocket to 0.0.0.0 (wildcard) with 1 MB Receive Buffer
             val socket = ServerSocket()
@@ -339,6 +473,29 @@ class LocalServerEngine @Inject constructor(
                 method.equals("HEAD", ignoreCase = true)
             outputStream.beginRequest(clientAllowsKeepAlive && reusableMethod)
 
+            // Blocklist gate: a blocked guest gets a bare 403 on EVERY request —
+            // before the QR auto-auth, the login page, any asset or API route.
+            // The phone itself can never be blocked, so loopback stays open.
+            // A blocked device gets a stable, structured rejection: API calls
+            // receive JSON with code DEVICE_BLOCKED (guests map it to a clear
+            // "blocked by the host" state instead of a raw Forbidden), and a
+            // page load receives a small dedicated HTML notice rather than the
+            // app shell — hiding the PIN modal in a browser must not conjure
+            // the interface back, and a blocked guest must never see it at all.
+            val isLoopbackRequest = clientIp == "127.0.0.1" || clientIp == "::1"
+            if (!isLoopbackRequest && isClientBlocked(clientIp)) {
+                if (rawPathSafeIsPageRequest(fullUrl)) {
+                    sendBlockedDevicePage(outputStream, acceptEncoding)
+                } else {
+                    sendJsonResponse(
+                        outputStream,
+                        "{\"success\":false,\"code\":\"DEVICE_BLOCKED\",\"error\":\"This device has been blocked by the host\"}",
+                        403, "Forbidden", acceptEncoding
+                    )
+                }
+                return true
+            }
+
             // Method whitelist: the API is read-heavy (GET/HEAD) with exactly two
             // POST endpoints (login, upload). Everything else — PUT, DELETE,
             // TRACE, CONNECT, OPTIONS — has no business on this server.
@@ -366,12 +523,22 @@ class LocalServerEngine @Inject constructor(
             val urlPin = queryParams["pin"]
 
             if (!urlToken.isNullOrBlank() && securityManager.validateToken(urlToken)) {
+                if (isClientTypeBlocked(null, userAgent)) {
+                    sendClientTypeBlocked(outputStream, acceptEncoding)
+                    return true
+                }
                 connectedSessionManager.registerSession(securityManager.sessionToken, clientIp, userAgent)
-                sendRedirectWithCookie(outputStream, "/", securityManager.sessionToken)
+                val rememberToken = securityManager.issueRememberedDevice(clientIp)
+                sendRedirectWithCookie(outputStream, "/", securityManager.sessionToken, rememberToken)
                 return true
             } else if (!urlPin.isNullOrBlank() && securityManager.validatePin(urlPin)) {
+                if (isClientTypeBlocked(null, userAgent)) {
+                    sendClientTypeBlocked(outputStream, acceptEncoding)
+                    return true
+                }
                 connectedSessionManager.registerSession(securityManager.sessionToken, clientIp, userAgent)
-                sendRedirectWithCookie(outputStream, "/", securityManager.sessionToken)
+                val rememberToken = securityManager.issueRememberedDevice(clientIp)
+                sendRedirectWithCookie(outputStream, "/", securityManager.sessionToken, rememberToken)
                 return true
             }
 
@@ -408,6 +575,38 @@ class LocalServerEngine @Inject constructor(
                     return true
                 }
 
+                // Brand assets for the web guest identity (favicon, touch icon,
+                // header logo) generated from the launcher's master artwork.
+                "/favicon.png" -> {
+                    val iconBytes = readAssetFile("web/favicon.png")
+                    if (iconBytes != null) {
+                        sendFileBytesWithCache(outputStream, iconBytes, "image/png")
+                    } else {
+                        send404Response(outputStream, "Asset favicon.png missing")
+                    }
+                    return true
+                }
+
+                "/apple-touch-icon.png" -> {
+                    val iconBytes = readAssetFile("web/apple-touch-icon.png")
+                    if (iconBytes != null) {
+                        sendFileBytesWithCache(outputStream, iconBytes, "image/png")
+                    } else {
+                        send404Response(outputStream, "Asset apple-touch-icon.png missing")
+                    }
+                    return true
+                }
+
+                "/icon-192.png" -> {
+                    val iconBytes = readAssetFile("web/icon-192.png")
+                    if (iconBytes != null) {
+                        sendFileBytesWithCache(outputStream, iconBytes, "image/png")
+                    } else {
+                        send404Response(outputStream, "Asset icon-192.png missing")
+                    }
+                    return true
+                }
+
                 // Public Server Info Endpoint (Active Connection Mode, Device Model, PIN Auth & Active App Language)
                 "/api/server-info" -> {
                     val netState = networkInfoProvider.getNetworkState()
@@ -426,6 +625,14 @@ class LocalServerEngine @Inject constructor(
                     }
                     val isRtl = (langTag == "ar")
 
+                    // Report the real auth state instead of the hardcoded true a
+                    // previous version sent: an unauthenticated probe of this
+                    // endpoint must not read as an already-paired client.
+                    val isLoopbackInfoRequest = clientIp == "127.0.0.1" || clientIp == "::1"
+                    val hasValidCookieForInfo = securityManager.extractSessionTokenFromCookie(cookieHeader ?: "") != null &&
+                        securityManager.isCookieAuthenticated(cookieHeader)
+                    val realAuthState = !reqPin || hasValidCookieForInfo || isLoopbackInfoRequest
+
                     // Per-device send state, polled by the guest every few seconds so
                     // the host's "May send files" switch shows up live in the browser.
                     val normalizedIp = clientIp.trim().removePrefix("::ffff:")
@@ -434,13 +641,27 @@ class LocalServerEngine @Inject constructor(
                     val uploadTrusted = acceptIncoming && normalizedIp in allowedSenders
                     val uploadAllowed = acceptIncoming && (allowedSenders.isEmpty() || uploadTrusted)
 
-                    val json = "{\"connectionMode\":\"$modeName\",\"deviceName\":\"$modelName\",\"requirePin\":$reqPin,\"authenticated\":true,\"language\":\"$langTag\",\"isRtl\":$isRtl,\"uploadAllowed\":$uploadAllowed,\"uploadTrusted\":$uploadTrusted}"
+                    val json = serverInfoJson(
+                        connectionMode = modeName,
+                        deviceName = modelName,
+                        requirePin = reqPin,
+                        authenticated = realAuthState,
+                        language = langTag,
+                        isRtl = isRtl,
+                        uploadAllowed = uploadAllowed,
+                        uploadTrusted = uploadTrusted,
+                        cameraAvailable = liveCameraManager.isRunning
+                    ).toString()
                     sendJsonResponse(outputStream, json, acceptEncoding = acceptEncoding)
                     return true
                 }
 
                 // 1-Tap Connection Request Approval Endpoint
                 "/auth/request-approval" -> {
+                    if (isClientTypeBlocked(null, userAgent)) {
+                        sendClientTypeBlocked(outputStream, acceptEncoding)
+                        return true
+                    }
                     val req = connectionApprovalManager.createApprovalRequest(clientIp, userAgent)
                     val json = "{\"success\":true,\"requestId\":\"${req.requestId}\"}"
                     sendJsonResponse(outputStream, json, acceptEncoding = acceptEncoding)
@@ -449,9 +670,24 @@ class LocalServerEngine @Inject constructor(
 
                 // 1-Tap Connection Poll Status Check
                 "/auth/check-approval" -> {
+                    // The concurrency cap applies to approvals too: a guest the
+                    // host approves while the limit is full gets a structured
+                    // DEVICE_LIMIT answer instead of a session.
+                    if (!connectedSessionManager.canAcceptNewGuest(clientIp)) {
+                        sendJsonResponse(
+                            outputStream,
+                            "{\"status\":\"DENIED\",\"code\":\"DEVICE_LIMIT\",\"error\":\"The host's guest limit is reached\"}",
+                            403, "Forbidden", acceptEncoding
+                        )
+                        return true
+                    }
                     if (!securityManager.requirePinAuth) {
                         connectedSessionManager.registerSession(securityManager.sessionToken, clientIp, userAgent)
-                        sendJsonResponseWithCookie(outputStream, "{\"status\":\"APPROVED\",\"requirePin\":false}", securityManager.sessionToken, acceptEncoding)
+                        val rememberToken = securityManager.issueRememberedDevice(clientIp)
+                        sendJsonResponseWithCookie(
+                            outputStream, "{\"status\":\"APPROVED\",\"requirePin\":false}",
+                            securityManager.sessionToken, acceptEncoding, rememberToken
+                        )
                     } else {
                         val requestId = queryParams["requestId"]
                         if (requestId.isNullOrBlank()) {
@@ -460,7 +696,11 @@ class LocalServerEngine @Inject constructor(
                             val status = connectionApprovalManager.checkApprovalStatus(requestId)
                             if (status == ApprovalStatus.APPROVED) {
                                 connectedSessionManager.registerSession(securityManager.sessionToken, clientIp, userAgent)
-                                sendJsonResponseWithCookie(outputStream, "{\"status\":\"APPROVED\"}", securityManager.sessionToken, acceptEncoding)
+                                val rememberToken = securityManager.issueRememberedDevice(clientIp)
+                                sendJsonResponseWithCookie(
+                                    outputStream, "{\"status\":\"APPROVED\"}",
+                                    securityManager.sessionToken, acceptEncoding, rememberToken
+                                )
                             } else {
                                 sendJsonResponse(outputStream, "{\"status\":\"${status.name}\"}", acceptEncoding = acceptEncoding)
                             }
@@ -479,6 +719,14 @@ class LocalServerEngine @Inject constructor(
                         val bodyText = String(bodyBytes, Charsets.UTF_8)
                         val bodyParams = parseQueryParams(bodyText)
                         val inputPin = bodyParams["pin"] ?: extractJsonField(bodyText, "pin")
+                        val declaredClient = bodyParams["client"] ?: extractJsonField(bodyText, "client")
+
+                        // Client-type gate: a host may restrict pairing to the
+                        // AirSlice app, desktop clients and/or the web guest.
+                        if (isClientTypeBlocked(declaredClient, userAgent)) {
+                            sendClientTypeBlocked(outputStream, acceptEncoding)
+                            return true
+                        }
 
                         // Loopback = this phone's own guest preview. The host trusts
                         // itself, so joining our own share never asks for the PIN.
@@ -513,17 +761,68 @@ class LocalServerEngine @Inject constructor(
                             return true
                         }
 
+                        // Server-enforced concurrency cap: a NEW device cannot
+                        // pair while the configured guest limit is already full.
+                        if (!connectedSessionManager.canAcceptNewGuest(clientIp)) {
+                            sendJsonResponse(
+                                outputStream,
+                                "{\"success\":false,\"code\":\"DEVICE_LIMIT\",\"error\":\"The host's guest limit is reached — disconnect a device and try again\"}",
+                                403, "Forbidden", acceptEncoding
+                            )
+                            return true
+                        }
+
                         loginRateLimiter.clear(clientIp)
                         connectedSessionManager.registerSession(securityManager.sessionToken, clientIp, userAgent)
+                        // Task 5.3: every completed pairing issues a remembered-device
+                        // credential so the NEXT connection skips the code entry. The
+                        // host keeps only the digest; revocation paths cover the rest.
+                        // The phone's own preview (loopback) never pairs, so it never
+                        // consumes one of the eight slots.
+                        val rememberToken = if (isLoopback) null else securityManager.issueRememberedDevice(clientIp)
                         val jsonSuccess = "{\"success\":true,\"message\":\"Pairing successful\"}"
-                        sendJsonResponseWithCookie(outputStream, jsonSuccess, securityManager.sessionToken, acceptEncoding)
+                        sendJsonResponseWithCookie(outputStream, jsonSuccess, securityManager.sessionToken, acceptEncoding, rememberToken)
                     }
                     return true
                 }
 
-                "/api/storage" -> {
-                    val storageJson = fileManager.getStorageStatsJson()
-                    sendJsonResponse(outputStream, storageJson, acceptEncoding = acceptEncoding)
+                // Remembered-device resume (Task 5.3): a guest that paired once
+                // presents its long-lived device token and re-enters the share
+                // without the pairing code. Still a pre-auth endpoint — it IS
+                // the authentication — but gated by blocklist (earlier), client
+                // type and the concurrency cap, exactly like a fresh pairing.
+                "/auth/resume" -> {
+                    val rememberToken = extractRememberedTokenFromCookie(cookieHeader)
+                    if (!rememberToken.isNullOrBlank() &&
+                        securityManager.validateRememberedDevice(clientIp, rememberToken)
+                    ) {
+                        if (isClientTypeBlocked(null, userAgent)) {
+                            sendClientTypeBlocked(outputStream, acceptEncoding)
+                            return true
+                        }
+                        if (!connectedSessionManager.canAcceptNewGuest(clientIp)) {
+                            sendJsonResponse(
+                                outputStream,
+                                "{\"success\":false,\"code\":\"DEVICE_LIMIT\",\"error\":\"The host's guest limit is reached — disconnect a device and try again\"}",
+                                403, "Forbidden", acceptEncoding
+                            )
+                            return true
+                        }
+                        connectedSessionManager.registerSession(securityManager.sessionToken, clientIp, userAgent)
+                        sendJsonResponseWithCookie(
+                            outputStream,
+                            "{\"success\":true,\"resumed\":true}",
+                            securityManager.sessionToken, acceptEncoding
+                        )
+                    } else {
+                        // Identical answer for unknown/expired credentials: no
+                        // oracle for which IPs hold remembered devices.
+                        sendJsonResponse(
+                            outputStream,
+                            "{\"success\":false,\"error\":\"No remembered session for this device — pair again\"}",
+                            401, "Unauthorized", acceptEncoding
+                        )
+                    }
                     return true
                 }
             }
@@ -557,6 +856,15 @@ class LocalServerEngine @Inject constructor(
             }
 
             if (rawPath == "/" || rawPath == "/index.html") {
+                // Pinless shares connect by opening the page itself, so the
+                // concurrency cap applies here: a NEW device opening the host
+                // address while the limit is full gets a clear notice instead
+                // of the guest interface. Devices with an existing session are
+                // never gated (refreshes and reconnects keep working).
+                if (!isAuthenticated && !connectedSessionManager.canAcceptNewGuest(clientIp)) {
+                    sendGuestLimitPage(outputStream, acceptEncoding)
+                    return true
+                }
                 val htmlBytes = readAssetFile("web/index.html")
                 if (htmlBytes != null) {
                     sendCompressibleBytesResponse(outputStream, htmlBytes, "text/html; charset=UTF-8", acceptEncoding, cacheControl = "no-cache, no-store, must-revalidate, max-age=0")
@@ -575,6 +883,152 @@ class LocalServerEngine @Inject constructor(
 
             // 4. Authenticated Request Routing with Real-Time Activity Reporting & File Access Tracking
             when (rawPath) {
+                // Storage stats: behind the auth gate. Nothing in the pairing
+                // bootstrap needs them, and an unauthenticated probe of the
+                // host's port must not read its usage breakdown.
+                "/api/storage" -> {
+                    sendJsonResponse(outputStream, fileManager.getStorageStatsJson(), acceptEncoding = acceptEncoding)
+                    return true
+                }
+
+                // Live Camera capability snapshot for paired desktop clients:
+                // whether the camera stream is up, its TCP port and the
+                // profiles this device's hardware can actually deliver.
+                "/api/camera/info" -> {
+                    sendJsonResponse(outputStream, liveCameraManager.infoJson().toString(), acceptEncoding = acceptEncoding)
+                    return true
+                }
+
+                // Mints the single-use token a paired desktop exchanges for a
+                // camera TCP connection. Being behind the session gate is the
+                // security boundary: an unauthenticated peer can never reach
+                // the camera endpoint.
+                "/api/camera/grant" -> {
+                    if (method.equals("POST", ignoreCase = true)) {
+                        if (!liveCameraManager.isRunning) {
+                            sendJsonResponse(
+                                outputStream,
+                                "{\"success\":false,\"error\":\"Live Camera is not running on this device\"}",
+                                409, "Conflict", acceptEncoding
+                            )
+                            return true
+                        }
+                        val token = liveCameraManager.issueGrant()
+                        if (token == null) {
+                            sendJsonResponse(
+                                outputStream,
+                                "{\"success\":false,\"error\":\"Too many pending camera grants — try again shortly\"}",
+                                429, "Too Many Requests", acceptEncoding
+                            )
+                            return true
+                        }
+                        connectedSessionManager.updateClientActivity(
+                            clientIp,
+                            ClientActivityType.BROWSING,
+                            "Live Camera"
+                        )
+                        val grantJson = org.json.JSONObject().apply {
+                            put("success", true)
+                            put("token", token)
+                            put("port", liveCameraManager.infoJson().optInt("port", 0))
+                            put("expiresMs", com.abasing.airslice.data.camera.LiveCameraGrantManager.TTL_MS)
+                        }
+                        sendJsonResponse(outputStream, grantJson.toString(), acceptEncoding = acceptEncoding)
+                    } else {
+                        sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Method not allowed\"}", 405, "Method Not Allowed", acceptEncoding)
+                    }
+                    return true
+                }
+
+
+                // Browser-guest Live Camera: an MJPEG stream straight from the
+                // camera's analysis surface. WebCodecs is not an option here —
+                // the phone serves plain HTTP and browsers gate that API to
+                // secure contexts — so the guest renders a JPEG preview while
+                // the desktop keeps the full-quality H.264 path. One client
+                // streams at a time; the attach call refuses while a desktop
+                // session owns the camera.
+                "/api/camera/stream" -> withContext(serverDispatchers.heavyTransferDispatcher) {
+                    if (!method.equals("GET", ignoreCase = true)) {
+                        sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Method not allowed\"}", 405, "Method Not Allowed", acceptEncoding)
+                        return@withContext
+                    }
+                    if (!liveCameraManager.isRunning) {
+                        sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Live Camera is not running on this device\"}", 409, "Conflict", acceptEncoding)
+                        return@withContext
+                    }
+                    val sink = GuestMjpegSink(outputStream)
+                    if (!liveCameraManager.attachGuestSink(sink, clientIp)) {
+                        sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Camera is already streaming to another device\"}", 409, "Conflict", acceptEncoding)
+                        return@withContext
+                    }
+                    connectedSessionManager.updateClientActivity(
+                        clientIp,
+                        ClientActivityType.STREAMING_VIDEO,
+                        "Live Camera"
+                    )
+                    try {
+                        val head = "HTTP/1.1 200 OK\r\n" +
+                            "Content-Type: multipart/x-mixed-replace; boundary=airslicecam\r\n" +
+                            "Cache-Control: no-cache, no-store, must-revalidate\r\n" +
+                            "Connection: close\r\n\r\n"
+                        outputStream.write(head.toByteArray())
+                        outputStream.flush()
+                        sink.start()
+                        // Keep the connection (and the guest's camera claim)
+                        // alive until the client leaves or the camera stops.
+                        while (sink.isOpen && liveCameraManager.isRunning) {
+                            Thread.sleep(250)
+                        }
+                    } catch (_: Exception) {
+                        // Socket died: fall through to cleanup.
+                    } finally {
+                        liveCameraManager.detachGuestSink(sink)
+                    }
+                    return@withContext
+                }
+
+                // Guest viewer controls: switch camera, flip the guest stream.
+                "/api/camera/switch" -> withContext(serverDispatchers.fastUiDispatcher) {
+                    if (method.equals("POST", ignoreCase = true) && liveCameraManager.isRunning) {
+                        val target = queryParams["camera"]
+                        liveCameraManager.switchCamera(target)
+                        sendJsonResponse(outputStream, liveCameraManager.infoJson().toString(), acceptEncoding = acceptEncoding)
+                    } else {
+                        sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Live Camera is not running\"}", 409, "Conflict", acceptEncoding)
+                    }
+                    return@withContext
+                }
+
+                "/api/camera/guest-mirror" -> withContext(serverDispatchers.fastUiDispatcher) {
+                    if (method.equals("POST", ignoreCase = true)) {
+                        val mirror = queryParams["mirror"]?.toBooleanStrictOrNull() ?: true
+                        liveCameraManager.setGuestMirror(mirror)
+                        sendJsonResponse(outputStream, "{\"success\":true,\"mirror\":$mirror}", acceptEncoding = acceptEncoding)
+                    } else {
+                        sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Method not allowed\"}", 405, "Method Not Allowed", acceptEncoding)
+                    }
+                    return@withContext
+                }
+
+                // Torch from the guest viewer: the same shared state the phone
+                // tile and the desktop pill drive; refused when the active
+                // lens has no flash unit.
+                "/api/camera/torch" -> withContext(serverDispatchers.fastUiDispatcher) {
+                    if (method.equals("POST", ignoreCase = true) && liveCameraManager.isRunning) {
+                        val on = queryParams["on"]?.toBooleanStrictOrNull() ?: false
+                        if (!liveCameraManager.torchAvailable()) {
+                            sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"This camera has no torch\"}", 409, "Conflict", acceptEncoding)
+                        } else {
+                            liveCameraManager.setTorch(on)
+                            sendJsonResponse(outputStream, "{\"success\":true,\"torch\":$on}", acceptEncoding = acceptEncoding)
+                        }
+                    } else {
+                        sendJsonResponse(outputStream, "{\"success\":false,\"error\":\"Live Camera is not running\"}", 409, "Conflict", acceptEncoding)
+                    }
+                    return@withContext
+                }
+
                 // NDJSON folder listing: header line, one item per line, final done line.
                 // Items stream to the guest as they are read so large folders render
                 // progressively instead of waiting for the whole directory scan.
@@ -940,6 +1394,12 @@ class LocalServerEngine @Inject constructor(
                 }
             }
 
+            // Safety net: flush any response the patcher never recognized as
+            // complete. With well-formed CRLF headers this is a no-op (the
+            // terminator is found mid-write and the buffer drains there), but
+            // it guarantees a handled request can never vanish into the header
+            // buffer — the failure mode that blanked every small thumbnail.
+            outputStream.finishRequest()
             return true
         } catch (_: java.net.SocketTimeoutException) {
             // Idle keep-alive read past soTimeout — quiet close
@@ -998,6 +1458,23 @@ class LocalServerEngine @Inject constructor(
             headerBuffer.reset()
         }
 
+        /** Called after each request handler finishes. If the response header's
+         *  terminator was never recognized (a malformed header that predates the
+         *  CRLF fix, or a handler that never wrote one), the whole response would
+         *  still sit in headerBuffer and be silently discarded when the socket
+         *  closes — the guest sees zero bytes for a request the server claims to
+         *  have served. Flushing whatever is buffered verbatim guarantees every
+         *  handled request actually reaches the client. */
+        fun finishRequest() {
+            if (headerBuffer.size() > 0) {
+                val bytes = headerBuffer.toByteArray()
+                headerBuffer.reset()
+                buffering = false
+                out.write(bytes, 0, bytes.size)
+            }
+            buffering = false
+        }
+
         override fun write(b: ByteArray, off: Int, len: Int) {
             if (!buffering) {
                 out.write(b, off, len)
@@ -1038,16 +1515,7 @@ class LocalServerEngine @Inject constructor(
 
         override fun flush() = out.flush()
 
-        private fun findHeaderEnd(bytes: ByteArray): Int {
-            var i = 0
-            while (i + 3 < bytes.size) {
-                if (bytes[i] == CR && bytes[i + 1] == LF && bytes[i + 2] == CR && bytes[i + 3] == LF) {
-                    return i
-                }
-                i++
-            }
-            return -1
-        }
+        private fun findHeaderEnd(bytes: ByteArray): Int = HttpHeaderFraming.findHeaderEnd(bytes)
 
         private fun isReusableFraming(headerText: String): Boolean {
             val lower = headerText.lowercase(Locale.ROOT)
@@ -1065,9 +1533,7 @@ class LocalServerEngine @Inject constructor(
         }
 
         companion object {
-            private val CR: Byte = '\r'.code.toByte()
-            private val LF: Byte = '\n'.code.toByte()
-            private val END_OF_HEADER = byteArrayOf(CR, LF, CR, LF)
+            private val END_OF_HEADER = HttpHeaderFraming.END_OF_HEADER
             private val CONNECTION_CLOSE_REGEX = Regex(
                 "Connection:\\s*close",
                 RegexOption.IGNORE_CASE
@@ -1357,15 +1823,21 @@ class LocalServerEngine @Inject constructor(
             val fileName = file.name
             val encodedFileName = java.net.URLEncoder.encode(fileName, "UTF-8").replace("+", "%20")
             val dispositionType = if (isInline) "inline" else "attachment"
-            val headers = """
-                HTTP/1.1 200 OK
-                Content-Type: $mimeType
-                Content-Length: ${file.length()}
-                Content-Disposition: $dispositionType; filename="$fileName"; filename*=UTF-8''$encodedFileName
-                Cache-Control: $cacheControl
-                Connection: close
 
-            """.trimIndent() + "\r\n"
+            // Header bytes must be CRLF-terminated and free of the leading newline
+            // the old raw-string template emitted. The keep-alive patcher delimits
+            // headers with CRLFCRLF: LF-only lines made findHeaderEnd miss the
+            // terminator, so every response smaller than its 16 KB header window
+            // (256 px WebP thumbnails, small text views, small downloads) stayed
+            // buffered until the request ended and was then discarded — the guest
+            // browser received zero bytes and rendered fallback icons instead of
+            // thumbnails. HttpHeaderFraming keeps the framing valid by construction.
+            val headers = HttpHeaderFraming.buildFileResponseHeaders(
+                mimeType = mimeType,
+                contentLength = file.length(),
+                contentDisposition = "$dispositionType; filename=\"$fileName\"; filename*=UTF-8''$encodedFileName",
+                cacheControl = cacheControl
+            )
 
             outputStream.write(headers.toByteArray(Charsets.UTF_8))
             if (isHeadRequest) return@withContext
@@ -1527,6 +1999,32 @@ class LocalServerEngine @Inject constructor(
         }
     }
 
+    /**
+     * Small binary asset (PNG brand icons): CRLF-framed via HttpHeaderFraming
+     * with long-lived caching — these bytes are generated from the master
+     * artwork and effectively never change for a given build.
+     */
+    private fun sendFileBytesWithCache(
+        outputStream: OutputStream,
+        bytes: ByteArray,
+        mimeType: String,
+        cacheControl: String = "public, max-age=604800"
+    ) {
+        val headers = HttpHeaderFraming.buildFileResponseHeaders(
+            mimeType = mimeType,
+            contentLength = bytes.size.toLong(),
+            contentDisposition = "inline",
+            cacheControl = cacheControl
+        )
+        try {
+            outputStream.write(headers.toByteArray(Charsets.ISO_8859_1))
+            outputStream.write(bytes)
+            outputStream.flush()
+        } catch (_: Exception) {
+            // Client disconnected mid-asset — nothing to recover
+        }
+    }
+
     private fun sendCompressibleBytesResponse(
         outputStream: OutputStream,
         bytes: ByteArray,
@@ -1554,7 +2052,8 @@ class LocalServerEngine @Inject constructor(
         statusCode: Int = 200,
         statusText: String = "OK",
         cookieToken: String? = null,
-        cacheControl: String = "no-cache, no-store, must-revalidate, max-age=0"
+        cacheControl: String = "no-cache, no-store, must-revalidate, max-age=0",
+        extraCookieAttribute: String? = null
     ) {
         try {
             val baos = ByteArrayOutputStream()
@@ -1572,7 +2071,10 @@ class LocalServerEngine @Inject constructor(
             if (cookieToken != null) {
                 sb.append("Set-Cookie: ").append(SecurityManager.COOKIE_NAME).append("=").append(cookieToken).append("; Path=/; SameSite=Lax; HttpOnly\r\n")
             }
-                        sb.append("Cache-Control: ").append(cacheControl).append("\r\n")
+            if (extraCookieAttribute != null) {
+                sb.append("Set-Cookie: ").append(extraCookieAttribute).append("\r\n")
+            }
+            sb.append("Cache-Control: ").append(cacheControl).append("\r\n")
             sb.append("Pragma: no-cache\r\n")
             sb.append("Expires: 0\r\n")
             sb.append("Connection: close\r\n\r\n")
@@ -1605,11 +2107,19 @@ class LocalServerEngine @Inject constructor(
         outputStream.flush()
     }
 
-    private fun sendRedirectWithCookie(outputStream: OutputStream, redirectUrl: String, sessionToken: String) {
+    private fun sendRedirectWithCookie(
+        outputStream: OutputStream,
+        redirectUrl: String,
+        sessionToken: String,
+        rememberedToken: String? = null
+    ) {
         val sb = StringBuilder()
         sb.append("HTTP/1.1 302 Found\r\n")
         sb.append("Location: ").append(redirectUrl).append("\r\n")
         sb.append("Set-Cookie: ").append(SecurityManager.COOKIE_NAME).append("=").append(sessionToken).append("; Path=/; SameSite=Lax; HttpOnly\r\n")
+        if (rememberedToken != null) {
+            sb.append("Set-Cookie: ").append(rememberedCookieAttribute(rememberedToken)).append("\r\n")
+        }
         sb.append("Content-Length: 0\r\n")
         sb.append("Connection: close\r\n\r\n")
 
@@ -1621,18 +2131,26 @@ class LocalServerEngine @Inject constructor(
         outputStream: OutputStream,
         json: String,
         sessionToken: String,
-        acceptEncoding: String? = null
+        acceptEncoding: String? = null,
+        rememberedToken: String? = null
     ) {
+        val extraCookie = rememberedToken?.let { rememberedCookieAttribute(it) }
         val bytes = json.toByteArray(Charsets.UTF_8)
         if (acceptEncoding?.contains("gzip", ignoreCase = true) == true && bytes.size > 256) {
-            sendGzipBytesResponse(outputStream, bytes, "application/json; charset=UTF-8", 200, "OK", sessionToken)
+            sendGzipBytesResponse(
+                outputStream, bytes, "application/json; charset=UTF-8", 200, "OK",
+                sessionToken, extraCookieAttribute = extraCookie
+            )
         } else {
             val sb = StringBuilder()
             sb.append("HTTP/1.1 200 OK\r\n")
             sb.append("Content-Type: application/json; charset=UTF-8\r\n")
             sb.append("Set-Cookie: ").append(SecurityManager.COOKIE_NAME).append("=").append(sessionToken).append("; Path=/; SameSite=Lax; HttpOnly\r\n")
+            if (extraCookie != null) {
+                sb.append("Set-Cookie: ").append(extraCookie).append("\r\n")
+            }
             sb.append("Content-Length: ").append(bytes.size).append("\r\n")
-                        sb.append("Cache-Control: no-cache, no-store, must-revalidate, max-age=0\r\n")
+            sb.append("Cache-Control: no-cache, no-store, must-revalidate, max-age=0\r\n")
             sb.append("Pragma: no-cache\r\n")
             sb.append("Expires: 0\r\n")
             sb.append("Connection: close\r\n\r\n")
@@ -1886,6 +2404,68 @@ class LocalServerEngine @Inject constructor(
     }
 
     /**
+     * Client-type restriction (Task 6.6): the host may allow only certain
+     * guest kinds. Classification anchors on the User-Agent when it is
+     * unambiguous — AirSlice clients identify themselves explicitly and
+     * browsers are recognizable — and falls back to the declared type from
+     * the request body for unknown agents. The declared label alone is never
+     * treated as proof: a plain HttpURLConnection claiming "android" without
+     * the AirSlice UA marker is classified as a generic web client. This is
+     * a convenience fence, not cryptographic attestation; the enforcement
+     * point (host server) is what the task requires.
+     */
+    private suspend fun isClientTypeBlocked(declaredClient: String?, userAgent: String): Boolean {
+        val lowerUa = userAgent.lowercase()
+        val resolvedType = when {
+            lowerUa.contains("airslice-android") -> "android"
+            lowerUa.contains("airslice-desktop") -> "desktop"
+            lowerUa.contains("mozilla") ||
+                lowerUa.contains("chrome") ||
+                lowerUa.contains("safari") ||
+                lowerUa.contains("firefox") ||
+                lowerUa.contains("edg") ||
+                lowerUa.contains("opr/") -> "web"
+            declaredClient == "android" || declaredClient == "web" || declaredClient == "desktop" -> declaredClient
+            else -> "web"
+        }
+        val allowed = runCatching {
+            settingsRepository.getAllowedClientTypes().first()
+        }.getOrDefault(SettingsRepositoryImpl.DEFAULT_CLIENT_TYPES)
+        return resolvedType !in allowed
+    }
+
+    private suspend fun sendClientTypeBlocked(
+        outputStream: OutputStream,
+        acceptEncoding: String?
+    ) {
+        sendJsonResponse(
+            outputStream,
+            "{\"success\":false,\"code\":\"CLIENT_TYPE_BLOCKED\",\"error\":\"This client type is not allowed by the host\"}",
+            403, "Forbidden", acceptEncoding
+        )
+    }
+
+    /** Remembered-device cookie reader for the resume endpoint. */
+    private fun extractRememberedTokenFromCookie(cookieHeader: String?): String? {
+        if (cookieHeader.isNullOrBlank()) return null
+        for (cookie in cookieHeader.split(";")) {
+            val parts = cookie.trim().split("=", limit = 2)
+            if (parts.size == 2 && parts[0].trim() == REMEMBERED_COOKIE_NAME) {
+                return parts[1].trim()
+            }
+        }
+        return null
+    }
+
+    /** Cookie attributes for the long-lived remembered-device credential. */
+    private fun rememberedCookieAttribute(token: String): String {
+        // One year: the credential outlives browser restarts on purpose; the
+        // host's revoke paths (block, forget, PIN regeneration) are the
+        // security boundary, not the cookie lifetime.
+        return "$REMEMBERED_COOKIE_NAME=$token; Path=/; SameSite=Lax; HttpOnly; Max-Age=31536000"
+    }
+
+    /**
      * One-tap sign-in gate: when the host requires connection approval, every
      * newly authenticated guest waits for an explicit host tap — unless the
      * device was trusted once, which permanently skips the prompt.
@@ -1900,6 +2480,18 @@ class LocalServerEngine @Inject constructor(
             settingsRepository.getTrustedApprovalIps().first()
         }.getOrDefault(emptySet())
         return normalizedIp !in trusted
+    }
+
+    /**
+     * Blacklist check for the engine's earliest gate: a blocked guest never
+     * reaches the login page or the PIN brute-force limiter — every request
+     * dies with a bare 403 until the host unblocks the address.
+     */
+    private suspend fun isClientBlocked(clientIp: String): Boolean {
+        val normalizedIp = clientIp.trim().removePrefix("::ffff:")
+        return runCatching {
+            settingsRepository.getBlockedClientIps().first().contains(normalizedIp)
+        }.getOrDefault(false)
     }
 
     /**
@@ -1941,11 +2533,79 @@ class LocalServerEngine @Inject constructor(
 
     private val loginRateLimiter = LoginRateLimiter()
 
+    /**
+     * Bridges Live Camera frames into the guest's MJPEG HTTP response.
+     * Frames arrive on the camera analysis thread; a single lock keeps the
+     * multipart stream coherent. A dropped connection flips [isOpen] so the
+     * manager releases the camera claim.
+     */
+    private inner class GuestMjpegSink(private val out: OutputStream) : LiveCameraManager.GuestCameraSink {
+        private val started = java.util.concurrent.atomic.AtomicBoolean(false)
+        @Volatile
+        private var open = true
+
+        override val isOpen: Boolean
+            get() = open
+
+        fun start() {
+            started.set(true)
+        }
+
+        override fun onJpeg(bytes: ByteArray) {
+            if (!open || !started.get()) return
+            try {
+                synchronized(this) {
+                    out.write("--airslicecam\r\nContent-Type: image/jpeg\r\nContent-Length: ${bytes.size}\r\n\r\n".toByteArray())
+                    out.write(bytes)
+                    out.write("\r\n\r\n".toByteArray())
+                    out.flush()
+                }
+            } catch (_: Exception) {
+                open = false
+            }
+        }
+    }
+
     companion object {
         private const val MAX_REQUEST_HEADERS = 100
         private const val MAX_HEADER_LINE_BYTES = 8 * 1024
 
         /** /api/login bodies carry a pairing code — anything larger is hostile. */
         private const val MAX_LOGIN_BODY_BYTES = 8 * 1024L
+
+        /** Long-lived remembered-device credential cookie (Task 5.3). The
+         *  Android guest and the engine share this literal by contract. */
+        const val REMEMBERED_COOKIE_NAME = "airslice_device"
+
+        /**
+         * Builds the /api/server-info body with JSONObject instead of a
+         * hand-rolled template: the template a Live Camera build shipped
+         * carried a stray quote after the uploadTrusted boolean, and every
+         * client that parses the response failed — the desktop app showed
+         * "Bad server response: Failed to read JSON" and the guest web UI,
+         * which polls this endpoint, stayed blank. Constructing the object
+         * field by field makes that class of quoting bug impossible.
+         */
+        fun serverInfoJson(
+            connectionMode: String,
+            deviceName: String,
+            requirePin: Boolean,
+            authenticated: Boolean,
+            language: String,
+            isRtl: Boolean,
+            uploadAllowed: Boolean,
+            uploadTrusted: Boolean,
+            cameraAvailable: Boolean = false
+        ): JSONObject = JSONObject()
+            .put("connectionMode", connectionMode)
+            .put("deviceName", deviceName)
+            .put("requirePin", requirePin)
+            .put("authenticated", authenticated)
+            .put("language", language)
+            .put("isRtl", isRtl)
+            .put("uploadAllowed", uploadAllowed)
+            .put("uploadTrusted", uploadTrusted)
+            .put("cameraAvailable", cameraAvailable)
+            .put("platform", "android")
     }
 }

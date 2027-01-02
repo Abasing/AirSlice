@@ -1,0 +1,206 @@
+# Visual verification for the Windows desktop client: builds the app, runs
+# it on a real Windows desktop with software OpenGL, and drives it end to
+# end against the in-process fake phone (pairing, media grid, Live Camera
+# stream). Screenshots and the geometry/pointer diagnostic logs are the
+# evidence used to verify layout, input alignment and the camera surface;
+# the workflow fails when the recorded samples show the egui pointer
+# disagreeing with the OS cursor or an invalid screen rect.
+
+name: desktop visual check
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop]
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/desktop-visual.yml'
+
+jobs:
+  windows-shots:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build desktop app
+        working-directory: desktop
+        run: cargo build --release
+
+      - name: Install software OpenGL (mesa llvmpipe)
+        run: |
+          $url = "https://github.com/pal1000/mesa-dist-win/releases/download/24.2.5/mesa3d-24.2.5-release-msvc.7z"
+          curl.exe --retry 5 --retry-delay 3 --location --silent --show-error --fail $url --output mesa.7z
+          & "C:\Program Files\7-Zip\7z.exe" x mesa.7z -omesa -y | Out-Null
+          $exeDir = "desktop\target\release"
+          Copy-Item mesa\x64\*.dll $exeDir -Force
+          Get-ChildItem $exeDir -Filter *.dll | Select-Object -ExpandProperty Name
+
+      - name: Run app scenarios and capture screenshots
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public static class Win32 {
+            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
+          }
+          "@
+          function Click-At([int]$x, [int]$y) {
+            [Win32]::SetCursorPos($x, $y) | Out-Null
+            Start-Sleep -Milliseconds 200
+            [Win32]::mouse_event(0x0002, 0, 0, 0, [UIntPtr]::Zero)  # LEFTDOWN
+            Start-Sleep -Milliseconds 60
+            [Win32]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)  # LEFTUP
+            Start-Sleep -Milliseconds 400
+          }
+          # The runner pops Edge's first-run wizard mid-run and steals the
+          # clicks; kill it and re-focus the app before every click sequence.
+          function Focus-App {
+            Get-Process msedge -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep -Milliseconds 300
+            (New-Object -ComObject WScript.Shell).AppActivate("AirSlice") | Out-Null
+            Start-Sleep -Milliseconds 400
+          }
+
+          $exe = Resolve-Path "desktop\target\release\airslice-desktop.exe"
+          $tmp = $env:RUNNER_TEMP
+          New-Item -ItemType Directory -Force -Path "$tmp\shots" | Out-Null
+
+          function Save-Shot([string]$name) {
+            Start-Sleep -Milliseconds 300
+            $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+            $bmp.Save((Join-Path "$tmp\shots" $name), [System.Drawing.Imaging.ImageFormat]::Png)
+            $g.Dispose(); $bmp.Dispose()
+            Write-Host "saved $name"
+          }
+
+          # Park the cursor inside the window so overlay controls stay awake.
+          function Wake-Cursor { [Win32]::SetCursorPos(400, 300) | Out-Null }
+
+          # --- Scenario 1: fake phone pairing -> media grid ---------------
+          Wake-Cursor
+          $p1 = Start-Process -FilePath $exe -ArgumentList @("--fake-phone", "--selftest", "14", "$tmp\diag-browse.jsonl") -PassThru
+          Start-Sleep -Seconds 5
+          Wake-Cursor
+          Save-Shot "10-browse.png"
+          [Win32]::SetCursorPos(300, 300) | Out-Null
+          Save-Shot "11-browse-cursor300.png"
+          # Click the first media card ("Camera") to enter the folder view.
+          Focus-App
+          Click-At 465 443
+          Save-Shot "12-browse-folder.png"
+          # Back out via the Up chip (top-left of the toolbar).
+          Click-At 310 345
+          Save-Shot "13-browse-back.png"
+          Wait-Process -Id $p1.Id -Timeout 40 -ErrorAction SilentlyContinue
+          if (-not $p1.HasExited) { Stop-Process -Id $p1.Id -Force }
+
+          # --- Scenario 2: fake camera stream -> viewer -------------------
+          Wake-Cursor
+          $p2 = Start-Process -FilePath $exe -ArgumentList @("--fake-phone", "--fake-camera", "--switch-at", "12", "--record-at", "13", "--selftest", "20", "$tmp\diag-camera.jsonl") -PassThru
+          Start-Sleep -Seconds 8
+          Wake-Cursor
+          Save-Shot "20-camera-viewer.png"
+          # The controls hide after 3s idle; a fresh move reveals the dock.
+          [Win32]::SetCursorPos(500, 620) | Out-Null
+          Start-Sleep -Milliseconds 400
+          [Win32]::SetCursorPos(520, 300) | Out-Null
+          Start-Sleep -Milliseconds 700
+          Save-Shot "21-camera-dock.png"
+          [Win32]::SetCursorPos(960, 540) | Out-Null
+          Start-Sleep -Milliseconds 700
+          Save-Shot "22-camera-cursor960.png"
+          # Camera switch + recording fire from the selftest harness itself
+          # (--switch-at / --record-at): deterministic, no OS input quirks.
+          # The switch lands at 12s, the recording opens at 13s and closes at
+          # 17s; shots 23/25 catch both states, 24 catches the pill after.
+          Add-Type -AssemblyName System.Windows.Forms
+          Start-Sleep -Seconds 4
+          Save-Shot "25-camera-switched.png"
+          Start-Sleep -Milliseconds 1600
+          Save-Shot "23-camera-recording.png"
+          Start-Sleep -Seconds 5
+          Save-Shot "24-camera-record-stopped.png"
+          Wait-Process -Id $p2.Id -Timeout 50 -ErrorAction SilentlyContinue
+          if (-not $p2.HasExited) { Stop-Process -Id $p2.Id -Force }
+          # The recording must exist as a finished MP4.
+          $videos = Join-Path $env:USERPROFILE "Videos\AirSlice"
+          # The finalize runs on a worker; poll briefly for the finished file.
+          $rec = $null
+          $deadline = (Get-Date).AddSeconds(15)
+          while ((Get-Date) -lt $deadline -and -not $rec) {
+            $rec = Get-ChildItem $videos -Filter *.mp4 -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (-not $rec) { Start-Sleep -Milliseconds 500 }
+          }
+          if ($rec) {
+            Write-Host "recording landed: $($rec.FullName) ($($rec.Length) bytes)"
+          } else {
+            throw "no recording MP4 was written to $videos"
+          }
+
+          # --- Scenario 3: simulated display scaling ----------------------
+          foreach ($ppp in @("1.25", "1.5")) {
+            Wake-Cursor
+            $p3 = Start-Process -FilePath $exe -ArgumentList @("--ppp", $ppp, "--selftest", "9", "$tmp\diag-ppp-$ppp.jsonl") -PassThru
+            Start-Sleep -Seconds 5
+            Wake-Cursor
+            Save-Shot "3$($ppp.Replace('.', ''))-ppp.png"
+            Wait-Process -Id $p3.Id -Timeout 40 -ErrorAction SilentlyContinue
+            if (-not $p3.HasExited) { Stop-Process -Id $p3.Id -Force }
+          }
+
+          Get-ChildItem "$tmp\diag-*.jsonl" | ForEach-Object {
+            Write-Host "--- $($_.Name) (last sample) ---"
+            Get-Content $_.FullName | Select-Object -Last 1
+          }
+
+      - name: Verify recorded geometry and pointer alignment
+        run: |
+          $failures = @()
+          Get-ChildItem (Join-Path $env:RUNNER_TEMP "diag-*.jsonl") | ForEach-Object {
+            $lines = Get-Content $_.FullName
+            if (-not $lines) { $failures += "$($_.Name): no diagnostics recorded"; return }
+            foreach ($line in $lines) {
+              $s = $line | ConvertFrom-Json
+              $rect = $s.egui_screen_rect_points
+              if (-not $rect -or $rect[2] -le 0 -or $rect[3] -le 0) { $failures += "$($_.Name): egui screen rect invalid: $line"; continue }
+              $cur = $s.os_cursor_pos_px
+              $ptr = $s.egui_pointer_pos_points
+              if ($cur -and $ptr) {
+                $ppp = [double]$s.egui_pixels_per_point
+                $inner = $s.viewport_inner_rect_points
+                # egui reports the pointer in client-relative points; the OS
+                # cursor is screen-space physical. The client origin inside
+                # the window (inner_rect.min) must be the only difference —
+                # anything else is the offset bug, at any display scaling.
+                $dx = [math]::Abs($cur[0] - ($ptr[0] + $inner[0]) * $ppp)
+                $dy = [math]::Abs($cur[1] - ($ptr[1] + $inner[1]) * $ppp)
+                if ($dx -gt 3 -or $dy -gt 3) {
+                  $failures += ("{0}: pointer mismatch os=({1},{2}) egui=({3},{4}) inner_min=({5},{6})" -f $_.Name, $cur[0], $cur[1], $ptr[0], $ptr[1], $inner[0], $inner[1])
+                }
+              }
+            }
+          }
+          if ($failures.Count -gt 0) {
+            $failures | ForEach-Object { Write-Host "FAIL: $_" }
+            throw "$($failures.Count) geometry/pointer failures"
+          }
+          Write-Host "geometry and pointer alignment verified across all scenario logs"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-screenshots
+          path: |
+            ${{ runner.temp }}/shots/*.png
+            ${{ runner.temp }}/diag-*.jsonl
+          if-no-files-found: error

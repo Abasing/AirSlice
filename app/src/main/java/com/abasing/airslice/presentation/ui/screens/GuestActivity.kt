@@ -17,6 +17,8 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -24,6 +26,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.OpenableColumns
 import android.util.Rational
+import android.util.LruCache
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -33,9 +36,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -70,6 +75,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -92,6 +99,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Language
@@ -125,6 +133,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -141,10 +150,12 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -189,19 +200,24 @@ import com.abasing.airslice.BuildConfig
 import com.abasing.airslice.R
 import com.abasing.airslice.data.ActiveServerPort
 import com.abasing.airslice.data.LanDiscoveryScanner
+import com.abasing.airslice.data.LocalServerEngine
 import com.abasing.airslice.data.WatchResumeStore
 import com.abasing.airslice.presentation.ui.theme.AirSliceTheme
 import com.abasing.airslice.presentation.ui.theme.AppColors
 import com.abasing.airslice.presentation.ui.theme.Hairline
+import com.abasing.airslice.presentation.ui.theme.Haptics
 import com.abasing.airslice.presentation.ui.theme.IosBlue
 import com.abasing.airslice.presentation.ui.theme.IosGreen
 import com.abasing.airslice.presentation.ui.theme.IosRed
 import com.abasing.airslice.presentation.ui.theme.Surface1
 import com.abasing.airslice.presentation.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -210,6 +226,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 
 /**
@@ -280,7 +297,14 @@ private data class GuestEntry(
     val path: String,
     val isDirectory: Boolean,
     val formattedSize: String,
-    val mimeType: String
+    val mimeType: String,
+    // Media metadata the host's NDJSON listing already carries (both Android
+    // and Windows hosts send the same fields). Thumbnails and the photo/audio
+    // filters read these instead of re-sniffing names; extension fallbacks
+    // cover older hosts that leave the flags empty.
+    val sizeBytes: Long = 0L,
+    val isMediaImage: Boolean = false,
+    val isMediaVideo: Boolean = false
 )
 
 /** A subtitle sidecar (or picked file) ready to be side-loaded into ExoPlayer. */
@@ -293,6 +317,25 @@ private data class GuestSubtitleTrack(
 private val guestVideoExtensions = setOf("mp4", "mkv", "webm", "avi", "mov", "m4v", "3gp", "ts", "hevc", "mpg", "mpeg")
 
 private val guestSubtitleExtensions = setOf("srt", "vtt", "ass", "ssa")
+
+/** Image types the /api/thumbnail endpoint can actually render. */
+private val guestImageExtensions = setOf("jpg", "jpeg", "png", "webp", "heic", "heif", "bmp", "gif", "dng", "tiff", "tif")
+
+/** Audio types the Media3 guest player streams through /api/stream. */
+private val guestAudioExtensions = setOf("mp3", "flac", "aac", "m4a", "ogg", "oga", "opus", "wav", "wma")
+
+private fun isPhotoEntry(entry: GuestEntry): Boolean {
+    if (entry.isDirectory) return false
+    if (entry.isMediaImage) return true
+    if (entry.mimeType.startsWith("image/")) return true
+    return entry.name.substringAfterLast('.', "").lowercase(Locale.ROOT) in guestImageExtensions
+}
+
+private fun isAudioEntry(entry: GuestEntry): Boolean {
+    if (entry.isDirectory) return false
+    if (entry.mimeType.startsWith("audio/")) return true
+    return entry.name.substringAfterLast('.', "").lowercase(Locale.ROOT) in guestAudioExtensions
+}
 
 private const val MAX_PICKED_SUBTITLE_BYTES = 8 * 1024 * 1024
 
@@ -416,12 +459,22 @@ private class GuestHttpClient {
         // slow link into "connection lost" instead of a slower answer.
         private const val CONNECT_TIMEOUT_MS = 10_000
         private const val READ_TIMEOUT_MS = 30_000
+
+        /** Explicit client identification for the host's client-type gate;
+         *  must match the marker the engine scans for. */
+        private const val USER_AGENT = "AirSlice-Android/1.4"
     }
 
     private var host: String = ""
 
     /** Cookie pair ("airslice_session=...") captured from a successful /api/login. */
     var sessionCookie: String? = null
+        private set
+
+    /** Long-lived remembered-device credential captured at pairing time
+     *  (Task 5.3). The host keeps only its digest; the guest persists the
+     *  plaintext per host so the NEXT connection skips the pairing code. */
+    var rememberToken: String? = null
         private set
 
     fun setHost(rawHost: String) {
@@ -437,7 +490,9 @@ private class GuestHttpClient {
     data class ServerInfo(
         val deviceName: String,
         val requirePin: Boolean,
-        val approvalRequiredHint: Boolean = false
+        val approvalRequiredHint: Boolean = false,
+        /** Host answered with the stable DEVICE_BLOCKED rejection (Task 6.4). */
+        val blocked: Boolean = false
     )
 
     data class LoginResult(
@@ -467,7 +522,33 @@ private class GuestHttpClient {
             if (cookie != null) {
                 sessionCookie = cookie
             }
+            extractRememberedToken(connection)?.let { rememberToken = it }
             code in 200..399
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /**
+     * Remembered-device resume (Task 5.3): presents the token issued at the
+     * previous pairing so the host opens a session WITHOUT the pairing code.
+     * Returns false for unknown/expired credentials — the caller falls back
+     * to the normal PIN phase. Runs on the caller's IO dispatcher.
+     */
+    fun resumeSession(token: String): Boolean {
+        val connection = openConnection("/auth/resume", method = "POST")
+        return try {
+            connection.setRequestProperty("Cookie", rememberCookieHeader(token))
+            val code = connection.responseCode
+            if (code == HttpURLConnection.HTTP_OK) {
+                val cookie = extractSessionCookie(connection)
+                if (cookie != null) sessionCookie = cookie
+                true
+            } else {
+                false
+            }
+        } catch (_: Exception) {
+            false
         } finally {
             connection.disconnect()
         }
@@ -477,6 +558,21 @@ private class GuestHttpClient {
         val connection = openConnection("/api/server-info")
         try {
             val code = connection.responseCode
+            if (code == HttpURLConnection.HTTP_FORBIDDEN) {
+                // A blocklisted device sees 403 on everything, including this
+                // probe. Read the body's stable code so the guest can show
+                // "blocked by the host" instead of a generic network failure.
+                val body = readBodyQuietly(connection.errorStream)
+                val blockedCode = try {
+                    JSONObject(body).optString("code")
+                } catch (_: Exception) {
+                    ""
+                }
+                if (blockedCode == "DEVICE_BLOCKED") {
+                    return ServerInfo(deviceName = "", requirePin = false, blocked = true)
+                }
+                throw IOException("HTTP $code")
+            }
             if (code != HttpURLConnection.HTTP_OK) {
                 throw IOException("HTTP $code")
             }
@@ -500,12 +596,13 @@ private class GuestHttpClient {
             // fields, so JSON logins to a PC host used to always bounce 401.
             connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
             connection.doOutput = true
-            val payload = "pin=" + URLEncoder.encode(pin, "UTF-8")
+            val payload = "pin=" + URLEncoder.encode(pin, "UTF-8") + "&client=android"
             connection.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
 
             val code = connection.responseCode
             if (code == HttpURLConnection.HTTP_OK) {
                 sessionCookie = extractSessionCookie(connection)
+                rememberToken = extractRememberedToken(connection)
                 LoginResult(success = true, error = null)
             } else {
                 // 202 (approval pending) and 2xx bodies ride inputStream; 4xx
@@ -565,6 +662,7 @@ private class GuestHttpClient {
             when (status) {
                 "APPROVED" -> {
                     extractSessionCookie(connection)?.let { sessionCookie = it }
+                    extractRememberedToken(connection)?.let { rememberToken = it }
                     ApprovalPoll(approved = true, denied = false)
                 }
                 "DENIED" -> ApprovalPoll(approved = false, denied = true)
@@ -609,7 +707,10 @@ private class GuestHttpClient {
                                 path = json.optString("path"),
                                 isDirectory = json.optBoolean("isDirectory", false),
                                 formattedSize = json.optString("formattedSize"),
-                                mimeType = json.optString("mimeType")
+                                mimeType = json.optString("mimeType"),
+                                sizeBytes = json.optLong("sizeBytes", 0L),
+                                isMediaImage = json.optBoolean("isMediaImage", false),
+                                isMediaVideo = json.optBoolean("isMediaVideo", false)
                             )
                         }
                     }
@@ -640,14 +741,66 @@ private class GuestHttpClient {
         return baseUrl() + "/api/view?path=" + URLEncoder.encode(path, "UTF-8")
     }
 
+    /**
+     * Cached 256 px WebP preview for images and videos. Android hosts serve
+     * this endpoint with the same session contract as every other API call;
+     * PC hosts answer with a JSON error and the loader falls back to icons.
+     */
+    fun buildThumbnailUrl(path: String): String {
+        return baseUrl() + "/api/thumbnail?path=" + URLEncoder.encode(path, "UTF-8")
+    }
+
     private fun openConnection(pathWithQuery: String, method: String = "GET"): HttpURLConnection {
         val connection = URL(baseUrl() + pathWithQuery).openConnection() as HttpURLConnection
         connection.requestMethod = method
         connection.connectTimeout = CONNECT_TIMEOUT_MS
         connection.readTimeout = READ_TIMEOUT_MS
+        // Client-type identification (Task 6.6): AirSlice hosts classify this
+        // app by its explicit UA marker, so a host restricting guest kinds
+        // keeps letting the AirSlice app in.
+        connection.setRequestProperty("User-Agent", USER_AGENT)
         sessionCookie?.let { connection.setRequestProperty("Cookie", it) }
         return connection
     }
+
+    /**
+     * Thumbnail connections use tighter timeouts than listings: a preview that
+     * takes longer than this is worse than showing the fallback icon, and the
+     * loader cancels abandoned tiles through coroutine cancellation anyway.
+     */
+    fun openConnectionForThumbnail(path: String, connectTimeoutMs: Int, readTimeoutMs: Int): HttpURLConnection {
+        val connection = URL(baseUrl() + "/api/thumbnail?path=" + URLEncoder.encode(path, "UTF-8"))
+            .openConnection() as HttpURLConnection
+        connection.requestMethod = "GET"
+        connection.connectTimeout = connectTimeoutMs
+        connection.readTimeout = readTimeoutMs
+        sessionCookie?.let { connection.setRequestProperty("Cookie", it) }
+        return connection
+    }
+
+    /** Original-bytes image fetch for the full-screen photo viewer pages. */
+    fun openConnectionForFullView(path: String): HttpURLConnection {
+        return openConnection("/api/view?path=" + URLEncoder.encode(path, "UTF-8"))
+    }
+
+    /** Reads the host's long-lived remembered-device cookie from a pairing
+     *  response; the session cookie is handled by [extractSessionCookie]. */
+    private fun extractRememberedToken(connection: HttpURLConnection): String? {
+        val headers = connection.headerFields ?: return null
+        for ((key, values) in headers) {
+            if (key == null || !key.equals("set-cookie", ignoreCase = true)) continue
+            for (value in values) {
+                if (value.startsWith(LocalServerEngine.REMEMBERED_COOKIE_NAME)) {
+                    return value.substringBefore(";").trim()
+                }
+            }
+        }
+        return null
+    }
+
+    /** Cookie header line for the remembered-credential resume call. */
+    private fun rememberCookieHeader(token: String): String =
+        "${LocalServerEngine.REMEMBERED_COOKIE_NAME}=$token"
 
     private fun extractSessionCookie(connection: HttpURLConnection): String? {
         val headers = connection.headerFields ?: return null
@@ -725,6 +878,138 @@ private class GuestHttpClient {
     }
 }
 
+/**
+ * Bounded thumbnail pipeline for the guest browser: fetches the host's cached
+ * 256 px WebP previews through the same authenticated contract as every other
+ * guest API call, decodes them downsampled, and keeps the session's bitmaps in
+ * a size-capped LRU so scrolling a large photo folder neither re-downloads nor
+ * grows without bound. One in-flight request per path — parallel tiles hitting
+ * the same entry coalesce — and abandoned tiles cancel their download so a
+ * fling through a folder does not queue hundreds of requests.
+ */
+private object GuestThumbnailLoader {
+
+    // 256 px WebP previews decode to well under 1 MB; 48 entries cover
+    // several screens of grid while capping memory at a few dozen MB.
+    private const val CACHE_ENTRIES = 48
+    private const val CONNECT_TIMEOUT_MS = 8_000
+    private const val READ_TIMEOUT_MS = 15_000
+    private const val MAX_THUMBNAIL_BYTES = 4 * 1024 * 1024
+
+    private val memoryCache = object : LruCache<String, Bitmap>(CACHE_ENTRIES) {
+        override fun sizeOf(key: String, value: Bitmap): Int = 1
+    }
+    private val inFlight = ConcurrentHashMap<String, Job>()
+
+    fun cached(path: String): Bitmap? = memoryCache.get(path)
+
+    suspend fun load(
+        client: GuestHttpClient,
+        path: String,
+    ): Bitmap? {
+        memoryCache.get(path)?.let { return it }
+        inFlight[path]?.let { it.join(); return memoryCache.get(path) }
+        return withContext(Dispatchers.IO) {
+            val job = coroutineContext[Job]
+            if (job != null) inFlight[path] = job
+            try {
+                fetchAndDecode(client, path)?.also { memoryCache.put(path, it) }
+            } finally {
+                inFlight.remove(path)
+            }
+        }
+    }
+
+    private suspend fun fetchAndDecode(client: GuestHttpClient, path: String): Bitmap? {
+        val connection = client.openConnectionForThumbnail(path, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS)
+        return try {
+            if (connection.responseCode != HttpURLConnection.HTTP_OK) return null
+            val bytes = connection.inputStream.use { input ->
+                // Read with a hard cap: a hostile or broken host advertising a
+                // huge body must not balloon guest memory through thumbnails.
+                val out = ByteArrayOutputStream()
+                val buffer = ByteArray(32 * 1024)
+                while (true) {
+                    coroutineContext.ensureActive()
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    out.write(buffer, 0, read)
+                    if (out.size() > MAX_THUMBNAIL_BYTES) return null
+                }
+                out.toByteArray()
+            }
+            decodeDownsampled(bytes)
+        } catch (_: Exception) {
+            null
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /** Two-pass decode: bounds first, then the largest inSampleSize that still
+     *  fills the target tile without overallocating. */
+    private fun decodeDownsampled(bytes: ByteArray): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+        val target = 512
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= target || bounds.outHeight / (sample * 2) >= target) {
+            sample *= 2
+        }
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    }
+}
+
+/** Loads [entry]'s thumbnail reactively; emits null (placeholder) while in flight
+ *  and on failure so the tile keeps its icon fallback without flashing. */
+@Composable
+private fun rememberGuestThumbnail(client: GuestHttpClient, entry: GuestEntry): Bitmap? {
+    var bitmap by remember(entry.path) { mutableStateOf<Bitmap?>(GuestThumbnailLoader.cached(entry.path)) }
+    LaunchedEffect(entry.path) {
+        if (bitmap == null) {
+            val loaded = GuestThumbnailLoader.load(client, entry.path)
+            if (loaded != null) bitmap = loaded
+        }
+    }
+    return bitmap
+}
+
+/** Per-host remembered-device credentials (Task 5.3). The guest keeps the
+ *  plaintext token it was issued; the host stores only the SHA-256 digest, so
+ *  these preferences alone never grant anything. */
+private const val GUEST_REMEMBERED_PREFS = "airslice_guest_remembered"
+
+private fun rememberedTokenFor(context: Context, host: String): String? {
+    return try {
+        context.getSharedPreferences(GUEST_REMEMBERED_PREFS, Context.MODE_PRIVATE)
+            .getString(host.trim(), null)
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private fun saveRememberedToken(context: Context, host: String, token: String?) {
+    try {
+        val prefs = context.getSharedPreferences(GUEST_REMEMBERED_PREFS, Context.MODE_PRIVATE)
+        if (token.isNullOrBlank()) {
+            prefs.edit { remove(host.trim()) }
+        } else {
+            prefs.edit { putString(host.trim(), token) }
+        }
+    } catch (_: Exception) {
+    }
+}
+
+private fun clearRememberedToken(context: Context, host: String) {
+    saveRememberedToken(context, host, null)
+}
+
 @Composable
 private fun GuestScreen(
     initialConnectHost: String?,
@@ -766,6 +1051,9 @@ private fun GuestScreen(
     var playingEntry by remember { mutableStateOf<GuestEntry?>(null) }
     var resumePositionMs by remember { mutableLongStateOf(0L) }
 
+    // Full-screen photo viewer: the entry tapped in the browser grid/list
+    var photoViewerEntry by remember { mutableStateOf<GuestEntry?>(null) }
+
     // Long-press actions: which entry the Options sheet is open for
     var actionEntry by remember { mutableStateOf<GuestEntry?>(null) }
 
@@ -783,6 +1071,7 @@ private fun GuestScreen(
     val currentPath = pathStack.lastOrNull()
 
     val connectFailedText = stringResource(id = R.string.guest_connect_failed)
+    val deviceBlockedText = stringResource(id = R.string.guest_device_blocked)
     val pinRequiredText = stringResource(id = R.string.guest_pin_required)
     val listingErrorText = stringResource(id = R.string.guest_listing_error)
     val approvalDeniedText = stringResource(id = R.string.guest_approval_denied)
@@ -823,9 +1112,10 @@ private fun GuestScreen(
         }
     }
 
-    // System back walks out of the player first, then up the folder stack
-    BackHandler(enabled = playingEntry != null || pathStack.isNotEmpty()) {
+    // System back walks out of the photo viewer, then the player, then up the folder stack
+    BackHandler(enabled = playingEntry != null || photoViewerEntry != null || pathStack.isNotEmpty()) {
         when {
+            photoViewerEntry != null -> photoViewerEntry = null
             playingEntry != null -> playingEntry = null
             pathStack.isNotEmpty() -> pathStack = pathStack.dropLast(1)
         }
@@ -903,12 +1193,43 @@ private fun GuestScreen(
 
                 val info = withContext(Dispatchers.IO) { client.fetchServerInfo() }
 
+                // A host that blocked this device says so directly instead of
+                // the generic "Connection failed" — the guest gets the same
+                // clear state the web guest receives.
+                if (info.blocked) {
+                    host = targetHost
+                    connectError = deviceBlockedText
+                    return@launch
+                }
+
                 // Loopback = this phone's own share; the host always trusts
                 // itself, so the own-host preview never asks for the PIN.
                 val loopHost = targetHost.substringBefore(":").trim()
                 val isSelfHost = loopHost == "127.0.0.1" || loopHost == "::1"
 
-                if (info.requirePin && targetPin.isBlank() && !isSelfHost) {
+                // Remembered-device resume (Task 5.3): a host this device
+                // paired with before admits it again without the pairing code.
+                // A rejected credential (PIN regenerated, device forgotten) is
+                // dropped and the normal PIN phase runs instead.
+                var resumedFromMemory = false
+                if (info.requirePin && targetToken == null && !isSelfHost) {
+                    val savedToken = rememberedTokenFor(context, targetHost)
+                    if (savedToken != null) {
+                        val resumed = withContext(Dispatchers.IO) { client.resumeSession(savedToken) }
+                        if (resumed) {
+                            // The validated token stays valid; the host does not
+                            // rotate it on resume. (client.rememberToken may hold
+                            // a credential captured from a DIFFERENT host earlier
+                            // in this session — never store it here.)
+                            saveRememberedToken(context, targetHost, savedToken)
+                            resumedFromMemory = true
+                        } else {
+                            clearRememberedToken(context, targetHost)
+                        }
+                    }
+                }
+
+                if (!resumedFromMemory && info.requirePin && targetPin.isBlank() && !isSelfHost) {
                     // Phase 1: show the numbering pad for this host
                     host = targetHost
                     pin = ""
@@ -919,7 +1240,7 @@ private fun GuestScreen(
                     return@launch
                 }
 
-                if (info.requirePin && !isSelfHost) {
+                if (!resumedFromMemory && info.requirePin && !isSelfHost) {
                     val login = withContext(Dispatchers.IO) { client.login(targetPin) }
                     when {
                         login.pendingApproval && login.requestId != null -> {
@@ -967,6 +1288,9 @@ private fun GuestScreen(
                             return@launch
                         }
                     }
+                    // Fresh pairing succeeded: keep the host's remembered-
+                    // device credential so the next connect skips the pad.
+                    client.rememberToken?.let { saveRememberedToken(context, targetHost, it) }
                 }
 
                 host = targetHost
@@ -1066,6 +1390,7 @@ private fun GuestScreen(
             )
         } else {
             BrowserScreen(
+                client = client,
                 deviceName = deviceName ?: "",
                 hostAddress = host,
                 connectionStateText = connectionStateText,
@@ -1096,6 +1421,7 @@ private fun GuestScreen(
                     resumePositionMs = saved?.positionMillis ?: 0L
                     playingEntry = entry
                 },
+                onOpenPhoto = { entry -> photoViewerEntry = entry },
                 onClose = onClose
             )
         }
@@ -1208,6 +1534,16 @@ private fun GuestScreen(
                 playingEntry = null
                 resumePositionMs = 0L
             }
+        )
+    }
+
+    // Full-screen photo viewer with directional swipe/arrow navigation
+    photoViewerEntry?.let { entry ->
+        GuestPhotoViewerDialog(
+            startEntry = entry,
+            photos = entries.filter { isPhotoEntry(it) },
+            client = client,
+            onDismiss = { photoViewerEntry = null }
         )
     }
 }
@@ -1649,6 +1985,40 @@ private fun PinEntrySheet(
                         PinDots(pin = pin)
                     }
 
+                    // Auto-submit (Task 5.2): a complete 4-digit numeric code
+                    // connects on its own — no Connect button to hunt for.
+                    // The submitted flag resets as soon as the code shrinks,
+                    // so fixing a wrong code resubmits automatically, and the
+                    // isConnecting guard makes rapid recompositions inert.
+                    var autoSubmitted by remember { mutableStateOf(false) }
+                    LaunchedEffect(pin, isConnecting) {
+                        if (pin.length < 4) autoSubmitted = false
+                        if (!useTextKeyboard && !isConnecting &&
+                            pin.length == 4 && pin.all { it.isDigit() } && !autoSubmitted
+                        ) {
+                            autoSubmitted = true
+                            onConfirm()
+                        }
+                    }
+                    if (isConnecting) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = AppColors.IosBlue
+                            )
+                            Text(
+                                text = stringResource(id = R.string.guest_connecting),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = AppColors.TextSecondary
+                            )
+                        }
+                    }
+
                     if (!errorText.isNullOrBlank()) {
                         Text(
                             text = errorText,
@@ -1696,7 +2066,11 @@ private fun PinEntrySheet(
                             },
                             onConfirm = onConfirm,
                             confirmEnabled = !isConnecting && pin.isNotBlank(),
-                            confirming = isConnecting
+                            confirming = isConnecting,
+                            // The four-digit pairing flow self-submits; the
+                            // manual button only earns its place for the rare
+                            // longer numeric codes the pad can also type.
+                            showConfirmButton = pin.length > 4
                         )
                     }
 
@@ -1752,27 +2126,42 @@ private fun PinPad(
     onBackspace: () -> Unit,
     onConfirm: () -> Unit,
     confirmEnabled: Boolean,
-    confirming: Boolean
+    confirming: Boolean,
+    showConfirmButton: Boolean = true
 ) {
+    val pinPadView = LocalView.current
     val rows = listOf(
         listOf("1", "2", "3"),
         listOf("4", "5", "6"),
         listOf("7", "8", "9"),
         listOf("", "0", "del")
     )
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // Keys stretch with a weight so the pad fills the sheet edge-to-edge
+    // symmetrically on every screen width. The old wrap-content rows left
+    // the whole keypad hugging the left edge on wide screens (Galaxy S22
+    // Ultra) because the full-width Connect button stretched the column
+    // while the key rows stayed narrow — the pad read as "broken".
+    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
         rows.forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
+            ) {
                 row.forEach { key ->
                     when (key) {
-                        "" -> Spacer(modifier = Modifier.size(72.dp, 54.dp))
+                        "" -> Spacer(modifier = Modifier.weight(1f).height(52.dp))
                         "del" -> Surface(
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(15.dp),
                             color = AppColors.Surface2,
                             onClick = onBackspace,
-                            modifier = Modifier.size(72.dp, 54.dp)
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(52.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.fillMaxSize()
+                            ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.Backspace,
                                     contentDescription = stringResource(id = R.string.delete),
@@ -1782,12 +2171,20 @@ private fun PinPad(
                             }
                         }
                         else -> Surface(
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(15.dp),
                             color = AppColors.Surface2,
-                            onClick = { onDigit(key) },
-                            modifier = Modifier.size(72.dp, 54.dp)
+                            onClick = {
+                                Haptics.tap(pinPadView)
+                                onDigit(key)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(52.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.fillMaxSize()
+                            ) {
                                 Text(
                                     text = key.toAsciiDigits(),
                                     fontSize = 20.sp,
@@ -1800,31 +2197,33 @@ private fun PinPad(
                 }
             }
         }
-        Button(
-            onClick = onConfirm,
-            enabled = confirmEnabled,
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = AppColors.IosBlue,
-                contentColor = Color.White
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(46.dp)
-        ) {
-            if (confirming) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(15.dp),
-                    strokeWidth = 2.dp,
-                    color = Color.White
+        if (showConfirmButton) {
+            Button(
+                onClick = onConfirm,
+                enabled = confirmEnabled,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = AppColors.IosBlue,
+                    contentColor = Color.White
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+            ) {
+                if (confirming) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(15.dp),
+                        strokeWidth = 2.dp,
+                        color = Color.White
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
+                Text(
+                    text = stringResource(id = R.string.guest_connect_button),
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.SemiBold
                 )
-                Spacer(modifier = Modifier.width(8.dp))
             }
-            Text(
-                text = stringResource(id = R.string.guest_connect_button),
-                fontSize = 14.5.sp,
-                fontWeight = FontWeight.SemiBold
-            )
         }
     }
 }
@@ -2392,10 +2791,11 @@ private fun GuestFilledTextField(
 // SCREEN 3: REMOTE MEDIA BROWSER (2026 redesign)
 // ---------------------------------------------------------------------------
 
-private enum class BrowserFilter { ALL, VIDEOS, FOLDERS, SUBTITLES }
+private enum class BrowserFilter { ALL, VIDEOS, PHOTOS, AUDIO, FOLDERS, SUBTITLES }
 
 @Composable
 private fun BrowserScreen(
+    client: GuestHttpClient,
     deviceName: String,
     hostAddress: String,
     connectionStateText: String,
@@ -2419,21 +2819,27 @@ private fun BrowserScreen(
     onToggleGrid: () -> Unit,
     onLongPressEntry: (GuestEntry) -> Unit,
     onPlayVideo: (GuestEntry) -> Unit,
+    onOpenPhoto: (GuestEntry) -> Unit,
     onClose: () -> Unit
 ) {
     val listingErrorText = stringResource(id = R.string.guest_listing_error)
     val noMatchText = stringResource(id = R.string.guest_no_search_match)
 
     val query = searchQuery.trim().lowercase()
-    val showFolders = browserFilter == BrowserFilter.ALL || browserFilter == BrowserFilter.FOLDERS
-    val showVideos = browserFilter == BrowserFilter.ALL || browserFilter == BrowserFilter.VIDEOS
-    val showSubtitles = browserFilter == BrowserFilter.ALL || browserFilter == BrowserFilter.SUBTITLES
 
     val folders = entries.filter {
         it.isDirectory && (!searchVisible || query.isEmpty() || it.name.lowercase().contains(query))
     }
     val videos = entries.filter {
         !it.isDirectory && isStreamableVideo(it) &&
+            (!searchVisible || query.isEmpty() || it.name.lowercase().contains(query))
+    }
+    val photos = entries.filter {
+        !it.isDirectory && isPhotoEntry(it) &&
+            (!searchVisible || query.isEmpty() || it.name.lowercase().contains(query))
+    }
+    val audio = entries.filter {
+        !it.isDirectory && isAudioEntry(it) &&
             (!searchVisible || query.isEmpty() || it.name.lowercase().contains(query))
     }
     val subtitles = entries.filter {
@@ -2445,8 +2851,10 @@ private fun BrowserScreen(
     val visibleEntries: List<GuestEntry> = when (browserFilter) {
         BrowserFilter.FOLDERS -> folders
         BrowserFilter.VIDEOS -> videos
+        BrowserFilter.PHOTOS -> photos
+        BrowserFilter.AUDIO -> audio
         BrowserFilter.SUBTITLES -> subtitles
-        BrowserFilter.ALL -> folders + videos + subtitles
+        BrowserFilter.ALL -> folders + videos + photos + audio + subtitles
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -2593,10 +3001,12 @@ private fun BrowserScreen(
             }
         }
 
-        // Category filter chips
+        // Category filter chips (All / Videos / Photos / Audio / Folders / Subtitles).
+        // Horizontally scrollable: six chips overflow narrow screens otherwise.
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -2610,6 +3020,16 @@ private fun BrowserScreen(
                 label = stringResource(id = R.string.guest_filter_videos),
                 selected = browserFilter == BrowserFilter.VIDEOS,
                 onClick = { onFilterChange(BrowserFilter.VIDEOS) }
+            )
+            BrowserFilterChip(
+                label = stringResource(id = R.string.guest_filter_photos),
+                selected = browserFilter == BrowserFilter.PHOTOS,
+                onClick = { onFilterChange(BrowserFilter.PHOTOS) }
+            )
+            BrowserFilterChip(
+                label = stringResource(id = R.string.guest_filter_audio),
+                selected = browserFilter == BrowserFilter.AUDIO,
+                onClick = { onFilterChange(BrowserFilter.AUDIO) }
             )
             BrowserFilterChip(
                 label = stringResource(id = R.string.guest_filter_folders),
@@ -2698,8 +3118,8 @@ private fun BrowserScreen(
                     color = AppColors.TextSecondary
                 )
             }
-        } else if (gridMode && (browserFilter == BrowserFilter.ALL || browserFilter == BrowserFilter.VIDEOS)) {
-            // Grid layout: video/folder tiles
+        } else if (gridMode && (browserFilter == BrowserFilter.ALL || browserFilter == BrowserFilter.VIDEOS || browserFilter == BrowserFilter.PHOTOS)) {
+            // Grid layout: video/photo/folder tiles
             LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
@@ -2709,12 +3129,14 @@ private fun BrowserScreen(
             ) {
                 items(visibleEntries, key = { it.path }) { entry ->
                     GuestGridTile(
+                        client = client,
                         entry = entry,
                         resumePercent = resumeEntries[hostAddress.removePrefix("http://") + "|" + entry.path]?.percent ?: 0,
                         onClick = {
                             when {
                                 entry.isDirectory -> onOpenFolder(entry)
                                 isStreamableVideo(entry) -> onPlayVideo(entry)
+                                isPhotoEntry(entry) -> onOpenPhoto(entry)
                             }
                         },
                         onLongClick = { onLongPressEntry(entry) }
@@ -2746,6 +3168,17 @@ private fun BrowserScreen(
                                     formatPlaybackClock(it.positionMillis)
                                 )
                             },
+                            onClick = { onPlayVideo(entry) },
+                            onLongClick = { onLongPressEntry(entry) }
+                        )
+                        isPhotoEntry(entry) -> PhotoRow(
+                            client = client,
+                            entry = entry,
+                            onClick = { onOpenPhoto(entry) },
+                            onLongClick = { onLongPressEntry(entry) }
+                        )
+                        isAudioEntry(entry) -> AudioRow(
+                            entry = entry,
                             onClick = { onPlayVideo(entry) },
                             onLongClick = { onLongPressEntry(entry) }
                         )
@@ -3008,11 +3441,18 @@ private fun SubtitleFileRow(
 
 @Composable
 private fun GuestGridTile(
+    client: GuestHttpClient,
     entry: GuestEntry,
     resumePercent: Int,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
+    // Real host thumbnail for photos and videos; the placeholder icon stays
+    // put until a bitmap actually decodes, so nothing flashes icon → thumb →
+    // icon while a request is in flight or when a PC host has no thumbnails.
+    val showThumbnail = isPhotoEntry(entry) || isStreamableVideo(entry)
+    val thumbnail = if (showThumbnail) rememberGuestThumbnail(client, entry) else null
+
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = AppColors.Surface1,
@@ -3035,12 +3475,35 @@ private fun GuestGridTile(
                     .aspectRatio(1.6f)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = if (entry.isDirectory) Icons.Filled.Folder else Icons.Filled.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.size(26.dp),
-                        tint = if (entry.isDirectory) AppColors.AccentText else AppColors.TextPrimary
-                    )
+                    if (thumbnail != null) {
+                        Image(
+                            bitmap = thumbnail.asImageBitmap(),
+                            contentDescription = entry.name,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+                    } else {
+                        Icon(
+                            imageVector = when {
+                                entry.isDirectory -> Icons.Filled.Folder
+                                isAudioEntry(entry) -> Icons.Filled.VolumeUp
+                                isPhotoEntry(entry) -> Icons.Filled.Image
+                                else -> Icons.Filled.PlayArrow
+                            },
+                            contentDescription = null,
+                            modifier = Modifier.size(26.dp),
+                            tint = if (entry.isDirectory) AppColors.AccentText else AppColors.TextPrimary
+                        )
+                    }
+                    // Play glyph over video thumbnails; photos stay clean
+                    if (thumbnail != null && isStreamableVideo(entry)) {
+                        Icon(
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(34.dp),
+                            tint = Color.White.copy(alpha = 0.9f)
+                        )
+                    }
                 }
             }
             Text(
@@ -3066,6 +3529,257 @@ private fun GuestGridTile(
                     )
                 }
             }
+        }
+    }
+}
+
+/** List row for photos: real thumbnail when available, image glyph otherwise. */
+@Composable
+private fun PhotoRow(
+    client: GuestHttpClient,
+    entry: GuestEntry,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    val thumbnail = rememberGuestThumbnail(client, entry)
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = AppColors.Surface1,
+        border = BorderStroke(0.5.dp, AppColors.Hairline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = AppColors.Surface2,
+                modifier = Modifier.size(44.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (thumbnail != null) {
+                        Image(
+                            bitmap = thumbnail.asImageBitmap(),
+                            contentDescription = entry.name,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.Image,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = AppColors.TextPrimary
+                        )
+                    }
+                }
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = entry.name,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AppColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = entry.formattedSize,
+                    fontSize = 12.sp,
+                    color = AppColors.TextSecondary
+                )
+            }
+        }
+    }
+}
+
+/** List row for audio entries; tapping plays through the same streaming player as videos. */
+@Composable
+private fun AudioRow(
+    entry: GuestEntry,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = AppColors.Surface1,
+        border = BorderStroke(0.5.dp, AppColors.Hairline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = AppColors.Surface2
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.VolumeUp,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .padding(9.dp)
+                        .size(18.dp),
+                    tint = AppColors.AccentText
+                )
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = entry.name,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AppColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = entry.formattedSize,
+                    fontSize = 12.sp,
+                    color = AppColors.TextSecondary
+                )
+            }
+            Text(
+                text = stringResource(id = R.string.guest_play),
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = AppColors.TextSecondary
+            )
+        }
+    }
+}
+
+/**
+ * Full-screen photo viewer: HorizontalPager gives directional swipe between
+ * the folder's photos, neighbors are preloaded so paging never flashes black,
+ * and the counter reflects the page as it moves — mirroring the web guest's
+ * viewer behavior on touch-first terms.
+ */
+@Composable
+private fun GuestPhotoViewerDialog(
+    startEntry: GuestEntry,
+    photos: List<GuestEntry>,
+    client: GuestHttpClient,
+    onDismiss: () -> Unit
+) {
+    if (photos.isEmpty()) {
+        onDismiss()
+        return
+    }
+    val startIndex = photos.indexOfFirst { it.path == startEntry.path }.coerceAtLeast(0)
+    val pagerState = rememberPagerState(initialPage = startIndex) { photos.size }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect {
+            dialogWindow?.let { window ->
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    hide(WindowInsetsCompat.Type.systemBars())
+                }
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .pointerInput(Unit) {
+                    detectTapGestures(onTap = { onDismiss() })
+                }
+        ) {
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize(),
+                key = { photos[it].path },
+                beyondViewportPageCount = 1
+            ) { page ->
+                val entry = photos[page]
+                val bitmap = rememberGuestThumbnail(client, entry)
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (bitmap != null) {
+                        Image(
+                            bitmap = bitmap.asImageBitmap(),
+                            contentDescription = entry.name,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Fit
+                        )
+                    } else {
+                        // Full-view fetch: the 256 px preview is too soft for a
+                        // full-screen reader, so pull the original through the
+                        // same boundary-checked /api/view endpoint.
+                        FullScreenPhoto(entry = entry, client = client)
+                    }
+                }
+            }
+            Text(
+                text = stringResource(
+                    id = R.string.guest_photo_count_format,
+                    pagerState.currentPage + 1,
+                    photos.size
+                ),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White.copy(alpha = 0.85f),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 36.dp)
+            )
+        }
+    }
+}
+
+/** Streams the original image bytes for the full-screen viewer page. */
+@Composable
+private fun FullScreenPhoto(entry: GuestEntry, client: GuestHttpClient) {
+    var bitmap by remember(entry.path) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(entry.path) {
+        withContext(Dispatchers.IO) {
+            try {
+                val connection = client.openConnectionForFullView(entry.path)
+                connection.connectTimeout = 10_000
+                connection.readTimeout = 30_000
+                if (connection.responseCode == HttpURLConnection.HTTP_OK) {
+                    val bytes = connection.inputStream.use { it.readBytes() }
+                    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    withContext(Dispatchers.Main) { bitmap = decoded }
+                } else {
+                    connection.disconnect()
+                }
+            } catch (_: Exception) {
+                // Page keeps its placeholder; the user can swipe on or retry by returning
+            }
+        }
+    }
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap!!.asImageBitmap(),
+                contentDescription = entry.name,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Fit
+            )
+        } else {
+            CircularProgressIndicator(
+                modifier = Modifier.size(26.dp),
+                strokeWidth = 2.dp,
+                color = Color.White.copy(alpha = 0.7f)
+            )
         }
     }
 }

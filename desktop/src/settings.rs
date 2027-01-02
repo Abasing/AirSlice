@@ -73,9 +73,9 @@ impl Settings {
     /// Generates a short human-readable private share key ("neon-942" style).
     pub fn generate_key() -> String {
         const WORDS: [&str; 24] = [
-            "amber", "neon", "cobalt", "ember", "jade", "onyx", "coral", "frost",
-            "iris", "lunar", "maple", "nova", "opal", "pixel", "quartz", "reef",
-            "solar", "terra", "ultra", "vivid", "willow", "xenon", "yonder", "zephyr",
+            "amber", "neon", "cobalt", "ember", "jade", "onyx", "coral", "frost", "iris", "lunar",
+            "maple", "nova", "opal", "pixel", "quartz", "reef", "solar", "terra", "ultra", "vivid",
+            "willow", "xenon", "yonder", "zephyr",
         ];
         let seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

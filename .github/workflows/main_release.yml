@@ -85,14 +85,15 @@ jobs:
           APK_NAME="AirSlice-${VERSION}.apk"
 
           # versionCode for the formal release: the dev-build formula
-          # (MAJOR*10M + MINOR*100k + PATCH*100 + devCounter) with the dev
-          # counter replaced by the reserved 100-slot, so v1.4.0 (10400100)
-          # outranks every v1.4.0-dev.N build (dev.3 = 10400003) — testers
-          # can install it straight over a dev build — while dev builds of
-          # the NEXT base (1.4.1-dev.1 = 10401101) still outrank it, and
-          # every later formal release outranks both.
-          [ "${PATCH:-0}" -gt 99 ] && PATCH=99
-          VERSION_CODE=$(( MAJOR*10000000 + MINOR*100000 + PATCH*100 + 100 ))
+          # (MAJOR*10M + MINOR*100k + PATCH*1000 + devCounter) with the dev
+          # counter replaced by the reserved 100-slot, so the formal release
+          # outranks every dev build of its own base — v1.4.2 (10402100)
+          # beats v1.4.2-dev.9 (10402109? no: 10402009) — testers can install
+          # the release straight over any dev build, while dev builds of the
+          # NEXT base (1.4.3-dev.1 = 10403101) still outrank it, and every
+          # later formal release outranks both.
+          [ "${PATCH:-0}" -gt 999 ] && PATCH=999
+          VERSION_CODE=$(( MAJOR*10000000 + MINOR*100000 + PATCH*1000 + 100 ))
           APP_PATHS="app/ gradle/ gradle.properties gradlew settings.gradle.kts build.gradle.kts"
           if [ -n "$LAST_MAIN" ]; then
             git diff --stat "$LAST_MAIN"..HEAD -- $APP_PATHS desktop/

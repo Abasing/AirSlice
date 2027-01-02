@@ -11,14 +11,14 @@ plugins {
 // AirSlice releases follow SemVer (MAJOR.MINOR.PATCH). Development builds cut
 // by CI pass -PappVersionName=X.Y.Z-dev.N so every development APK carries its
 // exact version label; the checked-in default stays the next release version.
-val airSliceVersionName = project.findProperty("appVersionName") as String? ?: "1.4.0"
+val airSliceVersionName = project.findProperty("appVersionName") as String? ?: "1.4.1"
 
 // versionCode grows with every build: CI derives it from the version name
-// (MAJOR*10_000_000 + MINOR*100_000 + PATCH*100 + devCounter) and passes it
-// via -PappVersionCode, so formal releases always outrank the dev builds of
-// the same base and every later release outranks earlier ones. The checked-in
-// default is the next formal release's code.
-val airSliceVersionCode = project.findProperty("appVersionCode")?.toString()?.toIntOrNull() ?: 10_400_000
+// (MAJOR*10_000_000 + MINOR*100_000 + PATCH*1000 + devCounter, releases use the
+// reserved 100-slot) and passes it via -PappVersionCode, so formal releases
+// always outrank the dev builds of the same base and every later release
+// outranks earlier ones. The checked-in default is the next formal release's code.
+val airSliceVersionCode = project.findProperty("appVersionCode")?.toString()?.toIntOrNull() ?: 10_400_200
 
 android {
     namespace = "com.abasing.airslice"
@@ -153,6 +153,9 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.appcompat)
+    // BiometricPrompt: Android's biometric system for the optional local app
+    // lock (Task 4.1). Backports the platform API to older devices.
+    implementation("androidx.biometric:biometric:1.1.0")
     implementation(libs.androidx.navigation.compose)
 
     implementation(libs.hilt.android)
@@ -176,6 +179,10 @@ dependencies {
     implementation(libs.nextlib.media3ext)
 
     testImplementation(libs.junit)
+    // Real org.json on the JVM unit-test classpath: android.jar only ships
+    // stubs, and tests like ServerInfoJsonTest must parse actual JSON bodies
+    // the app emits. Test-only — the APK keeps using Android's org.json.
+    testImplementation("org.json:json:20240303")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
 

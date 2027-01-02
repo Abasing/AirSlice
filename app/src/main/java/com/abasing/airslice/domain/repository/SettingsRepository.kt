@@ -27,6 +27,16 @@ interface SettingsRepository {
     fun getSharedFolders(): Flow<Set<String>>
     suspend fun setSharedFolders(folders: Set<String>)
 
+    /** Absolute paths of individually shared files (Task 4.3) — a photo or
+     *  document can be exposed without opening its whole folder. */
+    fun getSharedFiles(): Flow<Set<String>>
+    suspend fun setSharedFiles(files: Set<String>)
+
+    /** First-run setup (Task 4): false until the welcome/lock/folder-pick
+     *  flow has been finished or consciously skipped. */
+    fun getOnboardingComplete(): Flow<Boolean>
+    suspend fun setOnboardingComplete(complete: Boolean)
+
     /** Whether guests may send files to the phone at all (default: no). */
     fun getAcceptIncomingFiles(): Flow<Boolean>
     suspend fun setAcceptIncomingFiles(accept: Boolean)
@@ -51,6 +61,12 @@ interface SettingsRepository {
     fun getTrustedApprovalIps(): Flow<Set<String>>
     suspend fun setTrustedApprovalIps(ips: Set<String>)
 
+    /** Guest IPs on the permanent blocklist — they get a bare 403 on every
+     *  request, before the login page, the PIN gate or any asset is served. */
+    fun getBlockedClientIps(): Flow<Set<String>>
+    suspend fun blockClientIp(ip: String)
+    suspend fun unblockClientIp(ip: String)
+
     /** Auto-off: stop the server after this many idle minutes with no connected
      *  guest. 0 = never auto-stop. */
     fun getAutoOffIdleMinutes(): Flow<Int>
@@ -60,4 +76,26 @@ interface SettingsRepository {
      *  the phone model name. */
     fun getDeviceName(): Flow<String>
     suspend fun setDeviceName(name: String)
+
+    /** Motion and haptics preferences (both default OFF = motion and haptics on). */
+    fun getDisableAnimations(): Flow<Boolean>
+    suspend fun setDisableAnimations(disable: Boolean)
+
+    fun getDisableVibrations(): Flow<Boolean>
+    suspend fun setDisableVibrations(disable: Boolean)
+
+    /** Server-enforced concurrent-guest cap. 1..4, default 2. */
+    fun getMaxConcurrentGuests(): Flow<Int>
+    suspend fun setMaxConcurrentGuests(limit: Int)
+
+    /** Remembered-device credentials as "ip sha256" entries — guests that
+     *  paired once reconnect without re-entering the pairing code. Only
+     *  digests are persisted; the plaintext token lives in the guest only. */
+    fun getRememberedDeviceHashes(): Flow<Set<String>>
+    suspend fun setRememberedDeviceHashes(entries: Set<String>)
+
+    /** Client types allowed to pair (subset of "android", "web", "desktop").
+     *  Enforced by the host server on login, resume and approval requests. */
+    fun getAllowedClientTypes(): Flow<Set<String>>
+    suspend fun setAllowedClientTypes(types: Set<String>)
 }

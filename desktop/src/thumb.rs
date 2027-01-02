@@ -10,7 +10,6 @@ use std::sync::{Arc, Mutex};
 
 const MAX_ENTRIES: usize = 80;
 
-
 pub struct ThumbCache {
     textures: HashMap<String, egui::TextureHandle>,
     order: VecDeque<String>,
@@ -67,14 +66,16 @@ impl ThumbCache {
     }
 
     /// Non-blocking: returns the texture when ready, requests it otherwise.
-    pub fn get(&mut self, ctx: &egui::Context, url: &str, cookie: Option<&str>) -> Option<&egui::TextureHandle> {
+    pub fn get(
+        &mut self,
+        ctx: &egui::Context,
+        url: &str,
+        cookie: Option<&str>,
+    ) -> Option<&egui::TextureHandle> {
         // Drain finished work first (cheap; the channel is never large).
         while let Ok((url, image)) = self.completed.try_recv() {
-            let handle = ctx.load_texture(
-                format!("thumb:{url}"),
-                image,
-                egui::TextureOptions::LINEAR,
-            );
+            let handle =
+                ctx.load_texture(format!("thumb:{url}"), image, egui::TextureOptions::LINEAR);
             self.push(url, handle);
         }
         if self.textures.contains_key(url) {
@@ -146,7 +147,12 @@ fn fetch_and_decode(url: &str, cookie: Option<&str>) -> Option<egui::ColorImage>
         let scale = (256.0 / w.max(1) as f32).min(1.0);
         ((w as f32 * scale) as u32, (h as f32 * scale) as u32)
     };
-    let resized = image::imageops::resize(&rgba, width.max(1), height.max(1), image::imageops::FilterType::Triangle);
+    let resized = image::imageops::resize(
+        &rgba,
+        width.max(1),
+        height.max(1),
+        image::imageops::FilterType::Triangle,
+    );
     Some(egui::ColorImage::from_rgba_unmultiplied(
         [resized.width() as usize, resized.height() as usize],
         resized.as_raw(),

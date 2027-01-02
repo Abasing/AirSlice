@@ -107,10 +107,70 @@
     <string name="shared_folders_hide">Hide</string>
     <string name="shared_folders_none_found">No storage folders found</string>
     <string name="shared_folders_share_all">Share everything again</string>
+    <string name="shared_files_browse">Browse files to share individually</string>
+    <string name="shared_files_count_format">%1$d files shared</string>
+    <string name="shared_files_title">Share individual files</string>
+    <string name="shared_files_clear">Unshare all files</string>
+    <string name="shared_files_loading">Loading…</string>
+    <string name="onboarding_welcome_title">Welcome to AirSlice</string>
+    <string name="onboarding_welcome_body">Share files over your Wi-Fi — no cloud, no cables. Your phone becomes the host: devices you approve browse the folders you pick, stream videos and download photos straight from it.</string>
+    <string name="onboarding_point_share">Guests only see what you explicitly share</string>
+    <string name="onboarding_point_host">Your phone stays the host — nothing is uploaded anywhere</string>
+    <string name="onboarding_point_control">You can block any device at any time</string>
+    <string name="onboarding_next">Next</string>
+    <string name="onboarding_lock_title">Protect your app</string>
+    <string name="onboarding_lock_body">Optional: a passcode keeps this app closed to others who pick up your phone. Guests are still protected by pairing — this only guards the app itself. Up to 12 characters.</string>
+    <string name="onboarding_lock_hint">Passcode (max 12)</string>
+    <string name="onboarding_lock_confirm_hint">Confirm passcode</string>
+    <string name="onboarding_lock_biometric">Unlock with biometrics instead of typing</string>
+    <string name="onboarding_lock_skip">Skip for now</string>
+    <string name="onboarding_lock_save">Save passcode</string>
+    <string name="onboarding_lock_empty">Enter a passcode first</string>
+    <string name="onboarding_lock_mismatch">The two passcodes do not match</string>
+    <string name="onboarding_folders_title">What can guests see?</string>
+    <string name="onboarding_folders_body">Pick the folders guests may browse. You can share single files or change folders anytime in Settings.</string>
+    <string name="onboarding_folders_share_all">Share everything instead (not recommended)</string>
+    <string name="onboarding_finish">Start using AirSlice</string>
+    <string name="lock_title">AirSlice is locked</string>
+    <string name="lock_body">Enter your passcode to continue</string>
+    <string name="lock_hint">Passcode</string>
+    <string name="lock_wrong_code">Wrong passcode</string>
+    <string name="lock_unlock">Unlock</string>
+    <string name="lock_biometric_button">Use biometrics</string>
+    <string name="lock_biometric_title">Unlock AirSlice</string>
+    <string name="lock_biometric_body">Confirm your identity to open the app</string>
+    <string name="app_lock_title">App lock</string>
+    <string name="app_lock_enabled_desc">On — the app asks for your passcode</string>
+    <string name="app_lock_disabled_desc">Off — anyone holding the phone can open it</string>
+    <string name="app_lock_biometric_title">Biometric unlock</string>
+    <string name="app_lock_biometric_desc">Allow fingerprint or face unlock for the app lock</string>
+    <string name="app_lock_setup_title">Set an app passcode</string>
+    <string name="app_lock_setup_save">Save</string>
+    <string name="guest_connecting">Connecting…</string>
     <string name="server_port_title">Server Port</string>
     <string name="server_port_desc_format">Port %1$s</string>
     <string name="keep_screen_on_title">Keep Screen On</string>
     <string name="keep_screen_on_desc">Screen stays awake while sharing</string>
+    <string name="disable_animations_title">Disable Animations</string>
+    <string name="disable_animations_desc">Turn off nonessential motion</string>
+    <string name="disable_vibrations_title">Disable Vibrations</string>
+    <string name="disable_vibrations_desc">Turn off interaction haptics</string>
+    <string name="max_guests_title">Connected Device Limit</string>
+    <string name="max_guests_state_format">%1$d guests at once</string>
+    <string name="allowed_clients_title">Allowed Client Types</string>
+    <string name="allowed_clients_summary">Choose which kinds of devices may pair with this share</string>
+    <string name="client_type_android">Android app</string>
+    <string name="client_type_web">Web guest</string>
+    <string name="client_type_desktop">Desktop</string>
+    <string name="past_devices_title">Past Devices</string>
+    <string name="past_device_seen_format">Last seen %1$s</string>
+    <string name="audit_log_action">Audit Log</string>
+    <string name="audit_sheet_title">Audit Log</string>
+    <string name="audit_empty">No recorded activity for this device yet</string>
+    <string name="audit_kind_streamed">Streamed</string>
+    <string name="audit_kind_downloaded">Downloaded</string>
+    <string name="audit_kind_uploaded">Uploaded</string>
+    <string name="audit_kind_viewed">Viewed</string>
 
     <string name="github_title">GitHub Repository</string>
     <string name="github_url_display" translatable="false">github.com/Abasing/AirSlice</string>
@@ -121,9 +181,9 @@
     <string name="port_dialog_hint" tools:ignore="TypographyDashes">Enter port (1024 - 65535)</string>
     <string name="port_invalid_error">Port must be between 1024 and 65535</string>
 
-    <string name="theme_system_default">System Default</string>
-    <string name="theme_light">Light Mode</string>
-    <string name="theme_dark">Dark Mode</string>
+    <string name="theme_system_default">System</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
     <string name="language_system_default">System Default</string>
     <string name="language_english">English</string>
     <string name="language_arabic">العربية (Arabic)</string>
@@ -141,6 +201,9 @@
     <string name="port_tile">Port</string>
     <string name="live_status_format">Live • %1$s</string>
     <string name="pin_tile">PIN</string>
+    <string name="pin_state_off">Off</string>
+    <string name="pin_toggle_on_desc">Turn off the pairing PIN</string>
+    <string name="pin_toggle_off_desc">Turn on the pairing PIN</string>
 
     <!-- Guest Mode: browse and stream from another device on the network -->
     <string name="guest_mode_title">Watch another device</string>
@@ -150,6 +213,7 @@
     <string name="guest_connect_button">Connect</string>
     <string name="guest_pin_required">This server requires a PIN</string>
     <string name="guest_connect_failed">Connection failed</string>
+    <string name="guest_device_blocked">This device has been blocked by the host</string>
     <string name="guest_state_idle">Not connected</string>
     <string name="guest_state_connecting">Connecting…</string>
     <string name="guest_state_connected">Connected</string>
@@ -216,8 +280,11 @@
     <string name="guest_toggle_layout">Switch list / grid</string>
     <string name="guest_filter_all">All</string>
     <string name="guest_filter_videos">Videos</string>
+    <string name="guest_filter_photos">Photos</string>
+    <string name="guest_filter_audio">Audio</string>
     <string name="guest_filter_folders">Folders</string>
     <string name="guest_filter_subtitles">Subtitles</string>
+    <string name="guest_photo_count_format">%1$d of %2$d</string>
     <string name="guest_play">Play</string>
     <string name="guest_options_title">Options</string>
     <string name="guest_download">Download</string>
@@ -296,4 +363,49 @@
     <string name="decoder_hardware">Hardware</string>
     <string name="decoder_software">Software</string>
     <string name="decoder_ffmpeg">FFmpeg</string>
+    <!-- Folder picker drill-down (subfolder sharing) -->
+    <string name="folder_up_one_level">Up one level</string>
+    <string name="folder_browse_subfolders">Browse subfolders</string>
+    <string name="folder_no_subfolders">No subfolders here</string>
+    <!-- Blocklist -->
+    <string name="block_action">Block</string>
+    <string name="unblock_action">Unblock</string>
+    <string name="forget_action">Forget</string>
+    <string name="blocked_devices_title">Blocked devices</string>
+    <string name="blocked_devices_summary_zero">No devices are blocked</string>
+    <string name="blocked_devices_summary_format">%1$s blocked</string>
+    <string name="blocked_devices_none">Nobody is blocked. Blocked guests cannot even open the login page.</string>
+
+    <!-- Live Camera: the phone acts as a camera source for the AirSlice desktop app -->
+    <string name="live_camera_title">Live Camera</string>
+    <string name="live_camera_card_title">Use this phone as a camera</string>
+    <string name="live_camera_card_summary">Stream the camera live to AirSlice on your PC — not a screen share, the real camera feed.</string>
+    <string name="live_camera_start">Start Live Camera</string>
+    <string name="live_camera_stop">Stop</string>
+    <string name="live_camera_waiting">Waiting for your PC to connect…</string>
+    <string name="live_camera_streaming_to">Streaming to %1$s</string>
+    <string name="live_camera_streaming_default">Streaming</string>
+    <string name="live_camera_hint_server">The AirSlice server is off — your PC cannot pair to reach the camera. Start the server from Home first.</string>
+    <string name="live_camera_permission_needed">Camera permission is needed to stream. Tap to grant.</string>
+    <string name="live_camera_permission_denied">Camera permission was denied. Enable it in system settings to use Live Camera.</string>
+    <string name="live_camera_switch_camera">Switch camera</string>
+    <string name="live_camera_mirror">Mirror preview</string>
+    <string name="live_camera_torch">Torch</string>
+    <string name="live_camera_quality">Quality</string>
+    <string name="live_camera_profile">Resolution</string>
+    <string name="live_camera_stats_format">%1$s · %2$.1f fps · %3$.1f Mbps</string>
+    <string name="live_camera_dropped_frames">%1$d frames dropped</string>
+    <string name="live_camera_copy_info">Copy connection info</string>
+    <string name="live_camera_info_copied">Connection info copied</string>
+    <string name="live_camera_connection_hint">On your PC, open AirSlice and pick this phone (%1$s) under Live Camera.</string>
+    <string name="live_camera_preview_unavailable">Local preview is unavailable on this device while streaming — the PC stream is unaffected.</string>
+    <string name="live_camera_no_cameras">No camera is available on this device.</string>
+    <string name="live_camera_notification_title">AirSlice Live Camera</string>
+    <string name="live_camera_notification_waiting">Waiting for a desktop to connect</string>
+    <string name="live_camera_notification_streaming">Streaming camera to %1$s</string>
+    <string name="live_camera_notification_stop">Stop</string>
+    <string name="live_camera_notification_channel">Live Camera</string>
+    <string name="live_camera_notification_channel_desc">Shows while the camera is streaming to a desktop</string>
+    <string name="live_camera_server_started">Server started for Live Camera</string>
+    <string name="live_camera_back">Back</string>
 </resources>

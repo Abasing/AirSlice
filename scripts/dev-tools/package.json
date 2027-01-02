@@ -1,0 +1,16 @@
+{
+  "name": "airslice-dev-tools",
+  "version": "1.0.0",
+  "description": "Node deps for the AirSlice dev-tools JS harnesses (jsdom-driven guest UI tests)",
+  "main": "test_ndjson_client.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "jsdom": "^31.0.1"
+  }
+}

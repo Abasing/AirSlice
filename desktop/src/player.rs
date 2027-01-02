@@ -13,12 +13,12 @@ use serde_json::json;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-#[cfg_attr(not(windows), allow(unused_imports))]
-use std::time::Duration;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+#[cfg_attr(not(windows), allow(unused_imports))]
+use std::time::Duration;
 
 #[derive(Clone, Debug, Default)]
 pub struct MpvStatus {
@@ -95,9 +95,9 @@ impl MpvPlayer {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
 
-        let child = command
-            .spawn()
-            .map_err(|e| format!("Could not start mpv ({e}). Make sure mpv.exe sits next to AirSlice.exe."))?;
+        let child = command.spawn().map_err(|e| {
+            format!("Could not start mpv ({e}). Make sure mpv.exe sits next to AirSlice.exe.")
+        })?;
 
         let stop_flag = Arc::new(AtomicBool::new(false));
         let status = Arc::new(Mutex::new(MpvStatus::default()));

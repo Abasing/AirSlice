@@ -60,6 +60,9 @@ pub struct ServerInfo {
     #[serde(rename = "requirePin")]
     pub require_pin: bool,
     pub language: String,
+    /// "android" for phones, "windows" for a desktop host; absent on older
+    /// servers. Drives the Live Camera control (phones only).
+    pub platform: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Default)]
@@ -81,7 +84,11 @@ pub enum NdjsonRecord {
 
 pub fn parse_ndjson_line(line: &str) -> Option<NdjsonRecord> {
     let value: serde_json::Value = serde_json::from_str(line.trim()).ok()?;
-    if value.get("header").and_then(|h| h.as_bool()).unwrap_or(false) {
+    if value
+        .get("header")
+        .and_then(|h| h.as_bool())
+        .unwrap_or(false)
+    {
         let parent = value
             .get("parentPath")
             .and_then(|p| p.as_str())
@@ -119,8 +126,11 @@ pub struct AirSliceClient {
 
 impl AirSliceClient {
     pub fn new(base_url: &str) -> Self {
+        // Explicit client identification: AirSlice hosts classify guests by
+        // this UA marker in their client-type gate (Task 6.6).
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(6))
+            .user_agent("AirSlice-Desktop/1.4")
             .build();
         Self {
             base_url: base_url.trim_end_matches('/').to_string(),
@@ -174,7 +184,7 @@ impl AirSliceClient {
             .post(&format!("{}/api/login", self.base_url))
             .set("Content-Type", "application/x-www-form-urlencoded")
             .timeout(Duration::from_secs(15))
-            .send_string(&format!("pin={}", urlencoding_escape(pin)))
+            .send_string(&format!("pin={}&client=desktop", urlencoding_escape(pin)))
             .map_err(|err| match err {
                 ureq::Error::Status(401, _) => {
                     "Wrong PIN. Check the 4-digit code shown in the phone app.".to_string()
@@ -209,11 +219,9 @@ impl AirSliceClient {
     /// Full folder listing; caller drains the NDJSON reader line by line.
     pub fn files_reader(&self, path: Option<&str>) -> Result<NdjsonReader, String> {
         let url = match path {
-            Some(p) if !p.is_empty() => format!(
-                "{}/api/files?path={}",
-                self.base_url,
-                urlencoding_escape(p)
-            ),
+            Some(p) if !p.is_empty() => {
+                format!("{}/api/files?path={}", self.base_url, urlencoding_escape(p))
+            }
             _ => format!("{}/api/files", self.base_url),
         };
         self.get_reader(&url)
@@ -286,7 +294,6 @@ impl AirSliceClient {
             .join(",");
         format!("{}/download-zip?paths={}", self.base_url, joined)
     }
-
 }
 
 /// Public wrapper so other modules can build authenticated URLs.
@@ -306,8 +313,8 @@ fn ureq_error_text(err: ureq::Error) -> String {
 fn urlencoding_escape(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
-        let safe = byte.is_ascii_alphanumeric()
-            || matches!(byte, b'-' | b'_' | b'.' | b'~' | b'/' | b':');
+        let safe =
+            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~' | b'/' | b':');
         if safe {
             out.push(byte as char);
         } else {

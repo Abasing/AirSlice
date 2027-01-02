@@ -40,6 +40,15 @@ class HostUrlChangeTest {
         override suspend fun setTrustedApprovalIps(ips: Set<String>) {
         }
 
+        override fun getBlockedClientIps(): kotlinx.coroutines.flow.Flow<Set<String>> =
+            kotlinx.coroutines.flow.MutableStateFlow(emptySet())
+
+        override suspend fun blockClientIp(ip: String) {
+        }
+
+        override suspend fun unblockClientIp(ip: String) {
+        }
+
         override fun getAutoOffIdleMinutes(): kotlinx.coroutines.flow.Flow<Int> =
             kotlinx.coroutines.flow.MutableStateFlow(0)
 
@@ -62,6 +71,27 @@ class HostUrlChangeTest {
         override fun getKeepScreenOn(): Flow<Boolean> = emptyFlow()
         override suspend fun setKeepScreenOn(keepScreenOn: Boolean) {}
         override fun getSharedFolders(): Flow<Set<String>> = emptyFlow()
+
+        override fun getSharedFiles(): Flow<Set<String>> = emptyFlow()
+        override suspend fun setSharedFiles(files: Set<String>) = Unit
+
+        override fun getDisableAnimations(): Flow<Boolean> = emptyFlow()
+        override suspend fun setDisableAnimations(disable: Boolean) {}
+
+        override fun getDisableVibrations(): Flow<Boolean> = emptyFlow()
+        override suspend fun setDisableVibrations(disable: Boolean) {}
+
+        override fun getMaxConcurrentGuests(): Flow<Int> = emptyFlow()
+        override suspend fun setMaxConcurrentGuests(limit: Int) {}
+
+        override fun getRememberedDeviceHashes(): Flow<Set<String>> = emptyFlow()
+        override suspend fun setRememberedDeviceHashes(entries: Set<String>) = Unit
+
+        override fun getAllowedClientTypes(): Flow<Set<String>> = emptyFlow()
+        override suspend fun setAllowedClientTypes(types: Set<String>) = Unit
+
+        override fun getOnboardingComplete(): Flow<Boolean> = emptyFlow()
+        override suspend fun setOnboardingComplete(complete: Boolean) = Unit
         override suspend fun setSharedFolders(folders: Set<String>) {}
         override fun getAcceptIncomingFiles(): Flow<Boolean> = emptyFlow()
         override suspend fun setAcceptIncomingFiles(accept: Boolean) {}
@@ -74,7 +104,10 @@ class HostUrlChangeTest {
     @Before
     fun setUp() {
         securityManager = SecurityManager(FakeSettingsRepository())
-        connectedSessionManager = ConnectedSessionManager()
+        connectedSessionManager = ConnectedSessionManager(object : DeviceAuditSink {
+            override fun touchDevice(clientIp: String, userAgentSummary: String, aliasSeedUserAgent: String) = Unit
+            override fun recordEvent(clientIp: String, kind: String, detail: String) = Unit
+        })
         connectionApprovalManager = ConnectionApprovalManager()
         hotspotClientTracker = HotspotClientTracker()
         activeClientSockets = Collections.newSetFromMap(ConcurrentHashMap())

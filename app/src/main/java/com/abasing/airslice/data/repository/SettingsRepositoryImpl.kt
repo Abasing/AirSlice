@@ -28,6 +28,12 @@ class SettingsRepositoryImpl @Inject constructor(
     private val _sharedFolders = MutableStateFlow(
         prefs.getStringSet(KEY_SHARED_FOLDERS, null)?.toSet() ?: emptySet()
     )
+    private val _sharedFiles = MutableStateFlow(
+        prefs.getStringSet(KEY_SHARED_FILES, null)?.toSet() ?: emptySet()
+    )
+    private val _onboardingComplete = MutableStateFlow(
+        prefs.getBoolean(KEY_ONBOARDING_COMPLETE, false)
+    )
     private val _acceptIncomingFiles = MutableStateFlow(
         prefs.getBoolean(KEY_ACCEPT_INCOMING_FILES, false)
     )
@@ -35,11 +41,23 @@ class SettingsRepositoryImpl @Inject constructor(
         prefs.getStringSet(KEY_ALLOWED_SENDER_IPS, null)?.toSet() ?: emptySet()
     )
     private val _privateStream = MutableStateFlow(prefs.getBoolean(KEY_PRIVATE_STREAM, false))
+    private val _disableAnimations = MutableStateFlow(prefs.getBoolean(KEY_DISABLE_ANIMATIONS, false))
+    private val _disableVibrations = MutableStateFlow(prefs.getBoolean(KEY_DISABLE_VIBRATIONS, false))
+    private val _maxConcurrentGuests = MutableStateFlow(prefs.getInt(KEY_MAX_CONCURRENT_GUESTS, 2))
     private val _connectionApprovalRequired = MutableStateFlow(
         prefs.getBoolean(KEY_CONNECTION_APPROVAL, false)
     )
     private val _trustedApprovalIps = MutableStateFlow(
         prefs.getStringSet(KEY_TRUSTED_APPROVAL_IPS, null)?.toSet() ?: emptySet()
+    )
+    private val _blockedClientIps = MutableStateFlow(
+        prefs.getStringSet(KEY_BLOCKED_CLIENT_IPS, null)?.toSet() ?: emptySet()
+    )
+    private val _rememberedDeviceHashes = MutableStateFlow(
+        prefs.getStringSet(KEY_REMEMBERED_DEVICES, null)?.toSet() ?: emptySet()
+    )
+    private val _allowedClientTypes = MutableStateFlow(
+        prefs.getStringSet(KEY_ALLOWED_CLIENT_TYPES, null)?.toSet() ?: DEFAULT_CLIENT_TYPES
     )
     private val _autoOffIdleMinutes = MutableStateFlow(prefs.getInt(KEY_AUTO_OFF_IDLE_MINUTES, 0))
     private val _deviceName = MutableStateFlow(prefs.getString(KEY_DEVICE_NAME, "").orEmpty())
@@ -86,11 +104,47 @@ class SettingsRepositoryImpl @Inject constructor(
         _keepScreenOn.value = keepScreenOn
     }
 
+    override fun getDisableAnimations(): Flow<Boolean> = _disableAnimations.asStateFlow()
+
+    override suspend fun setDisableAnimations(disable: Boolean) {
+        prefs.edit { putBoolean(KEY_DISABLE_ANIMATIONS, disable) }
+        _disableAnimations.value = disable
+    }
+
+    override fun getDisableVibrations(): Flow<Boolean> = _disableVibrations.asStateFlow()
+
+    override suspend fun setDisableVibrations(disable: Boolean) {
+        prefs.edit { putBoolean(KEY_DISABLE_VIBRATIONS, disable) }
+        _disableVibrations.value = disable
+    }
+
+    override fun getMaxConcurrentGuests(): Flow<Int> = _maxConcurrentGuests.asStateFlow()
+
+    override suspend fun setMaxConcurrentGuests(limit: Int) {
+        val clamped = limit.coerceIn(1, 4)
+        prefs.edit { putInt(KEY_MAX_CONCURRENT_GUESTS, clamped) }
+        _maxConcurrentGuests.value = clamped
+    }
+
     override fun getSharedFolders(): Flow<Set<String>> = _sharedFolders.asStateFlow()
 
     override suspend fun setSharedFolders(folders: Set<String>) {
         prefs.edit { putStringSet(KEY_SHARED_FOLDERS, folders) }
         _sharedFolders.value = folders
+    }
+
+    override fun getOnboardingComplete(): Flow<Boolean> = _onboardingComplete.asStateFlow()
+
+    override suspend fun setOnboardingComplete(complete: Boolean) {
+        prefs.edit { putBoolean(KEY_ONBOARDING_COMPLETE, complete) }
+        _onboardingComplete.value = complete
+    }
+
+    override fun getSharedFiles(): Flow<Set<String>> = _sharedFiles.asStateFlow()
+
+    override suspend fun setSharedFiles(files: Set<String>) {
+        prefs.edit { putStringSet(KEY_SHARED_FILES, files) }
+        _sharedFiles.value = files
     }
 
     override fun getAcceptIncomingFiles(): Flow<Boolean> = _acceptIncomingFiles.asStateFlow()
@@ -121,6 +175,39 @@ class SettingsRepositoryImpl @Inject constructor(
     override suspend fun setTrustedApprovalIps(ips: Set<String>) {
         prefs.edit { putStringSet(KEY_TRUSTED_APPROVAL_IPS, ips) }
         _trustedApprovalIps.value = ips
+    }
+
+    override fun getBlockedClientIps(): Flow<Set<String>> = _blockedClientIps.asStateFlow()
+
+    override suspend fun blockClientIp(ip: String) {
+        val normalized = ip.trim().removePrefix("::ffff:")
+        if (normalized.isEmpty()) return
+        prefs.edit { putStringSet(KEY_BLOCKED_CLIENT_IPS, _blockedClientIps.value + normalized) }
+        _blockedClientIps.value = _blockedClientIps.value + normalized
+    }
+
+    override suspend fun unblockClientIp(ip: String) {
+        val normalized = ip.trim().removePrefix("::ffff:")
+        prefs.edit { putStringSet(KEY_BLOCKED_CLIENT_IPS, _blockedClientIps.value - normalized) }
+        _blockedClientIps.value = _blockedClientIps.value - normalized
+    }
+
+    override fun getRememberedDeviceHashes(): Flow<Set<String>> = _rememberedDeviceHashes.asStateFlow()
+
+    override suspend fun setRememberedDeviceHashes(entries: Set<String>) {
+        prefs.edit { putStringSet(KEY_REMEMBERED_DEVICES, entries) }
+        _rememberedDeviceHashes.value = entries
+    }
+
+    override fun getAllowedClientTypes(): Flow<Set<String>> = _allowedClientTypes.asStateFlow()
+
+    override suspend fun setAllowedClientTypes(types: Set<String>) {
+        // A host must never lock itself out of every client type: an empty or
+        // unknown selection falls back to the permissive default.
+        val sanitized = types.filter { it in DEFAULT_CLIENT_TYPES }.toSet()
+            .ifEmpty { DEFAULT_CLIENT_TYPES }
+        prefs.edit { putStringSet(KEY_ALLOWED_CLIENT_TYPES, sanitized) }
+        _allowedClientTypes.value = sanitized
     }
 
     override fun getAutoOffIdleMinutes(): Flow<Int> = _autoOffIdleMinutes.asStateFlow()
@@ -170,12 +257,22 @@ class SettingsRepositoryImpl @Inject constructor(
         private const val KEY_SERVER_PORT = "key_server_port"
         private const val KEY_KEEP_SCREEN_ON = "key_keep_screen_on"
         private const val KEY_SHARED_FOLDERS = "key_shared_folders"
+        private const val KEY_SHARED_FILES = "key_shared_files"
+        private const val KEY_ONBOARDING_COMPLETE = "key_onboarding_complete"
         private const val KEY_ACCEPT_INCOMING_FILES = "key_accept_incoming_files"
         private const val KEY_ALLOWED_SENDER_IPS = "key_allowed_sender_ips"
         private const val KEY_PRIVATE_STREAM = "key_private_stream"
         private const val KEY_CONNECTION_APPROVAL = "key_connection_approval"
         private const val KEY_TRUSTED_APPROVAL_IPS = "key_trusted_approval_ips"
+        private const val KEY_BLOCKED_CLIENT_IPS = "key_blocked_client_ips"
         private const val KEY_AUTO_OFF_IDLE_MINUTES = "key_auto_off_idle_minutes"
         private const val KEY_DEVICE_NAME = "key_device_name"
+        private const val KEY_DISABLE_ANIMATIONS = "key_disable_animations"
+        private const val KEY_DISABLE_VIBRATIONS = "key_disable_vibrations"
+        private const val KEY_MAX_CONCURRENT_GUESTS = "key_max_concurrent_guests"
+        private const val KEY_REMEMBERED_DEVICES = "key_remembered_devices"
+        private const val KEY_ALLOWED_CLIENT_TYPES = "key_allowed_client_types"
+
+        val DEFAULT_CLIENT_TYPES = setOf("android", "web", "desktop")
     }
 }

@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="theme-color" content="#000000">
     <title>AirSlice</title>
+    <link rel="icon" type="image/png" href="/favicon.png?v=1">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=1">
     <link rel="stylesheet" href="/style.css?v=978">
 </head>
 <body>
@@ -17,11 +19,7 @@
                 <div class="navbar-left">
                     <div class="brand">
                         <div class="brand-mark">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                <circle cx="12" cy="12" r="2" fill="currentColor" stroke="none"/>
-                                <path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49"/>
-                                <path d="M19.07 4.93a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/>
-                            </svg>
+                            <img class="brand-logo" src="/icon-192.png?v=1" alt="AirSlice">
                         </div>
                         <span class="logo-title">AirSlice</span>
                     </div>
@@ -44,6 +42,9 @@
                         <span class="search-kbd">⌘K</span>
                         <span class="search-clear hidden" id="search-clear">&times;</span>
                     </div>
+                    <button id="btn-live-camera" class="btn-pairing hidden" title="Live Camera" aria-label="Live Camera">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>
+                    </button>
                     <button id="btn-pairing" class="btn-pairing" title="Device pairing & PIN" aria-label="Device pairing and PIN">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
                     </button>
@@ -153,7 +154,7 @@
 
                 <!-- Video & image theater -->
                 <div class="media-theater-layout hidden" id="lb-theater-layout">
-                    <div class="codec-warning hidden" id="lb-codec-warning"></div>
+                    <div class="codec-warning hidden" id="lb-codec-warning" role="alert"></div>
                     <div class="media-viewport">
                         <button id="lb-btn-prev-img" class="btn-img-nav btn-img-prev hidden" title="Previous image (Left Arrow)">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
@@ -230,7 +231,7 @@
     </div>
 
     <!-- Status toast -->
-    <div class="info-toast hidden" id="info-toast">
+    <div class="info-toast hidden" id="info-toast" role="status" aria-live="polite">
         <span class="info-icon">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         </span>
@@ -275,7 +276,7 @@
             </div>
             <div class="modal-header">
                 <h2 id="login-modal-title">AirSlice Pairing</h2>
-                <p id="login-modal-subtitle">Request 1-Tap approval on the phone, or enter the 4-digit PIN shown on screen.</p>
+                <p id="login-modal-subtitle" aria-live="polite">Request 1-Tap approval on the phone, or enter the 4-digit PIN shown on screen.</p>
             </div>
             <div class="modal-body">
                 <button id="btn-request-approval" class="btn-primary-ios btn-approval">Request 1-Tap Approval</button>
@@ -313,6 +314,26 @@
 
 
     <script src="/vendor/artplayer.js"></script>
-    <script src="/app.js?v=980"></script>
+    <script src="/app.js?v=981"></script>
+    <!-- Live Camera overlay: true-black stage, minimal dock -->
+    <div id="camera-overlay" class="camera-overlay hidden">
+        <div class="camera-status" id="camera-status">
+            <span class="camera-live-dot" id="camera-live-dot"></span>
+            <span id="camera-status-text">Live Camera</span>
+        </div>
+        <img id="camera-frame" class="camera-frame" alt="Live camera">
+        <div class="camera-message hidden" id="camera-message">
+            <div class="camera-message-title" id="camera-message-title"></div>
+            <div class="camera-message-hint" id="camera-message-hint"></div>
+            <button class="camera-dock-btn" id="camera-retry">Try again</button>
+        </div>
+        <div class="camera-dock">
+            <button class="camera-dock-btn" id="camera-mirror">Mirror</button>
+            <button class="camera-dock-btn" id="camera-fit">Fill</button>
+            <button class="camera-dock-btn" id="camera-switch">Use back</button>
+            <button class="camera-dock-btn hidden" id="camera-torch">Torch</button>
+            <button class="camera-dock-btn camera-dock-danger" id="camera-close">Disconnect</button>
+        </div>
+    </div>
 </body>
 </html>
