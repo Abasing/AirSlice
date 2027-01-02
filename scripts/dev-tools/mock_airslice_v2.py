@@ -31,7 +31,9 @@ in a headless browser:
                       upload, exactly like consumeIfApproved())
   /mock/approve + /mock/deny   TEST-ONLY host stand-in (the phone's live
                       approval card): flip a pending request by id
-Env: MOCK_PORT, MOCK_PIN=on|off, MOCK_UPLOADS=on|off
+Env: MOCK_PORT, MOCK_PIN=on|off, MOCK_UPLOADS=on|off, MOCK_LANG=en|ar,
+     MOCK_HOST (cookies ignore ports, so parallel instances that must not
+     share the browser's cookie jar bind distinct hosts, e.g. 127.0.0.2)
 """
 import io
 import json
@@ -60,6 +62,9 @@ SIM_BLOCK = os.environ.get("MOCK_BLOCK", "off") == "on"   # DEVICE_BLOCKED simul
 import mimetypes
 
 ROOT = "/storage/emulated/0"
+HOST = os.environ.get("MOCK_HOST", "127.0.0.1")  # distinct hosts get distinct cookie jars
+LANG = os.environ.get("MOCK_LANG", "en")          # host language preference
+IS_RTL = LANG == "ar"
 
 
 def item(name, rel, is_dir=False, size=0, video=False, image=False):
@@ -340,7 +345,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({
                 "connectionMode": "WIFI_ROUTER", "deviceName": "SM-S918B",
                 "requirePin": REQUIRE_PIN, "authenticated": True,
-                "language": "en", "isRtl": False, "uploadAllowed": ALLOW_UPLOADS,
+                "language": LANG, "isRtl": IS_RTL, "uploadAllowed": ALLOW_UPLOADS,
             })
 
         if path == "/auth/check-approval":
@@ -400,7 +405,11 @@ class Handler(BaseHTTPRequestHandler):
                     continue
                 if mtype == "photo" and not f["isMediaImage"]:
                     continue
-                out.append(f)
+                # Search results carry dirPath (FileManager.itemToJson) —
+                # the card renders the containing folder as a location line.
+                hit = dict(f)
+                hit["dirPath"] = f["path"].rsplit("/", 1)[0]
+                out.append(hit)
             return self._ndjson([{"header": True, "query": q or None, "type": mtype or None, "basePath": ROOT}] +
                                 out + [{"done": True, "scannedDirs": 3, "matched": len(out)}])
 
@@ -580,4 +589,4 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     print(f"Mock AirSlice v2 on :{PORT} pin={REQUIRE_PIN} uploads={ALLOW_UPLOADS}")
-    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+    ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()

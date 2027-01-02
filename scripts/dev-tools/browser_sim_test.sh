@@ -336,6 +336,47 @@ check "sort: switching key keeps the flipped direction (name desc)" "$S3" "S徒 
 PERSIST=$($AB eval "localStorage.getItem('airslice_sort_by')")
 check "sort: choice persists to localStorage" "$PERSIST" "name"
 
+# ---- Search result click-through ------------------------------------------
+# Search cards carry the containing folder as a location line (dirPath from
+# FileManager.itemToJson) and open the viewer directly.
+$AB open "http://127.0.0.1:$PORT/" >/dev/null 2>&1
+sleep 2.5
+$AB fill "#search-input" "bunny" >/dev/null 2>&1
+sleep 2
+LOC=$($AB eval "(() => { const c=[...document.querySelectorAll('#grid .item-card')].find(x=>x.innerText.includes('Big Buck Bunny')); return c ? (c.querySelector('.item-location') ? c.querySelector('.item-location').innerText : 'NO-LOC') : 'NO-CARD' })()")
+check "search: result card shows the containing folder" "$LOC" "Movies"
+$AB eval "[...document.querySelectorAll('#grid .item-card')].find(x=>x.innerText.includes('Big Buck Bunny')).click()" >/dev/null 2>&1
+sleep 1.5
+SLB=$($AB eval "document.getElementById('lightbox-modal').classList.contains('hidden') ? 'hidden' : 'visible'")
+check "search: result click opens the viewer" "$SLB" "visible"
+STITLE=$($AB eval "document.getElementById('lb-title').innerText")
+check "search: viewer shows the streamed hit" "$STITLE" "Big Buck Bunny"
+$AB eval "document.getElementById('lightbox-modal').click()" >/dev/null 2>&1
+sleep 0.4
+
+# ---- Arabic host preference flips the interface to RTL ----------------------
+# The engine serves the host's language in server-info; the guest mirrors it
+# (lang + dir) instead of locking onto the browser locale. A second mock
+# instance answers as an Arabic-speaking host — on 127.0.0.2, because
+# cookies ignore ports and a same-host instance would clobber the main
+# mock's session/device cookies in the browser's shared jar.
+MOCK_HOST=127.0.0.2 MOCK_PORT=$((PORT+1)) MOCK_PIN=on MOCK_LANG=ar python3 mock_airslice_v2.py > /tmp/mock-$PREFIX-ar.log 2>&1 &
+ARPID=$!
+sleep 1.2
+$AB open "http://127.0.0.2:$((PORT+1))/" >/dev/null 2>&1
+sleep 2.5
+$AB fill "#pin-input" "1234" >/dev/null 2>&1
+$AB click "#btn-login" >/dev/null 2>&1
+sleep 2.5
+DIRV=$($AB eval "document.documentElement.dir")
+check "rtl: document direction mirrors the host" "$DIRV" "rtl"
+LANGV=$($AB eval "document.documentElement.lang")
+check "rtl: document language mirrors the host" "$LANGV" "ar"
+ARBTN=$($AB eval "document.getElementById('btn-upload-file').innerText")
+check "rtl: chrome is translated" "$ARBTN" "رفع"
+$AB screenshot "$OUT/9-rtl.png" >/dev/null 2>&1
+kill $ARPID 2>/dev/null
+
 # ---- Remembered-device resume (Task 5.3) --------------------------------
 # Pairing issued a long-lived device cookie; a fresh page load must
 # silently resume the session instead of demanding the PIN again.
