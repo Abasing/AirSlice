@@ -127,6 +127,8 @@ Local verification stack (no Android SDK in the sandbox; builds happen in CI):
 - `simulate_device_listings.py`, `simulate_handover_logic.py`,
   `simulate_dev_plan.sh` — device-listing and handover logic simulators;
   release-slot planning.
+- `desktop_ui_smoke.sh` — 13-assertion desktop UI smoke suite over the
+  real app under Xvfb (see section 5b for the environment setup).
 - `mock_airslice_server.py`, `mock_airslice_server.js` — older mocks kept
   for reference (v2 supersedes them).
 - `package.json` / `package-lock.json` — jsdom dependency for every JS
@@ -151,9 +153,17 @@ Local verification stack (no Android SDK in the sandbox; builds happen in CI):
   FFmpeg fallback), thumbnails, device limit, motion/haptics settings,
   device audit history, QR + PIN + 1-tap approval pairing.
 - Windows: native Rust/egui with bundled mpv (HEVC/10-bit/DTS/TrueHD),
-  library browsing, search-across-roots, selective folder sharing,
+  library browsing, search-across-roots (text queries AND the
+  Videos/Photos/Audio pills stream recursive /api/search type queries —
+  wire parity with the guest), selective folder sharing,
   two-way transfer host, Live Camera viewer (OpenH264 decode, mirror/torch/
-  fit/fill/rotate/record), installer + portable zip from CI.
+  fit/fill/rotate/record; the control dock wraps to fit the stage),
+  installer + portable zip from CI. UI interactions verified by the
+  Xvfb screenshot harness + `desktop_ui_smoke.sh` (see section 5b):
+  stable card hover/checkbox clicks, Enter search submit, guest-faithful
+  card subtitles, single host-sheet title, pinned Start Hosting CTA,
+  Material folder glyph, batch bar with total size, resume pill that
+  resumes, search clear (x), --size/--share flags.
 - Guest web: ArtPlayer, byte-range streaming, thumbnails, uploads with
   host approval, ZIP/batch downloads, camera preview entry point while
   Live Camera runs.
