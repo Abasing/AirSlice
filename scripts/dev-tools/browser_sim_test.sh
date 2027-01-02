@@ -168,6 +168,42 @@ if [ "$PIN" = "on" ]; then
   check "download: no session is refused (401)" "$NOCOOKIE" "401"
 fi
 
+# ---- Video theater: real stream mount + track inventory -------------------
+# The mock now serves /api/stream (byte-Range) and /api/media-info in the
+# byte-level analyzer's exact JSON shape, so the ArtPlayer theater can be
+# driven against streamable MP4 bytes like on the real phone.
+$AB open "http://127.0.0.1:$PORT/?dir=%2Fstorage%2Femulated%2F0%2FMovies" >/dev/null 2>&1
+sleep 2
+$AB eval "[...document.querySelectorAll('#grid .item-card')].find(c=>c.innerText.includes('Big Buck Bunny')).click()" >/dev/null 2>&1
+sleep 2.5
+TH=$($AB eval "document.getElementById('lb-theater-layout').classList.contains('hidden') ? 'hidden' : 'visible'")
+check "video: theater layout chosen" "$TH" "visible"
+SP=$($AB eval "document.getElementById('lb-split-layout').classList.contains('hidden') ? 'hidden' : 'visible'")
+check "video: split layout hidden" "$SP" "hidden"
+VURL=$($AB eval "(()=>{const v=document.querySelector('#lb-artplayer-container video');return v ? v.src : 'NO-VIDEO'})()")
+check "video: player streams /api/stream" "$VURL" "/api/stream?path="
+RES=$($AB eval "document.getElementById('lb-res-badge').innerText")
+check "video: source resolution badge" "$RES" "Source 320"
+TRK=$($AB eval "document.getElementById('lb-track-badge').innerText")
+check "video: dual-audio track badge" "$TRK" "2 audio"
+DLHREF2=$($AB eval "document.getElementById('lb-btn-download').getAttribute('href')")
+check "video: download targets /api/download" "$DLHREF2" "/api/download?path="
+NT=$($AB eval "document.getElementById('lb-btn-newtab').innerText")
+check "video: new-tab offers the stream" "$NT" "Stream"
+RNG=$($AB eval "(()=>{const x=new XMLHttpRequest();x.open('GET','/api/stream?path='+encodeURIComponent('/storage/emulated/0/Movies/Big Buck Bunny.mp4'),false);x.setRequestHeader('Range','bytes=0-99');x.send(null);return x.status+'|'+(x.getResponseHeader('Content-Range')||'')})()")
+check "video: byte-range request honored (206)" "$RNG" "206|bytes 0-99/57144"
+$AB screenshot "$OUT/8-video-theater.png" >/dev/null 2>&1
+
+$AB eval "document.getElementById('lightbox-modal').click()" >/dev/null 2>&1
+sleep 0.6
+SWEEP=$($AB eval "(()=>{const c=document.getElementById('lb-artplayer-container');return c.childElementCount===0 ? 'swept' : 'leaked'})()")
+check "video: close sweeps the player" "$SWEEP" "swept"
+
+if [ "$PIN" = "on" ]; then
+  NOCOOKIE2=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:$PORT/api/stream?path=%2Fstorage%2Femulated%2F0%2FMovies%2FBig%20Buck%20Bunny.mp4")
+  check "video: no session is refused (401)" "$NOCOOKIE2" "401"
+fi
+
 # ---- Remembered-device resume (Task 5.3) --------------------------------
 # Pairing issued a long-lived device cookie; a fresh page load must
 # silently resume the session instead of demanding the PIN again.

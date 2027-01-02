@@ -17,6 +17,11 @@ in a headless browser:
   /api/download       session-gated single-file download (engine route:
                       boundary 403 / missing 404 / real bytes with a
                       Content-Disposition attachment)
+  /api/stream         session-gated video stream of the MP4 fixture with
+                      byte-Range support (200 full / 206 partial /
+                      416 unsatisfiable) like VideoStreamDataSource
+  /api/media-info     session-gated track inventory JSON in the exact
+                      shape the byte-level MP4 analyzer reports
   /download-zip (+ /api/zip alias)  session-gated ZIP of selected
                       paths or a whole folder — real zip bytes
   /api/upload-request + /api/upload-status + /api/upload  (hyphenated
@@ -32,6 +37,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import sys
 import uuid
 import zipfile
@@ -107,6 +113,15 @@ def media_bytes_for(path):
     else:
         pos = sum(ord(c) for c in path) % max(len(image_paths), 1)
     return fulls[pos % len(fulls)].read_bytes()
+
+
+def video_bytes_for(path):
+    """Stream bytes for a known video entry (the tiny dual-audio MP4)."""
+    entry = find_file(path)
+    if entry is None or not entry.get("isMediaVideo"):
+        return None
+    mp4 = pathlib.Path(os.path.join(REPO, "scripts", "dev-tools", "mock_media", "bunny.mp4"))
+    return mp4.read_bytes() if mp4.exists() else b"mock-mp4"
 
 
 def header_for(path, total, limited=False, diag="ok"):
@@ -462,6 +477,86 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+
+        if path == "/api/stream":
+            # Engine route: session-gated video streaming with byte-Range.
+            if not self.authenticated():
+                return self._json({"success": False, "error": "Authentication required"}, 401)
+            req = qs.get("path", [None])[0]
+            if not req:
+                return self._json({"success": False, "error": "Missing path"}, 404)
+            entry = find_file(req)
+            if entry is None:
+                if not req.startswith(ROOT):
+                    return self._json({"success": False, "error": "Requested path is outside the shared storage boundary"}, 403)
+                return self._json({"success": False, "error": "Video file not found or unreadable"}, 404)
+            body = video_bytes_for(req)
+            if body is None:
+                return self._json({"success": False, "error": "Video file not found or unreadable"}, 404)
+            total = len(body)
+            rng = self.headers.get("Range")
+            if rng:
+                m = re.match(r"bytes=(\d*)-(\d*)$", rng.strip())
+                if not m or (m.group(1) == "" and m.group(2) == ""):
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{total}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                start_s, end_s = m.group(1), m.group(2)
+                if start_s == "":
+                    # suffix range: last N bytes
+                    start = max(0, total - int(end_s))
+                    end = total - 1
+                else:
+                    start = int(start_s)
+                    end = min(int(end_s), total - 1) if end_s else total - 1
+                if start > end or start >= total:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{total}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                chunk = body[start:end + 1]
+                self.send_response(206)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
+                self.send_header("Content-Length", str(len(chunk)))
+                self.end_headers()
+                self.wfile.write(chunk)
+                return
+            self.send_response(200)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Type", entry.get("mimeType") or "video/mp4")
+            self.send_header("Content-Length", str(total))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        if path == "/api/media-info":
+            # Engine route: byte-level MP4 analyzer output for MP4 files;
+            # other containers fall back to {"container":"other"}.
+            if not self.authenticated():
+                return self._json({"success": False, "error": "Authentication required"}, 401)
+            req = qs.get("path", [None])[0]
+            entry = find_file(req) if req else None
+            if entry is None:
+                if req and not req.startswith(ROOT):
+                    return self._json({"success": False, "error": "Requested path is outside the shared storage boundary"}, 403)
+                return self._json({"success": False, "error": "File not found or unreadable"}, 404)
+            if entry.get("isMediaVideo"):
+                mp4 = pathlib.Path(os.path.join(REPO, "scripts", "dev-tools", "mock_media", "bunny.mp4"))
+                if not mp4.exists():
+                    return self._json({"container": "other"})
+                return self._json({
+                    "container": "mp4", "switchable": True,
+                    "audioTracks": [
+                        {"index": 0, "trackId": 1, "codec": "mp4a", "language": "und", "channels": 1},
+                        {"index": 1, "trackId": 2, "codec": "mp4a", "language": "und", "channels": 1},
+                    ],
+                    "video": {"codec": "avc1", "width": 320, "height": 180},
+                })
+            return self._json({"container": "other"})
 
         # Static assets
         rel = path.lstrip("/") or "index.html"

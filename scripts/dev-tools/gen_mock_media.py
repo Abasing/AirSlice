@@ -21,4 +21,19 @@ for i, c in enumerate(colors):
     big = img.resize((1280, 840))
     big.save(f"{OUT}/full_{i}.jpg", "JPEG", quality=80)
 
+# The video fixture for /api/stream: a tiny real MP4 (h264 320x180 +
+# two AAC tracks) so the lightbox theater and the media-info contract
+# are exercised against streamable bytes. Regenerated only if missing.
+mp4 = os.path.join(OUT, "bunny.mp4")
+if not os.path.exists(mp4):
+    import subprocess
+    subprocess.run([
+        "ffmpeg", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=12:duration=2",
+        "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+        "-f", "lavfi", "-i", "sine=frequency=880:duration=2",
+        "-map", "0:v", "-map", "1:a", "-map", "2:a",
+        "-c:v", "libx264", "-profile:v", "baseline", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "24k", "-movflags", "+faststart", mp4,
+    ], check=True, capture_output=True)
+
 print("generated:", sorted(os.listdir(OUT)))

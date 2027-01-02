@@ -9,7 +9,11 @@ import sys
 from playwright.sync_api import sync_playwright
 
 BASE = f"http://127.0.0.1:{os.environ.get('MOCK_PORT', '8778')}"
-JS = "/home/z/my-project/AirSlice/app/src/main/assets/web/app.js"
+REPO = os.environ.get(
+    "AIRSLICE_REPO",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."),
+)
+JS = os.path.join(REPO, "app", "src", "main", "assets", "web", "app.js")
 
 
 def main():
