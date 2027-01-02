@@ -43,3 +43,4 @@ keystore.properties
 *.base64.txt
 core
 __pycache__/
+node_modules/
