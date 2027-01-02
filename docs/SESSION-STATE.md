@@ -94,6 +94,10 @@ Local verification stack (no Android SDK in the sandbox; builds happen in CI):
 - `browser_sim_test.sh`, `test_guest_ui.js`, `test_ndjson_client.js`,
   `verify_new_header.js`, `verify_new_header2.js`, `test_glue_recovery.js` —
   headless-browser / node scenarios against the mock.
+- `test_upload_approval.py` — end-to-end guest upload approval in a real
+  browser: pending gate, host approve/deny (via the mock's `/mock/approve`
+  and `/mock/deny` stand-ins for the phone's live card), upload completion,
+  and the one-approval-consumed rule (`consumeIfApproved` parity).
 - `gen_mock_media.py` — generates the mock media corpus.
 - `ci_poll.py`, `ci_logs.py`, `poll_run.sh`, `watch_ci.sh`,
   `validate_ci_changes.py`, `validate_workflows.py` — GitHub Actions

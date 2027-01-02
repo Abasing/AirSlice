@@ -9,7 +9,13 @@ in a headless browser:
   /api/storage        session-gated storage stats
   /api/files          NDJSON listing incl. Arabic/emoji filenames
   /api/search         NDJSON search
-  /api/upload/request + /api/upload/status + /api/upload  (approval gate)
+  /api/upload-request + /api/upload-status + /api/upload  (hyphenated
+                      routes — byte-identical to LocalServerEngine's real
+                      registration; a guest upload is refused until the
+                      host approves, and one approval is consumed by one
+                      upload, exactly like consumeIfApproved())
+  /mock/approve + /mock/deny   TEST-ONLY host stand-in (the phone's live
+                      approval card): flip a pending request by id
 Env: MOCK_PORT, MOCK_PIN=on|off, MOCK_UPLOADS=on|off
 """
 import json
@@ -165,28 +171,40 @@ class Handler(BaseHTTPRequestHandler):
             UPLOAD_REQUESTS[rid] = {"ip": self.client_ip, "status": "PENDING", "kind": "conn"}
             return self._json({"success": True, "requestId": rid})
 
-        if path == "/api/upload/request":
+        if path == "/api/upload-request":
             if not ALLOW_UPLOADS:
-                return self._json({"success": False, "error": "Uploads disabled"}, 403)
-            if self.client_ip in TRUSTED_IPS:
-                rid = uuid.uuid4().hex[:12]
-                UPLOAD_REQUESTS[rid] = {"ip": self.client_ip, "status": "APPROVED"}
-                return self._json({"success": True, "requestId": rid, "status": "APPROVED"})
+                return self._json({"success": False, "error": "The host is not accepting files"}, 403)
             rid = uuid.uuid4().hex[:12]
-            UPLOAD_REQUESTS[rid] = {"ip": self.client_ip, "status": "PENDING"}
-            return self._json({"success": True, "requestId": rid, "status": "PENDING"})
+            if self.client_ip in TRUSTED_IPS:
+                # Host hand-picked senders skip the per-file approval tap,
+                # mirroring the engine's allowedSenders fast path.
+                UPLOAD_REQUESTS[rid] = {"ip": self.client_ip, "status": "APPROVED"}
+            else:
+                UPLOAD_REQUESTS[rid] = {"ip": self.client_ip, "status": "PENDING"}
+            return self._json({"success": True, "requestId": rid})
+
+        if path == "/mock/approve" or path == "/mock/deny":
+            # Host-simulation backdoor for browser tests: the real approval
+            # happens on the phone's live card, which the mock has no UI for.
+            rid = qs.get("requestId", [None])[0]
+            if rid in UPLOAD_REQUESTS:
+                UPLOAD_REQUESTS[rid]["status"] = "APPROVED" if path == "/mock/approve" else "DENIED"
+                return self._json({"success": True, "status": UPLOAD_REQUESTS[rid]["status"]})
+            return self._json({"success": False, "error": "unknown requestId"}, 404)
 
         if path == "/api/upload":
             if not ALLOW_UPLOADS:
                 return self._json({"success": False, "error": "The host is not accepting files from guests"}, 403)
-            rid = qs.get("approval", [None])[0]
+            rid = qs.get("requestId", [None])[0]
             approved = self.client_ip in TRUSTED_IPS or (
                 rid and UPLOAD_REQUESTS.get(rid, {}).get("ip") == self.client_ip
                 and UPLOAD_REQUESTS[rid]["status"] == "APPROVED")
             if not approved:
-                return self._json({"success": False, "error": "The host declined or expired this transfer"}, 403)
+                return self._json({"success": False, "error": "Upload was not approved by the host"}, 403)
             length = int(self.headers.get("Content-Length", 0) or 0)
             self.rfile.read(length)
+            if rid in UPLOAD_REQUESTS:
+                del UPLOAD_REQUESTS[rid]  # one approval = one transfer (consumeIfApproved)
             return self._json({"success": True, "bytes": length})
 
         self._json({"success": False, "error": "not found"}, 404)
@@ -269,7 +287,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"status": "APPROVED"}, set_cookie=True)
             return self._json({"status": st})
 
-        if path == "/api/upload/status":
+        if path == "/api/upload-status":
             rid = qs.get("requestId", [None])[0]
             st = UPLOAD_REQUESTS.get(rid, {}).get("status", "DENIED") if rid else "DENIED"
             return self._json({"status": st})

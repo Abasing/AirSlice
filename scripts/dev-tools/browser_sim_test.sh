@@ -57,20 +57,18 @@ check "grid: arabic folder listed" "$GRIDHTML" "مجلدات-الصور"
 $AB screenshot "$OUT/2-root-listing.png" >/dev/null 2>&1
 
 # ---- Lock button second-open behaviour ---------------------------------
+# Current design: when the guest is already paired, the header lock button
+# shows an "Already paired …" toast and must NOT reopen the PIN sheet —
+# reopening it looked like the server was demanding a second PIN. The old
+# connected-note / pair-again sub-modal was removed in that redesign.
 $AB click "#btn-pairing" >/dev/null 2>&1
-sleep 1.2
+sleep 0.8
 if [ "$PIN" = "on" ]; then
-  TITLE=$($AB eval "document.getElementById('login-modal-title').innerText")
-  check "pin-on: reopen lock shows CONNECTED title (no PIN re-prompt)" "$TITLE" "Connected"
-  NOTE=$($AB eval "document.getElementById('pairing-connected-note').classList.contains('hidden') ? 'hidden' : 'visible'")
-  check "pin-on: connected note visible" "$NOTE" "visible"
-  CONTROLS=$($AB eval "document.getElementById('pairing-controls').classList.contains('hidden') ? 'hidden' : 'visible'")
-  check "pin-on: PIN form hidden while connected" "$CONTROLS" "hidden"
+  MODAL=$($AB eval "document.getElementById('login-modal').classList.contains('hidden') ? 'hidden' : 'visible'")
+  check "pin-on: lock click keeps pairing sheet closed when already paired" "$MODAL" "hidden"
+  TOAST=$($AB eval "document.getElementById('info-text') ? document.getElementById('info-text').innerText : 'NO-EL'")
+  check "pin-on: already-paired toast shown" "$TOAST" "Already paired"
   $AB screenshot "$OUT/3-connected-state.png" >/dev/null 2>&1
-  $AB click "#btn-pair-again" >/dev/null 2>&1
-  sleep 0.5
-  CONTROLS2=$($AB eval "document.getElementById('pairing-controls').classList.contains('hidden') ? 'hidden' : 'visible'")
-  check "pin-on: Pair-again reveals PIN form" "$CONTROLS2" "visible"
 fi
 # Close modal (click overlay)
 $AB eval "document.getElementById('login-modal').classList.add('hidden')" >/dev/null 2>&1
