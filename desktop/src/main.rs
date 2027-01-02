@@ -52,6 +52,7 @@ fn main() {
     let mut forced_ppp: Option<f32> = None;
     let mut record_at: Option<f64> = None;
     let mut switch_at: Option<f64> = None;
+    let mut size_override: Option<[f32; 2]> = None;
     while let Some(arg) = args.pop_front() {
         match arg.as_str() {
             "--apply-update" => {
@@ -105,6 +106,17 @@ fn main() {
                     switch_at = Some(value.max(1.0));
                 }
             }
+            // Narrow-layout verification: --size 860x560 runs the window at
+            // an explicit logical size (CI can drive min-size layouts).
+            "--size" => {
+                let spec = args.pop_front().unwrap_or_default();
+                let parsed = spec.split_once('x').and_then(|(a, b)| {
+                    let w = a.trim().parse::<f32>().ok()?;
+                    let h = b.trim().parse::<f32>().ok()?;
+                    Some([w.max(400.0), h.max(300.0)])
+                });
+                size_override = parsed;
+            }
             // Simulated display scale for layout verification (1.25, 1.5...).
             "--ppp" => {
                 if let Some(value) = args.pop_front().and_then(|v| v.parse::<f32>().ok()) {
@@ -135,6 +147,10 @@ fn main() {
         Some(icon) => viewport.with_icon(std::sync::Arc::new(icon)),
         None => viewport,
     };
+    let viewport = match size_override {
+        Some(size) => viewport.with_inner_size(size),
+        None => viewport,
+    };
 
     let options = eframe::NativeOptions {
         viewport,
@@ -149,6 +165,7 @@ fn main() {
         forced_ppp,
         record_at,
         switch_at,
+        size_override,
     };
     if let Err(err) = eframe::run_native(
         "AirSlice",

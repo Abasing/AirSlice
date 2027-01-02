@@ -282,10 +282,14 @@ pub struct LaunchOptions {
     pub fake_camera: bool,
     /// `--ppp <factor>`: simulate a display scale factor for layout checks.
     pub forced_ppp: Option<f32>,
+
     /// `--record-at <secs>`: toggle camera recording at that selftest second.
     pub record_at: Option<f64>,
     /// `--switch-at <secs>`: switch the camera at that selftest second.
     pub switch_at: Option<f64>,
+    /// `--size WxH`: explicit logical window size; skips the selftest
+    /// harness's fit-to-primary-screen default so CI can drive min layouts.
+    pub size_override: Option<[f32; 2]>,
 }
 
 pub struct AirSliceApp {
@@ -294,6 +298,9 @@ pub struct AirSliceApp {
     /// Headless verification harness: periodic geometry/input diagnostics and
     /// a timed exit, driven by `--selftest` from CI screenshot runs.
     pub(crate) selftest: Option<SelftestHarness>,
+    /// Explicit logical window size (--size 860x560): skips the selftest
+    /// harness's fit-to-primary-screen default so CI can drive min layouts.
+    pub(crate) launch_size: Option<[f32; 2]>,
     /// `--fake-phone` server handle; dropping it stops the fake servers.
     pub(crate) fake_phone: Option<crate::fake_phone::FakePhone>,
     /// Connect to the fake phone on the first logic frame.
@@ -356,6 +363,7 @@ impl AirSliceApp {
         let mut app = Self {
             shared: Arc::new(Mutex::new(AppShared::new())),
             ctx: cc.egui_ctx.clone(),
+            launch_size: launch.size_override,
             selftest: launch.selftest.map(|(duration, diag_path)| SelftestHarness {
                 started: Instant::now(),
                 duration,
@@ -1312,8 +1320,20 @@ impl eframe::App for AirSliceApp {
             }
             if !harness.size_applied {
                 harness.size_applied = true;
-                let (w, h) = fit_to_primary_screen(1120.0, 740.0, ctx.pixels_per_point());
-                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::Vec2::new(w, h)));
+                match self.launch_size {
+                    Some([w, h]) => {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::Vec2::new(
+                            w, h,
+                        )));
+                    }
+                    None => {
+                        let (w, h) =
+                            fit_to_primary_screen(1120.0, 740.0, ctx.pixels_per_point());
+                        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::Vec2::new(
+                            w, h,
+                        )));
+                    }
+                }
                 ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(Pos2::new(20.0, 30.0)));
             }
             harness.sample(ctx, diag_state);
