@@ -42,3 +42,4 @@ secrets.properties
 keystore.properties
 *.base64.txt
 core
+__pycache__/
