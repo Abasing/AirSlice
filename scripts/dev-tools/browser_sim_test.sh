@@ -309,6 +309,33 @@ else
   echo "FAIL  resume: watching >= 5 s lands a save entry (got ${RT}s)"; FAIL=$((FAIL+1))
 fi
 
+# ---- Sort controls ----------------------------------------------------------
+# Segmented control persists to localStorage and re-renders: by name the
+# IMG_* files sort before the S-prefixed one; by size ascending the smallest
+# file leads; the direction button flips the order. Directories always stay
+# on top regardless of key or direction.
+$AB open "http://127.0.0.1:$PORT/?dir=%2Fstorage%2Femulated%2F0%2FDCIM" >/dev/null 2>&1
+sleep 1
+# A stale sort choice from an earlier run would skew the expectations —
+# wipe the persisted keys and reload into a deterministic state.
+$AB eval "localStorage.removeItem('airslice_sort_by');localStorage.removeItem('airslice_sort_dir')" >/dev/null 2>&1
+$AB open "http://127.0.0.1:$PORT/?dir=%2Fstorage%2Femulated%2F0%2FDCIM" >/dev/null 2>&1
+sleep 2.5
+$AB eval "document.querySelector('#sort-segmented .sort-seg[data-sort=size]').click()" >/dev/null 2>&1
+sleep 0.8
+S1=$($AB eval "[...document.querySelectorAll('#grid .item-card .item-title')].map(e=>e.innerText).join('|')")
+check "sort: size asc puts the smallest file first" "$S1" "IMG_2027.jpg"
+$AB eval "document.getElementById('btn-sort-direction').click()" >/dev/null 2>&1
+sleep 0.8
+S2=$($AB eval "[...document.querySelectorAll('#grid .item-card .item-title')].map(e=>e.innerText).join('|')")
+check "sort: direction flip reverses to the largest first" "$S2" "S徒 IMG_2026.jpg"
+$AB eval "document.querySelector('#sort-segmented .sort-seg[data-sort=name]').click()" >/dev/null 2>&1
+sleep 0.8
+S3=$($AB eval "[...document.querySelectorAll('#grid .item-card .item-title')].map(e=>e.innerText).join('|')")
+check "sort: switching key keeps the flipped direction (name desc)" "$S3" "S徒 IMG_2026.jpg|IMG_2028.jpg"
+PERSIST=$($AB eval "localStorage.getItem('airslice_sort_by')")
+check "sort: choice persists to localStorage" "$PERSIST" "name"
+
 # ---- Remembered-device resume (Task 5.3) --------------------------------
 # Pairing issued a long-lived device cookie; a fresh page load must
 # silently resume the session instead of demanding the PIN again.

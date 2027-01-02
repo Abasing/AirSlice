@@ -94,6 +94,13 @@ Local verification stack (no Android SDK in the sandbox; builds happen in CI):
 - `browser_sim_test.sh`, `test_guest_ui.js`, `test_ndjson_client.js`,
   `verify_new_header.js`, `verify_new_header2.js`, `test_glue_recovery.js` —
   headless-browser / node scenarios against the mock.
+- `browser_failpaths_test.sh <port> block|limit` — host-rejection browser
+  runs: DEVICE_BLOCKED listing card and DEVICE_LIMIT pairing refusal.
+  Coverage as of 2027-01-02: the sim suite drives boot/pairing, listing,
+  search, lightbox image/audio/video branches (stream mount, byte-Range,
+  media-info badges), keyboard nav, playback resume (seeded restore +
+  organic save), batch selection, sort controls, upload gating, and
+  remembered-device resume — 55/56/49/48 across the pin/upload matrix.
 - `test_upload_approval.py` — end-to-end guest upload approval in a real
   browser: pending gate, host approve/deny (via the mock's `/mock/approve`
   and `/mock/deny` stand-ins for the phone's live card), upload completion,
