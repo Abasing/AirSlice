@@ -162,6 +162,47 @@ Local verification stack (no Android SDK in the sandbox; builds happen in CI):
   (`scripts/mock_phone.py`, `desktop/fixtures/`).
 - Visual proof screenshots live in `docs/screenshots/ui-rebuild/`.
 
+## 5b. Desktop UI screenshot harness (Linux/Xvfb) — added 2027-01-02
+
+The Windows desktop app runs HEADLESS in the Linux sandbox and is driven
+with real input; screenshots monitor every change. Setup that survived
+only in the home dir — recreate it after an environment reset:
+
+1. Rust: `curl https://sh.rustup.rs | sh -s -y --profile minimal`
+   (PATH += ~/.cargo/bin). Build: `cd desktop && cargo build --release`.
+2. `Xvfb` + `ffmpeg` (x11grab) are preinstalled. Missing shared libs were
+   fetched with `apt-get download <pkg> && dpkg -x` into `~/.local/lib`:
+   `libxkbcommon-x11-0` (+ symlink `libxkbcommon-x11.so`),
+   `libxcb-xkb1`, `libxtst6`, `libxdo3` (for xdotool),
+   `mesa-vulkan-drivers` (lavapipe ICD copied to
+   `~/.local/share/vulkan/icd.d/lvp_icd.json` with an absolute
+   `library_path` → `~/.local/lib/vk/libvulkan_lvp.so`). eframe 0.38
+   defaults to wgpu → Vulkan → lavapipe renders it.
+3. Harnesses (repo): `scripts/shoot_desktop.sh` (single run, frames via
+   ffmpeg) and `scripts/scenario_run.sh <outdir> <planfile> [app args…]`
+   — plan lines: `sleep/shot/click/dclick/move/type/key/drag/resize/
+   scroll/scrollup/mark`, coordinates are WINDOW-relative (the script
+   reads the window geometry). App args: `--fake-phone <pin>`,
+   `--fake-camera`, `--selftest <secs> <diag.jsonl>`, `--ppp 1.5`,
+   `--record-at/--switch-at`. `AIRSLICE_DEBUG_CLICKS=1` prints
+   open_or_play/toggle_selection branches to /tmp/app-run.log.
+4. Known traps: pkill stale airslice-desktop first; the window is
+   1120x740 — Xvfb screen smaller than that clips it (resize via xdotool
+   works but can stall the GL paint on the unmanaged window; prefer
+   `--ppp` for scaled-layout checks); xdotool needs
+   `windowfocus` before `type`/`key`; egui checkbox rects sit at
+   footer-right −24px, center y = card bottom − CARD_FOOTER_H/2.
+
+Desktop UI verified this way so far (commits ae4b8c9 → 865f9cc):
+card-checkbox hover oscillation (clicks fell through to the card),
+search-submit focus race, guest-faithful card subtitles (location line
+only in search results), duplicate host-sheet title, host CTA under the
+fold, camera dock overflow → wrap, Material folder glyph, batch-bar
+size, resume pill actually resuming, problem-card icon, sort-dir button
+chrome, always-on play overlay, and the media pills streaming recursive
+type searches (/api/search?type=…&path=…) — including the fake phone
+now honoring q/type.
+
 ## 6. Engineering mandate status (the "overhaul" task)
 
 The governing prompt is the big AirSlice overhaul execution mandate
