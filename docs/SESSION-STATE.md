@@ -36,6 +36,7 @@ top to bottom and you are back to work in minutes instead of an hour.
    ```bash
    git fetch origin && git checkout develop && git reset --hard origin/develop
    python3 scripts/dev-tools/ci_poll.py          # last runs + conclusions
+   cd scripts/dev-tools && npm install && cd ../..   # jsdom for the JS harnesses
    ```
 
 5. Working rules that were standing in every session so far:
@@ -102,6 +103,19 @@ Local verification stack (no Android SDK in the sandbox; builds happen in CI):
   release-slot planning.
 - `mock_airslice_server.py`, `mock_airslice_server.js` — older mocks kept
   for reference (v2 supersedes them).
+- `package.json` / `package-lock.json` — jsdom dependency for every JS
+  harness above; `npm install` once after cloning.
+- `make_icon_from_master.py`, `make_launcher_icon.py`, `make_web_icons.py`,
+  `render_playstore_icon.py`, `preview_branded_qr.py` — brand-asset
+  generators: favicon/launcher/web icons and the branded QR preview,
+  all derived from the master icon strip.
+- `rebrand_android.sh`, `rebrand_desktop.sh` — the package/id/asset
+  rebrand toolchains used for the Abasing rename.
+- `emoji_census.py`, `find_emojis.py` — emoji audit/purge scans over
+  user-facing strings (rebrand QA).
+- `patch_keepalive_returns.py`, `patcher_sim.js` — the NIO keep-alive
+  patcher surgery script and its byte-level simulator (CRLF-header
+  regression family; also see the `harness_*.js` files).
 
 ## 5. Product state at the time of writing
 

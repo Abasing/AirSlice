@@ -23,7 +23,7 @@ const html = fs.readFileSync(path.join(WEB, 'index.html'), 'utf8');
 const appJs = fs.readFileSync(process.env.APPJS_PATH, 'utf8');
 const css = fs.readFileSync(path.join(WEB, 'style.css'), 'utf8');
 
-const { JSDOM } = require('/home/z/my-project/scripts/node_modules/jsdom');
+const { JSDOM } = require('jsdom');
 
 const server = http.createServer((req, res) => {
     const url = new URL(req.url, `http://127.0.0.1:${port}`);
