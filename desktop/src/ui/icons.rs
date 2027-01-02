@@ -64,18 +64,27 @@ impl Icon {
                     color,
                 );
             }
-            // Guest .icon-folder: one filled blue glyph, no chip.
+            // Guest .icon-folder: one filled blue glyph, no chip — the
+            // Material folder silhouette from ICON_SVGS.folder (app.js 4179),
+            // mapped into the 18x16 glyph box with chamfered corners.
             Icon::Folder => {
-                let tab = [
-                    off(-9.0, -8.0),
-                    off(-3.0, -8.0),
-                    off(0.5, -4.5),
-                    off(9.0, -4.5),
-                    off(9.0, 8.0),
-                    off(-9.0, 8.0),
+                let pts = [
+                    off(-2.4, -8.0), // tab flat ends; slant drops to the body
+                    off(-7.2, -8.0), // tab top-left
+                    off(-8.4, -7.2),
+                    off(-9.0, -6.0),
+                    off(-9.0, 6.0),
+                    off(-8.4, 7.2),
+                    off(-7.2, 8.0),
+                    off(7.2, 8.0),
+                    off(8.4, 7.2),
+                    off(9.0, 6.0),
+                    off(9.0, -4.8),
+                    off(8.4, -6.0),
+                    off(0.0, -6.0), // body top edge meets the tab slant
                 ];
                 p.add(egui::Shape::convex_polygon(
-                    tab.to_vec(),
+                    pts.to_vec(),
                     color,
                     Stroke::NONE,
                 ));

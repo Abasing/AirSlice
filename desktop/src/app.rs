@@ -1548,6 +1548,43 @@ impl AirSliceApp {
         self.selection.iter().cloned().collect()
     }
 
+    /// Total byte size of the current selection (guest .batch-size shows the
+    /// sum next to the count; directories contribute 0).
+    pub(crate) fn selection_size_bytes(&self) -> u64 {
+        let state = self.shared.lock().ok();
+        let items = state.as_ref().map(|s| {
+            if s.search_active {
+                &s.search_results
+            } else {
+                &s.items
+            }
+        });
+        items
+            .map(|items| {
+                items
+                    .iter()
+                    .filter(|i| self.selection.contains(&i.path))
+                    .map(|i| i.size_bytes)
+                    .sum()
+            })
+            .unwrap_or(0)
+    }
+
+    /// Guest formatBytes (app.js 4009): B..TB, one decimal.
+    pub(crate) fn format_bytes(size: u64) -> String {
+        if size == 0 {
+            return "0 B".to_string();
+        }
+        const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+        let index = (size as f64).log(1024.0).floor() as usize;
+        let index = index.min(UNITS.len() - 1);
+        format!(
+            "{:.1} {}",
+            size as f64 / 1024f64.powi(index as i32),
+            UNITS[index]
+        )
+    }
+
     pub(crate) fn thumbnail_for(&mut self, item: &FileItem) -> Option<eframe::egui::TextureHandle> {
         let cookie = self.shared.lock().ok().and_then(|s| {
             s.client

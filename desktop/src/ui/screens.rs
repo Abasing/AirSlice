@@ -389,6 +389,16 @@ pub fn dock_or_batch_bar(app: &mut AirSliceApp, ui: &mut egui::Ui) {
                                 .strong()
                                 .color(BLUE),
                         );
+                        // .batch-size: total byte size of the selection in
+                        // parentheses, secondary text (style.css 1148-1153).
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "({})",
+                                AirSliceApp::format_bytes(app.selection_size_bytes())
+                            ))
+                            .size(T_SECONDARY)
+                            .color(TEXT_2),
+                        );
                         let zip = app.zip_url_for(&zip_paths);
                         if widgets::ghost_button(ui, "Download ZIP", 38.0) {
                             app.open_url(&zip);
