@@ -147,7 +147,8 @@ report). Status as of this file's last update:
 - [x] Audit fixes implemented + browser-verified: dialog semantics,
       focus trap, focus restore, live regions, real alt text
       (`test_a11y_dialogs.py` PASS; mock media corpus now in-repo).
-- [ ] `docs/engineering/overhaul-report.md` — final report (remaining).
+- [x] `docs/engineering/overhaul-report.md` — final report written and
+      committed (`6654a8f`); mandate fully closed.
 
 Update this checklist whenever a phase lands. Commit + push right away.
 
